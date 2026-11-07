@@ -1,0 +1,52 @@
+{
+  "entities": {
+    "NewsArticle": {
+      "collection": "news_articles",
+      "fields": {
+        "id": "string",
+        "title": "string",
+        "content": "string",
+        "summary": "string",
+        "category": "string",
+        "language": "string",
+        "newsType": "string",
+        "authorName": "string",
+        "authorId": "string",
+        "imageUrl": "string",
+        "youtubeUrl": "string",
+        "youtubeThumbnailUrl": "string",
+        "location": "string",
+        "isBreaking": "boolean",
+        "viewsCount": "number",
+        "likesCount": "number",
+        "createdAt": "timestamp",
+        "updatedAt": "timestamp"
+      }
+    },
+    "UserProfile": {
+      "collection": "users",
+      "fields": {
+        "id": "string",
+        "email": "string",
+        "displayName": "string",
+        "role": "string",
+        "isActive": "boolean",
+        "phoneNumber": "string",
+        "createdAt": "timestamp",
+        "updatedAt": "timestamp"
+      }
+    },
+    "AppConfig": {
+      "collection": "app_config",
+      "fields": {
+        "appName": "string",
+        "tagline": "string",
+        "aboutText": "string",
+        "helpContactEmail": "string",
+        "helpContactPhone": "string",
+        "helplineAddress": "string",
+        "appVersion": "string"
+      }
+    }
+  }
+}

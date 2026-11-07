@@ -1,0 +1,37 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // News Articles: public read, anyone can seed initially, auth users can create/update/delete
+    match /news_articles/{articleId} {
+      allow read: if true;
+      allow create: if true;
+      allow update: if isAuthenticated();
+      allow delete: if isAuthenticated();
+    }
+
+    // User / Reporter profile, invitation, and role management
+    match /users/{userId} {
+      allow read: if true;
+      allow create, update: if true;
+      allow delete: if isAuthenticated();
+    }
+
+    // Article Comments & Feedback (community discussion & admin moderation)
+    match /comments/{commentId} {
+      allow read: if true;
+      allow create: if true;
+      allow update, delete: if true;
+    }
+
+    // App Configuration (about, help, contact, branding, update alerts)
+    match /app_config/{configId} {
+      allow read: if true;
+      allow write: if true;
+    }
+  }
+}

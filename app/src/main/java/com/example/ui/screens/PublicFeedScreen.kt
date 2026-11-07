@@ -1,0 +1,1381 @@
+package com.example.ui.screens
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.example.model.NewsArticle
+import com.example.ui.theme.*
+import com.example.ui.viewmodel.NewsViewModel
+import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+data class CategoryItem(val name: String, val icon: String)
+
+enum class FeedNavigationTab(val label: String) {
+    HEADLINES("Headlines"),
+    BREAKING("Breaking"),
+    VIDEOS("Video Desk"),
+    SAVED("Saved")
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PublicFeedScreen(
+    viewModel: NewsViewModel,
+    onNavigateToAdmin: () -> Unit,
+    onArticleClick: (NewsArticle) -> Unit
+) {
+    val context = LocalContext.current
+    val articles by viewModel.articles.collectAsState()
+    val searchQuery by viewModel.searchQuery.collectAsState()
+    val selectedCategory by viewModel.selectedCategory.collectAsState()
+    val selectedLanguage by viewModel.selectedLanguage.collectAsState()
+    val bookmarkedIds by viewModel.bookmarkedIds.collectAsState()
+    val likedIds by viewModel.likedIds.collectAsState()
+    val isLoading by viewModel.isLoading.collectAsState()
+    val appConfig by viewModel.appConfig.collectAsState()
+    val themeMode by viewModel.themeMode.collectAsState()
+
+    var activeNavTab by remember { mutableStateOf(FeedNavigationTab.HEADLINES) }
+    var showSettingsDialog by remember { mutableStateOf(false) }
+    var showSecretPinDialog by remember { mutableStateOf(false) }
+    var dismissedUpdateSession by remember { mutableStateOf(false) }
+    var showAppUpdateModal by remember { mutableStateOf(false) }
+
+    LaunchedEffect(appConfig.updateBroadcastActive) {
+        if (appConfig.updateBroadcastActive) {
+            showAppUpdateModal = true
+        }
+    }
+
+    // 5-Second Hold State Tracking on Brand Logo
+    var isHoldingLogo by remember { mutableStateOf(false) }
+    var holdProgress by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(isHoldingLogo) {
+        if (isHoldingLogo) {
+            val totalDurationMs = 5000L
+            val stepMs = 50L
+            var accumulated = 0L
+            while (accumulated < totalDurationMs && isHoldingLogo) {
+                delay(stepMs)
+                accumulated += stepMs
+                holdProgress = (accumulated.toFloat() / totalDurationMs).coerceIn(0f, 1f)
+            }
+            if (accumulated >= totalDurationMs && isHoldingLogo) {
+                isHoldingLogo = false
+                holdProgress = 0f
+                showSecretPinDialog = true
+            }
+        } else {
+            holdProgress = 0f
+        }
+    }
+
+    val categories = remember {
+        listOf(
+            CategoryItem("All", "⚡"),
+            CategoryItem("Local", "🏙️"),
+            CategoryItem("Politics", "🏛️"),
+            CategoryItem("Weather", "🌦️"),
+            CategoryItem("Culture", "🎭"),
+            CategoryItem("Tech", "🚀"),
+            CategoryItem("Crime", "🚨"),
+            CategoryItem("Sports", "⚽"),
+            CategoryItem("Business", "💼")
+        )
+    }
+
+    val mainLanguages = remember {
+        listOf(
+            "All" to "All",
+            "Kannada" to "ಕನ್ನಡ",
+            "English" to "English",
+            "Telugu" to "తెలుగు",
+            "Hindi" to "हिंदी"
+        )
+    }
+
+    // Filter articles according to search, category, language, and active bottom tab
+    val filteredArticles = articles.filter { article ->
+        val matchesSearch = searchQuery.isBlank() ||
+                article.title.contains(searchQuery, ignoreCase = true) ||
+                article.content.contains(searchQuery, ignoreCase = true) ||
+                article.location.contains(searchQuery, ignoreCase = true)
+
+        val matchesCategory = selectedCategory == "All" || article.category.equals(selectedCategory, ignoreCase = true)
+        val matchesLanguage = selectedLanguage == "All" || article.language.equals(selectedLanguage, ignoreCase = true)
+
+        val matchesTab = when (activeNavTab) {
+            FeedNavigationTab.HEADLINES -> true
+            FeedNavigationTab.BREAKING -> article.isBreaking || article.newsType == "BREAKING" || article.newsType == "SCROLLING_TICKER"
+            FeedNavigationTab.VIDEOS -> article.isVideoArticle
+            FeedNavigationTab.SAVED -> bookmarkedIds.contains(article.id)
+        }
+
+        matchesSearch && matchesCategory && matchesLanguage && matchesTab
+    }
+
+    val breakingCount = articles.count { it.isBreaking || it.newsType == "BREAKING" }
+    val videoCount = articles.count { it.isVideoArticle }
+
+    val todayFormatted = remember {
+        SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(Date())
+    }
+
+    // Live pulsating beacon
+    val infiniteTransition = rememberInfiniteTransition(label = "pulse_live")
+    val pulseScale by infiniteTransition.animateFloat(
+        initialValue = 0.85f,
+        targetValue = 1.3f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(850),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "pulse_scale"
+    )
+
+    fun shareArticle(article: NewsArticle) {
+        val shareText = "${article.title}\n\n${article.summary.ifBlank { article.content.take(150) }}...\n\nRead more on ${appConfig.appName}"
+        val sendIntent = Intent().apply {
+            action = Intent.ACTION_SEND
+            putExtra(Intent.EXTRA_TEXT, shareText)
+            type = "text/plain"
+        }
+        val shareIntent = Intent.createChooser(sendIntent, "Share News Report via")
+        try {
+            context.startActivity(shareIntent)
+        } catch (e: Exception) {
+            /* ignore */
+        }
+    }
+
+    fun watchVideo(article: NewsArticle) {
+        if (article.youtubeUrl.isNotBlank()) {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(article.youtubeUrl))
+            try {
+                context.startActivity(intent)
+            } catch (e: Exception) {
+                onArticleClick(article)
+            }
+        } else {
+            onArticleClick(article)
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            Surface(
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
+                tonalElevation = 2.dp,
+                shadowElevation = 1.dp
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                ) {
+                    // Google News & Dailyhunt Top Branding Row
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        // Brand Logo + Secret 5s Hold Gateway
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(16.dp))
+                                .pointerInput(Unit) {
+                                    detectTapGestures(
+                                        onPress = {
+                                            isHoldingLogo = true
+                                            try {
+                                                tryAwaitRelease()
+                                            } finally {
+                                                isHoldingLogo = false
+                                            }
+                                        }
+                                    )
+                                }
+                                .padding(2.dp)
+                                .testTag("app_branding_logo")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                if (isHoldingLogo && holdProgress > 0f) {
+                                    CircularProgressIndicator(
+                                        progress = { holdProgress },
+                                        modifier = Modifier.size(46.dp),
+                                        color = PrimaryIndigo,
+                                        strokeWidth = 3.dp
+                                    )
+                                }
+
+                                Surface(
+                                    modifier = Modifier.size(38.dp),
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = PrimaryIndigo,
+                                    shadowElevation = 3.dp
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        if (appConfig.customLogoUrl.isNotBlank()) {
+                                            AsyncImage(
+                                                model = appConfig.customLogoUrl,
+                                                contentDescription = "Logo",
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Default.Campaign,
+                                                contentDescription = null,
+                                                tint = Color.White,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.width(10.dp))
+
+                            Column {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = appConfig.appName,
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        letterSpacing = (-0.5).sp
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .size(7.dp)
+                                            .scale(pulseScale)
+                                            .clip(CircleShape)
+                                            .background(LiveBroadcastRed)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "LIVE",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = LiveBroadcastRed
+                                    )
+                                }
+                                Text(
+                                    text = if (isHoldingLogo) "Hold ${(5 - (holdProgress * 5)).toInt()}s for Gateway..." else "$todayFormatted • Daily Edition",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isHoldingLogo) PrimaryIndigo else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = if (isHoldingLogo) FontWeight.Bold else FontWeight.Normal
+                                )
+                            }
+                        }
+
+                        // Right actions: Weather Capsule & Settings
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            // Google News Weather Widget Pill
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("⛅", fontSize = 12.sp)
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "28°C",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.width(8.dp))
+
+                            // Settings Button
+                            FilledTonalIconButton(
+                                onClick = { showSettingsDialog = true },
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .testTag("settings_button"),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                                )
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Tune,
+                                    contentDescription = "Settings",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    // Dailyhunt & Google News Modern Search Capsule
+                    GoogleNewsSearchBar(
+                        query = searchQuery,
+                        onQueryChange = viewModel::setSearchQuery,
+                        onClear = { viewModel.setSearchQuery("") }
+                    )
+                }
+            }
+        },
+        bottomBar = {
+            // Dailyhunt / Google News M3 Bottom Navigation
+            NavigationBar(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .windowInsetsPadding(WindowInsets.navigationBars),
+                containerColor = MaterialTheme.colorScheme.surface,
+                tonalElevation = 6.dp
+            ) {
+                NavigationBarItem(
+                    selected = activeNavTab == FeedNavigationTab.HEADLINES,
+                    onClick = { activeNavTab = FeedNavigationTab.HEADLINES },
+                    icon = {
+                        Icon(
+                            imageVector = if (activeNavTab == FeedNavigationTab.HEADLINES) Icons.Filled.Newspaper else Icons.Outlined.Newspaper,
+                            contentDescription = "Headlines"
+                        )
+                    },
+                    label = { Text("Headlines", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = PrimaryIndigo,
+                        indicatorColor = PrimaryIndigo.copy(alpha = 0.15f)
+                    )
+                )
+
+                NavigationBarItem(
+                    selected = activeNavTab == FeedNavigationTab.BREAKING,
+                    onClick = { activeNavTab = FeedNavigationTab.BREAKING },
+                    icon = {
+                        BadgedBox(
+                            badge = {
+                                if (breakingCount > 0) {
+                                    Badge(containerColor = LiveBroadcastRed) {
+                                        Text("$breakingCount", fontSize = 9.sp)
+                                    }
+                                }
+                            }
+                        ) {
+                            Icon(
+                                imageVector = if (activeNavTab == FeedNavigationTab.BREAKING) Icons.Filled.FlashOn else Icons.Outlined.FlashOn,
+                                contentDescription = "Breaking"
+                            )
+                        }
+                    },
+                    label = { Text("Breaking", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = LiveBroadcastRed,
+                        indicatorColor = LiveBroadcastRed.copy(alpha = 0.15f)
+                    )
+                )
+
+                NavigationBarItem(
+                    selected = activeNavTab == FeedNavigationTab.VIDEOS,
+                    onClick = { activeNavTab = FeedNavigationTab.VIDEOS },
+                    icon = {
+                        BadgedBox(
+                            badge = {
+                                if (videoCount > 0) {
+                                    Badge(containerColor = VideoPlayRed) {
+                                        Text("$videoCount", fontSize = 9.sp)
+                                    }
+                                }
+                            }
+                        ) {
+                            Icon(
+                                imageVector = if (activeNavTab == FeedNavigationTab.VIDEOS) Icons.Filled.PlayCircle else Icons.Outlined.PlayCircle,
+                                contentDescription = "Video Desk"
+                            )
+                        }
+                    },
+                    label = { Text("Videos", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = VideoPlayRed,
+                        indicatorColor = VideoPlayRed.copy(alpha = 0.15f)
+                    )
+                )
+
+                NavigationBarItem(
+                    selected = activeNavTab == FeedNavigationTab.SAVED,
+                    onClick = { activeNavTab = FeedNavigationTab.SAVED },
+                    icon = {
+                        BadgedBox(
+                            badge = {
+                                if (bookmarkedIds.isNotEmpty()) {
+                                    Badge(containerColor = AccentAmber) {
+                                        Text("${bookmarkedIds.size}", fontSize = 9.sp)
+                                    }
+                                }
+                            }
+                        ) {
+                            Icon(
+                                imageVector = if (activeNavTab == FeedNavigationTab.SAVED) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                                contentDescription = "Saved"
+                            )
+                        }
+                    },
+                    label = { Text("Saved", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = AccentAmber,
+                        indicatorColor = AccentAmber.copy(alpha = 0.15f)
+                    )
+                )
+            }
+        }
+    ) { padding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .padding(padding)
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Right-to-Left Live Flash / Scrolling Ticker (Shown across tabs or headlines)
+                val tickerArticles = articles.filter { it.isBreaking || it.newsType == "SCROLLING_TICKER" || it.newsType == "BREAKING" }
+                if (tickerArticles.isNotEmpty() && activeNavTab != FeedNavigationTab.SAVED) {
+                    Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
+                        ScrollingNewsMarquee(
+                            articles = tickerArticles,
+                            onArticleClick = onArticleClick
+                        )
+                    }
+                }
+
+                // In-App Update Top Floating Alert Banner (when broadcast is active)
+                if (appConfig.updateBroadcastActive) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = PrimaryIndigo.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, PrimaryIndigo.copy(alpha = 0.35f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 4.dp)
+                            .clickable { showAppUpdateModal = true }
+                            .testTag("update_alert_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                Icon(
+                                    imageVector = Icons.Default.RocketLaunch,
+                                    contentDescription = null,
+                                    tint = PrimaryIndigo,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Column {
+                                    Text(
+                                        text = "Update Available: v${appConfig.latestVersion}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = PrimaryIndigo
+                                    )
+                                    Text(
+                                        text = appConfig.updateTitle.ifBlank { "Tap to install the latest CityVoice app version" },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+
+                            Button(
+                                onClick = { showAppUpdateModal = true },
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = PrimaryIndigo),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.height(30.dp)
+                            ) {
+                                Text("Update", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+
+                // Languages Bar (All, Kannada, English, Telugu, Hindi)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 14.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    mainLanguages.forEach { (langKey, langDisplay) ->
+                        val isSelected = selectedLanguage.equals(langKey, ignoreCase = true)
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = if (isSelected) PrimaryIndigo else MaterialTheme.colorScheme.surface,
+                            border = if (isSelected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(20.dp))
+                                .clickable { viewModel.setSelectedLanguage(langKey) }
+                        ) {
+                            Text(
+                                text = langDisplay,
+                                fontSize = 12.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Category Chips (Dailyhunt & Google News style)
+                if (activeNavTab == FeedNavigationTab.HEADLINES) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 14.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        categories.forEach { cat ->
+                            val isSelected = selectedCategory.equals(cat.name, ignoreCase = true)
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isSelected) SecondaryTeal else MaterialTheme.colorScheme.surface,
+                                border = if (isSelected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { viewModel.setSelectedCategory(cat.name) }
+                                    .testTag("category_tab_${cat.name}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(cat.icon, fontSize = 12.sp)
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(
+                                        text = cat.name,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Feed Section Header
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = when (activeNavTab) {
+                            FeedNavigationTab.HEADLINES -> if (selectedCategory == "All") "Top Stories for You" else "$selectedCategory News"
+                            FeedNavigationTab.BREAKING -> "⚡ Live Breaking Flash"
+                            FeedNavigationTab.VIDEOS -> "🎥 Video Desk Reports"
+                            FeedNavigationTab.SAVED -> "🔖 Saved Bookmarks"
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+
+                    Text(
+                        text = "${filteredArticles.size} stories",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                // Main Feed List
+                if (isLoading) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = PrimaryIndigo, strokeWidth = 3.dp, modifier = Modifier.size(36.dp))
+                    }
+                } else if (filteredArticles.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.padding(24.dp)
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                modifier = Modifier.size(64.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = if (activeNavTab == FeedNavigationTab.SAVED) Icons.Outlined.BookmarkBorder else Icons.Outlined.SearchOff,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(28.dp)
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(14.dp))
+                            Text(
+                                text = if (activeNavTab == FeedNavigationTab.SAVED) "No bookmarks saved yet" else "No news reports found",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = if (activeNavTab == FeedNavigationTab.SAVED) "Tap the bookmark icon on any story to save it here" else "Try clearing search or language filters",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 24.dp)
+                    ) {
+                        itemsIndexed(filteredArticles, key = { _, item -> item.id }) { index, article ->
+                            val isBookmarked = bookmarkedIds.contains(article.id)
+                            val isLiked = likedIds.contains(article.id)
+
+                            // For the first story in Headlines (when not searching), render the Lead Spotlight Card!
+                            if (index == 0 && activeNavTab == FeedNavigationTab.HEADLINES && searchQuery.isBlank()) {
+                                GoogleNewsLeadHeroCard(
+                                    article = article,
+                                    isBookmarked = isBookmarked,
+                                    isLiked = isLiked,
+                                    onBookmarkClick = { viewModel.toggleBookmark(article.id) },
+                                    onLikeClick = { viewModel.toggleLike(article.id) },
+                                    onShareClick = { shareArticle(article) },
+                                    onWatchVideo = { watchVideo(article) },
+                                    onClick = { onArticleClick(article) }
+                                )
+                            } else if (article.isVideoArticle) {
+                                // Dailyhunt Dedicated Video News Card
+                                DailyhuntVideoCard(
+                                    article = article,
+                                    isBookmarked = isBookmarked,
+                                    isLiked = isLiked,
+                                    onBookmarkClick = { viewModel.toggleBookmark(article.id) },
+                                    onLikeClick = { viewModel.toggleLike(article.id) },
+                                    onShareClick = { shareArticle(article) },
+                                    onWatchVideo = { watchVideo(article) },
+                                    onClick = { onArticleClick(article) }
+                                )
+                            } else {
+                                // Google News 2-Column Compact Magazine Card
+                                GoogleNewsCompactRowCard(
+                                    article = article,
+                                    isBookmarked = isBookmarked,
+                                    isLiked = isLiked,
+                                    onBookmarkClick = { viewModel.toggleBookmark(article.id) },
+                                    onLikeClick = { viewModel.toggleLike(article.id) },
+                                    onShareClick = { shareArticle(article) },
+                                    onClick = { onArticleClick(article) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Settings Dialog
+    if (showSettingsDialog) {
+        SettingsDialog(
+            appConfig = appConfig,
+            currentThemeMode = themeMode,
+            onThemeChange = { viewModel.setThemeMode(it) },
+            onDismiss = { showSettingsDialog = false }
+        )
+    }
+
+    // Secret 5-second Hold PIN Dialog
+    if (showSecretPinDialog) {
+        SecretPinDialog(
+            onDismiss = { showSecretPinDialog = false },
+            onVerifyPin = { enteredPin -> viewModel.verifySecretPin(enteredPin) },
+            onPinSuccess = {
+                showSecretPinDialog = false
+                onNavigateToAdmin()
+            }
+        )
+    }
+
+    // Real-Time Firebase In-App Update Dialog
+    if (showAppUpdateModal && !dismissedUpdateSession) {
+        AppUpdateDialog(
+            appConfig = appConfig,
+            onDismiss = {
+                showAppUpdateModal = false
+                dismissedUpdateSession = true
+            }
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 🌟 Google News & Dailyhunt Premium Components
+// ---------------------------------------------------------------------------
+
+@Composable
+fun GoogleNewsSearchBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onClear: () -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(48.dp),
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Default.Search,
+                contentDescription = null,
+                tint = PrimaryIndigo,
+                modifier = Modifier.size(19.dp)
+            )
+
+            Spacer(modifier = Modifier.width(10.dp))
+
+            TextField(
+                value = query,
+                onValueChange = onQueryChange,
+                placeholder = {
+                    Text(
+                        "Search stories, city, topics...",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                    )
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("search_input"),
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = Color.Transparent,
+                    unfocusedContainerColor = Color.Transparent,
+                    focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent
+                ),
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyMedium
+            )
+
+            if (query.isNotEmpty()) {
+                IconButton(onClick = onClear, modifier = Modifier.size(26.dp)) {
+                    Icon(Icons.Default.Close, contentDescription = "Clear", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(15.dp))
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Lead Spotlight Hero Card (Google News "Briefing Lead Story")
+ */
+@Composable
+fun GoogleNewsLeadHeroCard(
+    article: NewsArticle,
+    isBookmarked: Boolean,
+    isLiked: Boolean,
+    onBookmarkClick: () -> Unit,
+    onLikeClick: () -> Unit,
+    onShareClick: () -> Unit,
+    onWatchVideo: () -> Unit,
+    onClick: () -> Unit
+) {
+    val thumbnail = article.effectiveThumbnail
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .clickable(onClick = onClick)
+            .testTag("lead_hero_card_${article.id}"),
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f))
+    ) {
+        Column {
+            if (thumbnail.isNotBlank()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(210.dp)
+                ) {
+                    AsyncImage(
+                        model = thumbnail,
+                        contentDescription = article.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+
+                    // Scrim gradient
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(
+                                        Color.Black.copy(alpha = 0.45f),
+                                        Color.Transparent,
+                                        Color.Black.copy(alpha = 0.8f)
+                                    )
+                                )
+                            )
+                    )
+
+                    // Top Badges
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = PrimaryIndigo.copy(alpha = 0.95f),
+                            shadowElevation = 2.dp
+                        ) {
+                            Text(
+                                text = "TOP STORY • ${article.category.uppercase()}",
+                                color = Color.White,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+
+                        if (article.isVideoArticle) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = VideoPlayRed.copy(alpha = 0.95f),
+                                modifier = Modifier.clickable(onClick = onWatchVideo)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
+                                    Spacer(modifier = Modifier.width(3.dp))
+                                    Text("VIDEO", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+
+                    // Bottom metadata inside hero image
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.LocationOn, contentDescription = null, tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.size(14.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(article.location, color = Color.White, style = MaterialTheme.typography.labelSmall)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("•", color = Color.White.copy(alpha = 0.7f), fontSize = 11.sp)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("${article.language.uppercase()}", color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text(
+                    text = article.title,
+                    style = MaterialTheme.typography.titleLarge.copy(fontFamily = resolveFontFamily(article.fontFamily)),
+                    fontWeight = FontWeight.Bold,
+                    lineHeight = 25.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                Text(
+                    text = article.summary.ifBlank { article.content },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    lineHeight = 20.sp
+                )
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Divider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f), thickness = 0.8.dp)
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // Action Bar: Author, Likes, Bookmark, Share
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(PrimaryIndigo.copy(alpha = 0.15f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = article.authorName.take(1).uppercase(),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = PrimaryIndigo
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = article.authorName,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        // Like Button (if enabled by reporter)
+                        if (article.showLikes) {
+                            IconButton(onClick = onLikeClick, modifier = Modifier.size(36.dp)) {
+                                Icon(
+                                    imageVector = if (isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                                    contentDescription = "Like",
+                                    tint = if (isLiked) LiveBroadcastRed else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+
+                        // Bookmark Button
+                        IconButton(onClick = onBookmarkClick, modifier = Modifier.size(36.dp)) {
+                            Icon(
+                                imageVector = if (isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                                contentDescription = "Bookmark",
+                                tint = if (isBookmarked) AccentAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+
+                        // Share Button
+                        IconButton(onClick = onShareClick, modifier = Modifier.size(36.dp)) {
+                            Icon(
+                                imageVector = Icons.Outlined.Share,
+                                contentDescription = "Share",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Signature Google News 2-Column Magazine Card
+ * Left: Category pill, headline, author, reading time. Right: 1:1 rounded square thumbnail.
+ */
+@Composable
+fun GoogleNewsCompactRowCard(
+    article: NewsArticle,
+    isBookmarked: Boolean,
+    isLiked: Boolean,
+    onBookmarkClick: () -> Unit,
+    onLikeClick: () -> Unit,
+    onShareClick: () -> Unit,
+    onClick: () -> Unit
+) {
+    val thumbnail = article.effectiveThumbnail
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick)
+            .testTag("news_row_card_${article.id}"),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f))
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                // Left Column: Text & Meta
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 12.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = PrimaryIndigo.copy(alpha = 0.1f)
+                        ) {
+                            Text(
+                                text = "${article.language.uppercase()} • ${article.category.uppercase()}",
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = PrimaryIndigo,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+
+                        if (article.isBreaking || article.newsType == "BREAKING") {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Badge(containerColor = LiveBroadcastRed) {
+                                Text("FLASH", fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    Text(
+                        text = article.title,
+                        style = MaterialTheme.typography.titleMedium.copy(fontFamily = resolveFontFamily(article.fontFamily)),
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        lineHeight = 20.sp
+                    )
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    Text(
+                        text = "📍 ${article.location} • ${(article.content.length / 220).coerceAtLeast(1)} min read",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                // Right Column: 1:1 Rounded Square Thumbnail
+                if (thumbnail.isNotBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .size(92.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                    ) {
+                        AsyncImage(
+                            model = thumbnail,
+                            contentDescription = article.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+
+                        if (article.isVideoArticle) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.Center)
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .background(VideoPlayRed.copy(alpha = 0.85f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Footer: Author & Quick Action Buttons
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "By ${article.authorName}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = FontWeight.Medium
+                )
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (article.showLikes) {
+                        IconButton(onClick = onLikeClick, modifier = Modifier.size(32.dp)) {
+                            Icon(
+                                imageVector = if (isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                                contentDescription = null,
+                                tint = if (isLiked) LiveBroadcastRed else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+
+                    IconButton(onClick = onBookmarkClick, modifier = Modifier.size(32.dp)) {
+                        Icon(
+                            imageVector = if (isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                            contentDescription = null,
+                            tint = if (isBookmarked) AccentAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+
+                    IconButton(onClick = onShareClick, modifier = Modifier.size(32.dp)) {
+                        Icon(
+                            imageVector = Icons.Outlined.Share,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Dedicated Dailyhunt Video Card with Auto YouTube Playback
+ */
+@Composable
+fun DailyhuntVideoCard(
+    article: NewsArticle,
+    isBookmarked: Boolean,
+    isLiked: Boolean,
+    onBookmarkClick: () -> Unit,
+    onLikeClick: () -> Unit,
+    onShareClick: () -> Unit,
+    onWatchVideo: () -> Unit,
+    onClick: () -> Unit
+) {
+    val thumbnail = article.effectiveThumbnail
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(onClick = onClick)
+            .testTag("video_card_${article.id}"),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        border = BorderStroke(1.dp, VideoPlayRed.copy(alpha = 0.25f))
+    ) {
+        Column {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(180.dp)
+            ) {
+                AsyncImage(
+                    model = thumbnail,
+                    contentDescription = article.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+
+                // Dark gradient overlay
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f))
+                            )
+                        )
+                )
+
+                // Big Centered YouTube Play Button
+                Surface(
+                    shape = CircleShape,
+                    color = VideoPlayRed.copy(alpha = 0.92f),
+                    shadowElevation = 6.dp,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(52.dp)
+                        .clickable(onClick = onWatchVideo)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.PlayArrow, contentDescription = "Play Video", tint = Color.White, modifier = Modifier.size(30.dp))
+                    }
+                }
+
+                // Top YouTube Badge
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color.Black.copy(alpha = 0.7f),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.VideoLibrary, contentDescription = null, tint = VideoPlayRed, modifier = Modifier.size(13.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("YOUTUBE REPORT", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                // Bottom Views & Location
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (article.showViews) {
+                        Icon(Icons.Default.Visibility, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("${article.viewsCount + 450} views", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text("•", color = Color.White.copy(alpha = 0.7f))
+                        Spacer(modifier = Modifier.width(10.dp))
+                    }
+                    Text(article.location, color = Color.White, style = MaterialTheme.typography.labelSmall)
+                }
+            }
+
+            Column(modifier = Modifier.padding(14.dp)) {
+                Text(
+                    text = article.title,
+                    style = MaterialTheme.typography.titleMedium.copy(fontFamily = resolveFontFamily(article.fontFamily)),
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        onClick = onWatchVideo,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, VideoPlayRed),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.height(34.dp)
+                    ) {
+                        Icon(Icons.Default.PlayArrow, contentDescription = null, tint = VideoPlayRed, modifier = Modifier.size(14.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Watch Video", color = VideoPlayRed, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (article.showLikes) {
+                            IconButton(onClick = onLikeClick, modifier = Modifier.size(32.dp)) {
+                                Icon(
+                                    imageVector = if (isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                                    contentDescription = null,
+                                    tint = if (isLiked) LiveBroadcastRed else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+
+                        IconButton(onClick = onBookmarkClick, modifier = Modifier.size(32.dp)) {
+                            Icon(
+                                imageVector = if (isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                                contentDescription = null,
+                                tint = if (isBookmarked) AccentAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+
+                        IconButton(onClick = onShareClick, modifier = Modifier.size(32.dp)) {
+                            Icon(
+                                imageVector = Icons.Outlined.Share,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

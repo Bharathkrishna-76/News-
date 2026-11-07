@@ -1,0 +1,1304 @@
+package com.example.ui.screens
+
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.example.model.AppConfig
+import com.example.model.ArticleComment
+import com.example.model.NewsArticle
+import com.example.model.UserProfile
+import com.example.model.UserRole
+import com.example.ui.theme.*
+import com.example.ui.viewmodel.NewsViewModel
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AdminReportsScreen(
+    viewModel: NewsViewModel,
+    onBack: () -> Unit,
+    onSignOut: () -> Unit
+) {
+    val context = LocalContext.current
+    val articles by viewModel.articles.collectAsState()
+    val reporters by viewModel.reportersList.collectAsState()
+    val allComments by viewModel.allComments.collectAsState()
+    val appConfig by viewModel.appConfig.collectAsState()
+    val currentUserProfile by viewModel.currentUserProfile.collectAsState()
+    val currentUser = Firebase.auth.currentUser
+
+    // Admin vs Reporter role check
+    val isAdmin = currentUserProfile?.isAdmin == true ||
+            currentUser?.email.equals("echo.cloud76@gmail.com", ignoreCase = true)
+    val isDeactivated = currentUserProfile != null && !currentUserProfile!!.isActive && !isAdmin
+
+    var selectedAdminTab by remember { mutableIntStateOf(0) } // 0: Reports, 1: Reporters, 2: Comments, 3: App Branding
+    var showAddDialog by remember { mutableStateOf(false) }
+    var showInviteDialog by remember { mutableStateOf(false) }
+    var editingArticle by remember { mutableStateOf<NewsArticle?>(null) }
+    var snackbarMessage by remember { mutableStateOf<String?>(null) }
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(snackbarMessage) {
+        snackbarMessage?.let {
+            snackbarHostState.showSnackbar(it)
+            snackbarMessage = null
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (isAdmin) PrimaryIndigo else SecondaryTeal),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (isAdmin) Icons.Default.AdminPanelSettings else Icons.Default.EditNote,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = if (isAdmin) "Administrator Portal" else "Reporter Studio",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Badge(
+                                    containerColor = if (isAdmin) PrimaryIndigo.copy(alpha = 0.2f) else SecondaryTeal.copy(alpha = 0.2f)
+                                ) {
+                                    Text(
+                                        text = if (isAdmin) "ADMIN" else "REPORTER",
+                                        color = if (isAdmin) PrimaryIndigo else SecondaryTeal,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 9.sp,
+                                        modifier = Modifier.padding(horizontal = 4.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = currentUser?.email ?: "Signed In User",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack, modifier = Modifier.testTag("admin_feed_back_button")) {
+                        Icon(Icons.Default.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                actions = {
+                    IconButton(
+                        onClick = {
+                            Firebase.auth.signOut()
+                            onSignOut()
+                        },
+                        modifier = Modifier.testTag("sign_out_button")
+                    ) {
+                        Icon(Icons.Default.Logout, contentDescription = "Sign Out", tint = MaterialTheme.colorScheme.error)
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
+            )
+        },
+        floatingActionButton = {
+            if (!isDeactivated && (selectedAdminTab == 0 || !isAdmin)) {
+                ExtendedFloatingActionButton(
+                    onClick = { showAddDialog = true },
+                    containerColor = PrimaryIndigo,
+                    contentColor = Color.White,
+                    modifier = Modifier.testTag("add_article_fab"),
+                    icon = { Icon(Icons.Default.Add, contentDescription = null) },
+                    text = { Text("Publish News", fontWeight = FontWeight.Bold) }
+                )
+            }
+        },
+        snackbarHost = { SnackbarHost(snackbarHostState) }
+    ) { padding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .padding(padding)
+        ) {
+            if (isDeactivated) {
+                // Blocked reporter view
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Card(
+                        modifier = Modifier.padding(24.dp),
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f)),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Icon(Icons.Default.Block, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(54.dp))
+                            Spacer(modifier = Modifier.height(16.dp))
+                            Text("Account Deactivated", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error)
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                "Your reporter access has been temporarily blocked by the Administrator. Please contact the newsroom administrator to reactivate your credentials.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                            )
+                        }
+                    }
+                }
+            } else {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    // Navigation Tabs
+                    if (isAdmin) {
+                        TabRow(
+                            selectedTabIndex = selectedAdminTab,
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            contentColor = PrimaryIndigo
+                        ) {
+                            Tab(
+                                selected = selectedAdminTab == 0,
+                                onClick = { selectedAdminTab = 0 },
+                                text = { Text("News (${articles.size})", fontWeight = FontWeight.SemiBold, fontSize = 12.sp) },
+                                icon = { Icon(Icons.Default.Article, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                            )
+                            Tab(
+                                selected = selectedAdminTab == 1,
+                                onClick = { selectedAdminTab = 1 },
+                                text = { Text("Reporters", fontWeight = FontWeight.SemiBold, fontSize = 12.sp) },
+                                icon = { Icon(Icons.Default.People, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                            )
+                            Tab(
+                                selected = selectedAdminTab == 2,
+                                onClick = { selectedAdminTab = 2 },
+                                text = { Text("Feedback (${allComments.size})", fontWeight = FontWeight.SemiBold, fontSize = 12.sp) },
+                                icon = { Icon(Icons.Default.QuestionAnswer, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                            )
+                            Tab(
+                                selected = selectedAdminTab == 3,
+                                onClick = { selectedAdminTab = 3 },
+                                text = { Text("Branding", fontWeight = FontWeight.SemiBold, fontSize = 12.sp) },
+                                icon = { Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                            )
+                        }
+                    } else {
+                        // Reporter view tabs: News & Comments Feedback
+                        TabRow(
+                            selectedTabIndex = selectedAdminTab.coerceAtMost(1),
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            contentColor = PrimaryIndigo
+                        ) {
+                            Tab(
+                                selected = selectedAdminTab == 0,
+                                onClick = { selectedAdminTab = 0 },
+                                text = { Text("My News Stories", fontWeight = FontWeight.SemiBold) },
+                                icon = { Icon(Icons.Default.Article, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                            )
+                            Tab(
+                                selected = selectedAdminTab == 1,
+                                onClick = { selectedAdminTab = 1 },
+                                text = { Text("Comments & Feedback (${allComments.size})", fontWeight = FontWeight.SemiBold) },
+                                icon = { Icon(Icons.Default.QuestionAnswer, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                            )
+                        }
+                    }
+
+                    // Content View
+                    if (isAdmin) {
+                        when (selectedAdminTab) {
+                            0 -> AdminReportsListTab(
+                                articles = articles,
+                                onEdit = { editingArticle = it },
+                                onDelete = {
+                                    viewModel.deleteArticle(
+                                        it.id,
+                                        onSuccess = { snackbarMessage = "Report deleted successfully" },
+                                        onError = { err -> snackbarMessage = err }
+                                    )
+                                },
+                                onAddNew = { showAddDialog = true }
+                            )
+                            1 -> AdminReportersManagementTab(
+                                reporters = reporters,
+                                onInviteClick = { showInviteDialog = true },
+                                onToggleStatus = { user, isActive ->
+                                    viewModel.toggleReporterStatus(
+                                        user.id,
+                                        isActive,
+                                        onSuccess = {
+                                            snackbarMessage = if (isActive) "${user.displayName} Activated" else "${user.displayName} Blocked"
+                                        },
+                                        onError = { snackbarMessage = it }
+                                    )
+                                },
+                                onPromoteAdmin = { user ->
+                                    viewModel.updateReporterRole(
+                                        user.id,
+                                        UserRole.ADMIN.name,
+                                        onSuccess = { snackbarMessage = "${user.displayName} promoted to Admin" },
+                                        onError = { snackbarMessage = it }
+                                    )
+                                }
+                            )
+                            2 -> AdminCommentsModerationTab(
+                                comments = allComments,
+                                onDeleteComment = { commentId ->
+                                    viewModel.deleteComment(
+                                        commentId,
+                                        onSuccess = { snackbarMessage = "Comment removed" },
+                                        onError = { snackbarMessage = it }
+                                    )
+                                }
+                            )
+                            3 -> AdminAppConfigTab(
+                                appConfig = appConfig,
+                                onSaveConfig = { updatedConfig ->
+                                    viewModel.updateAppConfig(
+                                        updatedConfig,
+                                        onSuccess = { snackbarMessage = "App Branding & Settings Saved!" },
+                                        onError = { snackbarMessage = it }
+                                    )
+                                }
+                            )
+                        }
+                    } else {
+                        when (selectedAdminTab) {
+                            0 -> AdminReportsListTab(
+                                articles = articles,
+                                onEdit = { editingArticle = it },
+                                onDelete = {
+                                    viewModel.deleteArticle(
+                                        it.id,
+                                        onSuccess = { snackbarMessage = "Report deleted" },
+                                        onError = { err -> snackbarMessage = err }
+                                    )
+                                },
+                                onAddNew = { showAddDialog = true }
+                            )
+                            else -> AdminCommentsModerationTab(
+                                comments = allComments,
+                                onDeleteComment = { commentId ->
+                                    viewModel.deleteComment(
+                                        commentId,
+                                        onSuccess = { snackbarMessage = "Comment removed" },
+                                        onError = { snackbarMessage = it }
+                                    )
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showInviteDialog) {
+        InviteReporterDialog(
+            onDismiss = { showInviteDialog = false },
+            onInvite = { email, name, role ->
+                viewModel.inviteReporter(
+                    email = email,
+                    role = role,
+                    displayName = name,
+                    onSuccess = {
+                        showInviteDialog = false
+                        snackbarMessage = "Reporter invitation created for $email!"
+
+                        // Launch Mail Intent
+                        val mailIntent = Intent(Intent.ACTION_SENDTO).apply {
+                            data = Uri.parse("mailto:$email")
+                            putExtra(Intent.EXTRA_SUBJECT, "CityVoice Newsroom Reporter Invitation")
+                            putExtra(
+                                Intent.EXTRA_TEXT,
+                                "Hello $name,\n\nYou have been invited by the Administrator to join the CityVoice Newsroom team as a $role.\n\nPlease install CityVoice app and sign in with Google using this email address ($email) to access your Reporter Studio account.\n\nRegards,\nCityVoice Newsroom Administration"
+                            )
+                        }
+                        try {
+                            context.startActivity(Intent.createChooser(mailIntent, "Send Invitation Email via"))
+                        } catch (e: Exception) {
+                            /* ignore */
+                        }
+                    },
+                    onError = { err -> snackbarMessage = err }
+                )
+            }
+        )
+    }
+
+    if (showAddDialog) {
+        ArticleEditorDialog(
+            article = null,
+            onDismiss = { showAddDialog = false },
+            onSave = { newArticle ->
+                viewModel.addArticle(
+                    newArticle,
+                    onSuccess = {
+                        showAddDialog = false
+                        snackbarMessage = "Report published successfully!"
+                    },
+                    onError = { err -> snackbarMessage = err }
+                )
+            }
+        )
+    }
+
+    editingArticle?.let { article ->
+        ArticleEditorDialog(
+            article = article,
+            onDismiss = { editingArticle = null },
+            onSave = { updated ->
+                viewModel.updateArticle(
+                    updated,
+                    onSuccess = {
+                        editingArticle = null
+                        snackbarMessage = "Report updated successfully!"
+                    },
+                    onError = { err -> snackbarMessage = err }
+                )
+            }
+        )
+    }
+}
+
+@Composable
+fun InviteReporterDialog(
+    onDismiss: () -> Unit,
+    onInvite: (email: String, name: String, role: String) -> Unit
+) {
+    var email by remember { mutableStateOf("") }
+    var name by remember { mutableStateOf("") }
+    var selectedRole by remember { mutableStateOf(UserRole.REPORTER.name) }
+    var emailError by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.PersonAdd, contentDescription = null, tint = PrimaryIndigo)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Invite News Reporter", fontWeight = FontWeight.Bold)
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    "Enter the Google / Gmail ID of the reporter. When they sign into the app with Google Auth using this Gmail, their reporter role will automatically link and verify.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                OutlinedTextField(
+                    value = email,
+                    onValueChange = { email = it; emailError = null },
+                    label = { Text("Gmail / Google Email Address") },
+                    placeholder = { Text("reporter@gmail.com") },
+                    isError = emailError != null,
+                    supportingText = emailError?.let { { Text(it) } },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                )
+
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Reporter Display Name") },
+                    placeholder = { Text("Rahul Sharma") },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                )
+
+                Text("Assign Role Permissions", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    FilterChip(
+                        selected = selectedRole == UserRole.REPORTER.name,
+                        onClick = { selectedRole = UserRole.REPORTER.name },
+                        label = { Text("Reporter") },
+                        modifier = Modifier.weight(1f)
+                    )
+                    FilterChip(
+                        selected = selectedRole == UserRole.ADMIN.name,
+                        onClick = { selectedRole = UserRole.ADMIN.name },
+                        label = { Text("Admin") },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (email.isBlank() || !email.contains("@")) {
+                        emailError = "Please enter a valid Gmail address"
+                    } else {
+                        onInvite(email.trim(), name.ifBlank { "News Reporter" }, selectedRole)
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = PrimaryIndigo),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Icon(Icons.Default.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Invite & Mail")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
+@Composable
+fun AdminCommentsModerationTab(
+    comments: List<ArticleComment>,
+    onDeleteComment: (String) -> Unit
+) {
+    var searchQuery by remember { mutableStateOf("") }
+
+    val filteredComments = comments.filter { comment ->
+        searchQuery.isBlank() ||
+                comment.commentText.contains(searchQuery, ignoreCase = true) ||
+                comment.articleTitle.contains(searchQuery, ignoreCase = true) ||
+                comment.userName.contains(searchQuery, ignoreCase = true) ||
+                comment.userEmail.contains(searchQuery, ignoreCase = true)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(16.dp)
+    ) {
+        Text(
+            text = "💬 Community Comments & Feedback Moderation",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold
+        )
+        Text(
+            text = "Monitor and moderate public comments posted across all news articles",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            placeholder = { Text("Filter comments by user, text, or story title...") },
+            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = PrimaryIndigo) },
+            trailingIcon = if (searchQuery.isNotEmpty()) {
+                { IconButton(onClick = { searchQuery = "" }) { Icon(Icons.Default.Close, contentDescription = "Clear") } }
+            } else null,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp)
+        )
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        if (filteredComments.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = if (searchQuery.isBlank()) "No community comments posted yet." else "No comments match your search.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        } else {
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(bottom = 80.dp)
+            ) {
+                items(filteredComments, key = { it.id }) { comment ->
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = PrimaryIndigo.copy(alpha = 0.12f)
+                                ) {
+                                    Text(
+                                        text = comment.articleTitle.ifBlank { "News Story" },
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = PrimaryIndigo,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+
+                                TextButton(
+                                    onClick = { onDeleteComment(comment.id) },
+                                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                                ) {
+                                    Icon(Icons.Outlined.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Delete", fontSize = 12.sp)
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(8.dp))
+
+                            Text(
+                                text = comment.commentText,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium
+                            )
+
+                            Spacer(modifier = Modifier.height(8.dp))
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "👤 ${comment.userName} (${comment.userEmail.ifBlank { "Anonymous" }})",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+
+                                Text(
+                                    text = SimpleDateFormat("MMM d, h:mm a", Locale.getDefault()).format(Date(comment.createdAtMillis)),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun AdminReportsListTab(
+    articles: List<NewsArticle>,
+    onEdit: (NewsArticle) -> Unit,
+    onDelete: (NewsArticle) -> Unit,
+    onAddNew: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(16.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column {
+                Text(
+                    text = "Published News Stories",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Manage breaking news, marquee tickers, and feed stories",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            FilledTonalButton(
+                onClick = onAddNew,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.testTag("add_report_button")
+            ) {
+                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("New")
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        if (articles.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("No news reports found. Tap '+ New' to publish.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        } else {
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(bottom = 90.dp)
+            ) {
+                items(articles, key = { it.id }) { article ->
+                    AdminReportItemCard(
+                        article = article,
+                        onEdit = { onEdit(article) },
+                        onDelete = { onDelete(article) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun AdminReportItemCard(
+    article: NewsArticle,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f))
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    // Language Badge
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = PrimaryIndigo.copy(alpha = 0.12f)
+                    ) {
+                        Text(
+                            text = "${article.language} • ${article.category}",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = PrimaryIndigo,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+
+                    if (article.isVideoArticle) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = BreakingRed.copy(alpha = 0.12f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Default.PlayArrow, contentDescription = null, tint = BreakingRed, modifier = Modifier.size(12.dp))
+                                Spacer(modifier = Modifier.width(2.dp))
+                                Text("YouTube", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = BreakingRed)
+                            }
+                        }
+                    }
+                }
+
+                if (article.isBreaking || article.newsType == "BREAKING") {
+                    Badge(containerColor = BreakingRed) {
+                        Text("BREAKING", fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 4.dp))
+                    }
+                } else if (article.newsType == "SCROLLING_TICKER") {
+                    Badge(containerColor = SecondaryTeal) {
+                        Text("TICKER", fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 4.dp))
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Text(
+                text = article.title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            Text(
+                text = "📍 ${article.location} • By ${article.authorName}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Divider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f))
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(onClick = onEdit, modifier = Modifier.testTag("edit_article_${article.id}")) {
+                    Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Edit")
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                TextButton(
+                    onClick = onDelete,
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.testTag("delete_article_${article.id}")
+                ) {
+                    Icon(Icons.Outlined.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Delete")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun AdminReportersManagementTab(
+    reporters: List<UserProfile>,
+    onInviteClick: () -> Unit,
+    onToggleStatus: (UserProfile, Boolean) -> Unit,
+    onPromoteAdmin: (UserProfile) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(16.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Reporter & Editor Management",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Invite Google Auth reporters, activate, or block access",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Button(
+                onClick = onInviteClick,
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = PrimaryIndigo)
+            ) {
+                Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("Invite")
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        if (reporters.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("No registered reporters yet. Tap '+ Invite' to add a Google Auth reporter.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        } else {
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(bottom = 80.dp)
+            ) {
+                items(reporters, key = { it.id }) { reporter ->
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (reporter.isInvited) AccentAmber.copy(alpha = 0.18f)
+                                            else if (reporter.isActive) PrimaryIndigo.copy(alpha = 0.15f)
+                                            else Color.Red.copy(alpha = 0.15f)
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = if (reporter.isAdmin) Icons.Default.Shield else if (reporter.isInvited) Icons.Default.MailOutline else Icons.Default.Person,
+                                        contentDescription = null,
+                                        tint = if (reporter.isInvited) AccentAmber else if (reporter.isActive) PrimaryIndigo else Color.Red,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.width(12.dp))
+
+                                Column {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            text = reporter.displayName.ifBlank { "Journalist" },
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Badge(
+                                            containerColor = if (reporter.isInvited) AccentAmber.copy(alpha = 0.2f)
+                                            else if (reporter.isActive) SuccessGreen.copy(alpha = 0.2f)
+                                            else Color.Red.copy(alpha = 0.2f)
+                                        ) {
+                                            Text(
+                                                text = if (reporter.isInvited) "INVITED" else if (reporter.isActive) "ACTIVE" else "BLOCKED",
+                                                color = if (reporter.isInvited) AccentAmber else if (reporter.isActive) SuccessGreen else Color.Red,
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(horizontal = 4.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = reporter.email,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+
+                            // Actions
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (reporter.isActive && !reporter.isInvited) {
+                                    OutlinedButton(
+                                        onClick = { onToggleStatus(reporter, false) },
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.Red),
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        Text("Block", fontSize = 12.sp)
+                                    }
+                                } else {
+                                    Button(
+                                        onClick = { onToggleStatus(reporter, true) },
+                                        colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen),
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        Text("Activate", fontSize = 12.sp)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun AdminAppConfigTab(
+    appConfig: AppConfig,
+    onSaveConfig: (AppConfig) -> Unit
+) {
+    var appName by remember(appConfig) { mutableStateOf(appConfig.appName) }
+    var tagline by remember(appConfig) { mutableStateOf(appConfig.tagline) }
+    var aboutText by remember(appConfig) { mutableStateOf(appConfig.aboutText) }
+    var helpEmail by remember(appConfig) { mutableStateOf(appConfig.helpContactEmail) }
+    var helpPhone by remember(appConfig) { mutableStateOf(appConfig.helpContactPhone) }
+    var helplineAddress by remember(appConfig) { mutableStateOf(appConfig.helplineAddress) }
+    var secretPin by remember(appConfig) { mutableStateOf(appConfig.secretPin) }
+    var appVersion by remember(appConfig) { mutableStateOf(appConfig.appVersion) }
+    var customLogoUrl by remember(appConfig) { mutableStateOf(appConfig.customLogoUrl) }
+    var defaultFontFamily by remember(appConfig) { mutableStateOf(appConfig.defaultFontFamily) }
+    var scrollingMarqueeText by remember(appConfig) { mutableStateOf(appConfig.scrollingMarqueeText) }
+    var latestVersion by remember(appConfig) { mutableStateOf(appConfig.latestVersion) }
+    var updateTitle by remember(appConfig) { mutableStateOf(appConfig.updateTitle) }
+    var updateNotes by remember(appConfig) { mutableStateOf(appConfig.updateNotes) }
+    var updateApkUrl by remember(appConfig) { mutableStateOf(appConfig.updateApkUrl) }
+    var isUpdateForce by remember(appConfig) { mutableStateOf(appConfig.isUpdateForce) }
+    var updateBroadcastActive by remember(appConfig) { mutableStateOf(appConfig.updateBroadcastActive) }
+
+    val fontsList = listOf("Default", "Kannada", "Anek Kannada", "Noto Serif Kannada", "Hubballi", "Baloo", "Poppins", "Playfair", "Roboto Mono", "Serif", "Monospace", "Cursive")
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Text(
+            text = "🎨 Brand Kit & Newsroom Configuration",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold
+        )
+        Text(
+            text = "Customize app icon branding, default typography fonts, marquee ticker message, and gateway PIN",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        OutlinedTextField(
+            value = appName,
+            onValueChange = { appName = it },
+            label = { Text("App Name (Branding)") },
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp)
+        )
+
+        OutlinedTextField(
+            value = customLogoUrl,
+            onValueChange = { customLogoUrl = it },
+            label = { Text("Custom Logo Image URL (Brand Kit Icon)") },
+            placeholder = { Text("https://...") },
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp)
+        )
+
+        Text("Default Global Typography Font", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            fontsList.forEach { font ->
+                val isSelected = defaultFontFamily.equals(font, ignoreCase = true)
+                val resolvedFamily = when (font.lowercase()) {
+                    "kannada", "noto" -> NotoSansKannadaFamily
+                    "anek kannada", "anek" -> AnekKannadaFamily
+                    "noto serif kannada" -> NotoSerifKannadaFamily
+                    "hubballi" -> HubballiFamily
+                    "baloo" -> BalooTammaFamily
+                    "poppins" -> PoppinsFamily
+                    "playfair", "playfair display" -> PlayfairDisplayFamily
+                    "roboto_mono", "roboto mono" -> RobotoMonoFamily
+                    "serif" -> FontFamily.Serif
+                    "monospace" -> FontFamily.Monospace
+                    "cursive" -> FontFamily.Cursive
+                    else -> FontFamily.Default
+                }
+                FilterChip(
+                    selected = isSelected,
+                    onClick = { defaultFontFamily = font },
+                    label = { Text(font, fontFamily = resolvedFamily, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal) },
+                    shape = RoundedCornerShape(16.dp),
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = PrimaryIndigo,
+                        selectedLabelColor = Color.White
+                    )
+                )
+            }
+        }
+
+        OutlinedTextField(
+            value = scrollingMarqueeText,
+            onValueChange = { scrollingMarqueeText = it },
+            label = { Text("Scrolling Right-to-Left Ticker Alert Text") },
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp)
+        )
+
+        OutlinedTextField(
+            value = tagline,
+            onValueChange = { tagline = it },
+            label = { Text("App Tagline / Subtitle") },
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp)
+        )
+
+        OutlinedTextField(
+            value = aboutText,
+            onValueChange = { aboutText = it },
+            label = { Text("About App Mission Description") },
+            modifier = Modifier.fillMaxWidth().height(90.dp),
+            shape = RoundedCornerShape(12.dp)
+        )
+
+        OutlinedTextField(
+            value = helpEmail,
+            onValueChange = { helpEmail = it },
+            label = { Text("Newsroom & Help Email") },
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp)
+        )
+
+        OutlinedTextField(
+            value = helpPhone,
+            onValueChange = { helpPhone = it },
+            label = { Text("Helpline Phone Number / WhatsApp") },
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp)
+        )
+
+        OutlinedTextField(
+            value = helplineAddress,
+            onValueChange = { helplineAddress = it },
+            label = { Text("Physical Office / Newsroom Address") },
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp)
+        )
+
+        OutlinedTextField(
+            value = secretPin,
+            onValueChange = { if (it.length <= 6) secretPin = it },
+            label = { Text("Secret Gateway 4-Digit PIN (Default: 7676)") },
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp)
+        )
+
+        OutlinedTextField(
+            value = appVersion,
+            onValueChange = { appVersion = it },
+            label = { Text("Displayed App Version") },
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp)
+        )
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        // 🚀 In-App Update & Broadcast Release Manager
+        Card(
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = PrimaryIndigo.copy(alpha = 0.08f)),
+            border = BorderStroke(1.dp, PrimaryIndigo.copy(alpha = 0.35f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.RocketLaunch, contentDescription = null, tint = PrimaryIndigo)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("🚀 In-App Update & Release Manager", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                }
+                Text(
+                    text = "When you make changes to the app, set the new version number, write release notes, and broadcast. All users will instantly get an in-app update notification with an update button!",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                OutlinedTextField(
+                    value = latestVersion,
+                    onValueChange = { latestVersion = it },
+                    label = { Text("New Release Version (e.g. 2.6.0)") },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                )
+
+                OutlinedTextField(
+                    value = updateTitle,
+                    onValueChange = { updateTitle = it },
+                    label = { Text("Update Notification Headline") },
+                    placeholder = { Text("New CityVoice Update Available!") },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                )
+
+                OutlinedTextField(
+                    value = updateNotes,
+                    onValueChange = { updateNotes = it },
+                    label = { Text("Release Notes / What's New") },
+                    placeholder = { Text("• Added new features\n• Bug fixes") },
+                    modifier = Modifier.fillMaxWidth().height(90.dp),
+                    shape = RoundedCornerShape(12.dp)
+                )
+
+                OutlinedTextField(
+                    value = updateApkUrl,
+                    onValueChange = { updateApkUrl = it },
+                    label = { Text("APK / App Download URL") },
+                    placeholder = { Text("https://...") },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text("Mandatory / Force Update", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
+                        Text("Users cannot dismiss until updated", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Switch(checked = isUpdateForce, onCheckedChange = { isUpdateForce = it })
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            updateBroadcastActive = true
+                            val updated = appConfig.copy(
+                                appName = appName,
+                                tagline = tagline,
+                                aboutText = aboutText,
+                                helpContactEmail = helpEmail,
+                                helpContactPhone = helpPhone,
+                                helplineAddress = helplineAddress,
+                                secretPin = secretPin,
+                                appVersion = appVersion,
+                                customLogoUrl = customLogoUrl,
+                                defaultFontFamily = defaultFontFamily,
+                                scrollingMarqueeText = scrollingMarqueeText,
+                                latestVersion = latestVersion,
+                                updateTitle = updateTitle,
+                                updateNotes = updateNotes,
+                                updateApkUrl = updateApkUrl,
+                                isUpdateForce = isUpdateForce,
+                                updateBroadcastActive = true
+                            )
+                            onSaveConfig(updated)
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = PrimaryIndigo),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.Campaign, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Broadcast to Users", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+
+                    if (updateBroadcastActive) {
+                        OutlinedButton(
+                            onClick = {
+                                updateBroadcastActive = false
+                                val updated = appConfig.copy(
+                                    appName = appName,
+                                    tagline = tagline,
+                                    aboutText = aboutText,
+                                    helpContactEmail = helpEmail,
+                                    helpContactPhone = helpPhone,
+                                    helplineAddress = helplineAddress,
+                                    secretPin = secretPin,
+                                    appVersion = appVersion,
+                                    customLogoUrl = customLogoUrl,
+                                    defaultFontFamily = defaultFontFamily,
+                                    scrollingMarqueeText = scrollingMarqueeText,
+                                    latestVersion = latestVersion,
+                                    updateTitle = updateTitle,
+                                    updateNotes = updateNotes,
+                                    updateApkUrl = updateApkUrl,
+                                    isUpdateForce = isUpdateForce,
+                                    updateBroadcastActive = false
+                                )
+                                onSaveConfig(updated)
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Stop Broadcast", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Button(
+            onClick = {
+                val updated = appConfig.copy(
+                    appName = appName,
+                    tagline = tagline,
+                    aboutText = aboutText,
+                    helpContactEmail = helpEmail,
+                    helpContactPhone = helpPhone,
+                    helplineAddress = helplineAddress,
+                    secretPin = secretPin,
+                    appVersion = appVersion,
+                    customLogoUrl = customLogoUrl,
+                    defaultFontFamily = defaultFontFamily,
+                    scrollingMarqueeText = scrollingMarqueeText,
+                    latestVersion = latestVersion,
+                    updateTitle = updateTitle,
+                    updateNotes = updateNotes,
+                    updateApkUrl = updateApkUrl,
+                    isUpdateForce = isUpdateForce,
+                    updateBroadcastActive = updateBroadcastActive
+                )
+                onSaveConfig(updated)
+            },
+            modifier = Modifier.fillMaxWidth().height(50.dp),
+            shape = RoundedCornerShape(14.dp)
+        ) {
+            Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Save Brand Kit & Settings", fontWeight = FontWeight.Bold)
+        }
+
+        Spacer(modifier = Modifier.height(30.dp))
+    }
+}

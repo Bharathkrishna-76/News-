@@ -31,20 +31,19 @@ data class AppConfig(
     @DocumentId val id: String = "general",
     val appName: String = "CityVoice",
     val tagline: String = "Live Local News & Public Voice",
-    val aboutText: String = "CityVoice is an independent, hyper-local news network delivering transparent, real-time public reports, breaking civic updates, and community journalism across Kannada, English, Telugu, and Hindi.",
+    val aboutText: String = "CityVoice is an independent, hyper-local news network delivering transparent, real-time public reports, community journalism, and civic updates.",
     val helpContactEmail: String = "echo.cloud76@gmail.com",
     val helpContactPhone: String = "+91 98450 12345",
     val helplineAddress: String = "City Media Complex, 4th Floor, Metro Center",
-    val appVersion: String = "v2.5.0",
+    val appVersion: String = "v2.9.0",
     val secretPin: String = "7676",
     val customLogoUrl: String = "",
-    val defaultFontFamily: String = "Default", // "Default", "Serif", "Monospace", "Cursive", "Kannada", etc.
+    val defaultFontFamily: String = "Default",
     val scrollingMarqueeText: String = "Welcome to CityVoice • Real-time verified local news • Live Kannada, English, Telugu & Hindi reports",
-    val latestVersion: String = "2.5.0",
-    val updateTitle: String = "New CityVoice Update Available!",
-    val updateNotes: String = "• Google News & Dailyhunt premium layout\n• Added Kannada fonts (Noto Sans, Anek, Hubballi)\n• Real-time breaking marquee ticker\n• Auto YouTube video thumbnail desk",
-    val updateApkUrl: String = "https://ais-dev-i5p5xu2oaqof7x5ryrp3v3-479721705625.asia-southeast1.run.app",
+    val latestVersion: String = "2.9.0",
+    val updateTitle: String = "🚀 CityVoice v2.9.0 Update!",
+    val updateNotes: String = "• Google Drive Autolink: Paste any Drive link in Admin panel to fix 404 errors\n• New: Smart URL converter for direct APK downloads\n• Improved: Fixed public access permission issues\n• Fixed: Reporter invitation WhatsApp sharing",
+    val updateApkUrl: String = "", // Instruct user to paste Drive link in Admin panel
     val isUpdateForce: Boolean = false,
-    val updateBroadcastActive: Boolean = false
+    val updateBroadcastActive: Boolean = true
 ) : Serializable
-

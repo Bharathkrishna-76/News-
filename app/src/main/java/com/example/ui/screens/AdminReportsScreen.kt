@@ -5,13 +5,13 @@ import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -22,9 +22,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -52,12 +53,16 @@ fun AdminReportsScreen(
     onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
     val articles by viewModel.articles.collectAsState()
     val reporters by viewModel.reportersList.collectAsState()
     val allComments by viewModel.allComments.collectAsState()
     val appConfig by viewModel.appConfig.collectAsState()
     val currentUserProfile by viewModel.currentUserProfile.collectAsState()
     val currentUser = Firebase.auth.currentUser
+
+    val defaultAppLink = "https://gen-lang-client-0916654373.web.app/CityVoice.apk"
+    val invitationAppLink = appConfig.updateApkUrl.ifBlank { defaultAppLink }
 
     // Admin vs Reporter role check
     val isAdmin = currentUserProfile?.isAdmin == true ||
@@ -67,6 +72,7 @@ fun AdminReportsScreen(
     var selectedAdminTab by remember { mutableIntStateOf(0) } // 0: Reports, 1: Reporters, 2: Comments, 3: App Branding
     var showAddDialog by remember { mutableStateOf(false) }
     var showInviteDialog by remember { mutableStateOf(false) }
+    var activeInviteProfile by remember { mutableStateOf<UserProfile?>(null) }
     var editingArticle by remember { mutableStateOf<NewsArticle?>(null) }
     var snackbarMessage by remember { mutableStateOf<String?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -75,6 +81,57 @@ fun AdminReportsScreen(
         snackbarMessage?.let {
             snackbarHostState.showSnackbar(it)
             snackbarMessage = null
+        }
+    }
+
+    fun launchMailIntent(profile: UserProfile) {
+        val mailText = """
+            Hello ${profile.displayName},
+
+            You have been invited by the Newsroom Administrator to join CityVoice as a ${profile.role}.
+
+            🔗 Direct App Access & Verification Link:
+            $invitationAppLink
+
+            Please open the link above and sign in with Google using your invited email address (${profile.email}) to verify your reporter account and start publishing news stories.
+
+            Regards,
+            CityVoice Newsroom Administration
+        """.trimIndent()
+
+        val mailIntent = Intent(Intent.ACTION_SENDTO).apply {
+            data = Uri.parse("mailto:${profile.email}")
+            putExtra(Intent.EXTRA_SUBJECT, "CityVoice Newsroom Reporter Invitation")
+            putExtra(Intent.EXTRA_TEXT, mailText)
+        }
+        try {
+            context.startActivity(Intent.createChooser(mailIntent, "Send Invitation Email via"))
+        } catch (e: Exception) {
+            /* ignore */
+        }
+    }
+
+    fun shareLinkViaApps(profile: UserProfile) {
+        val shareText = """
+            📰 CityVoice Newsroom Reporter Invitation
+
+            Hello ${profile.displayName}, you have been invited to join CityVoice Newsroom as a ${profile.role}!
+
+            🔗 App Access Link:
+            $invitationAppLink
+
+            Sign in with Google using ${profile.email} to start publishing.
+        """.trimIndent()
+
+        val sendIntent = Intent().apply {
+            action = Intent.ACTION_SEND
+            putExtra(Intent.EXTRA_TEXT, shareText)
+            type = "text/plain"
+        }
+        try {
+            context.startActivity(Intent.createChooser(sendIntent, "Share Invitation Link via"))
+        } catch (e: Exception) {
+            /* ignore */
         }
     }
 
@@ -265,6 +322,7 @@ fun AdminReportsScreen(
                             1 -> AdminReportersManagementTab(
                                 reporters = reporters,
                                 onInviteClick = { showInviteDialog = true },
+                                onShareInvite = { profile -> activeInviteProfile = profile },
                                 onToggleStatus = { user, isActive ->
                                     viewModel.toggleReporterStatus(
                                         user.id,
@@ -338,34 +396,36 @@ fun AdminReportsScreen(
 
     if (showInviteDialog) {
         InviteReporterDialog(
+            existingReporters = reporters,
             onDismiss = { showInviteDialog = false },
             onInvite = { email, name, role ->
                 viewModel.inviteReporter(
                     email = email,
                     role = role,
                     displayName = name,
-                    onSuccess = {
+                    onSuccess = { createdProfile ->
                         showInviteDialog = false
-                        snackbarMessage = "Reporter invitation created for $email!"
-
-                        // Launch Mail Intent
-                        val mailIntent = Intent(Intent.ACTION_SENDTO).apply {
-                            data = Uri.parse("mailto:$email")
-                            putExtra(Intent.EXTRA_SUBJECT, "CityVoice Newsroom Reporter Invitation")
-                            putExtra(
-                                Intent.EXTRA_TEXT,
-                                "Hello $name,\n\nYou have been invited by the Administrator to join the CityVoice Newsroom team as a $role.\n\nPlease install CityVoice app and sign in with Google using this email address ($email) to access your Reporter Studio account.\n\nRegards,\nCityVoice Newsroom Administration"
-                            )
-                        }
-                        try {
-                            context.startActivity(Intent.createChooser(mailIntent, "Send Invitation Email via"))
-                        } catch (e: Exception) {
-                            /* ignore */
-                        }
+                        activeInviteProfile = createdProfile
+                        snackbarMessage = "Invitation created! Sharing link..."
+                        launchMailIntent(createdProfile)
                     },
                     onError = { err -> snackbarMessage = err }
                 )
             }
+        )
+    }
+
+    activeInviteProfile?.let { profile ->
+        InviteSuccessDialog(
+            profile = profile,
+            appLink = invitationAppLink,
+            onDismiss = { activeInviteProfile = null },
+            onCopyLink = { link ->
+                clipboardManager.setText(AnnotatedString(link))
+                snackbarMessage = "Invitation link copied to clipboard!"
+            },
+            onShareLink = { shareLinkViaApps(profile) },
+            onSendMail = { launchMailIntent(profile) }
         )
     }
 
@@ -406,6 +466,7 @@ fun AdminReportsScreen(
 
 @Composable
 fun InviteReporterDialog(
+    existingReporters: List<UserProfile>,
     onDismiss: () -> Unit,
     onInvite: (email: String, name: String, role: String) -> Unit
 ) {
@@ -426,18 +487,21 @@ fun InviteReporterDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    "Enter the Google / Gmail ID of the reporter. When they sign into the app with Google Auth using this Gmail, their reporter role will automatically link and verify.",
+                    "Enter the Google / Gmail ID of the reporter. When they sign into the app with Google Auth, their reporter role will automatically link.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
                 OutlinedTextField(
                     value = email,
-                    onValueChange = { email = it; emailError = null },
+                    onValueChange = {
+                        email = it
+                        emailError = null
+                    },
                     label = { Text("Gmail / Google Email Address") },
                     placeholder = { Text("reporter@gmail.com") },
                     isError = emailError != null,
-                    supportingText = emailError?.let { { Text(it) } },
+                    supportingText = emailError?.let { { Text(it, color = MaterialTheme.colorScheme.error) } },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp)
                 )
@@ -475,10 +539,13 @@ fun InviteReporterDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    if (email.isBlank() || !email.contains("@")) {
+                    val cleanEmail = email.trim().lowercase()
+                    if (cleanEmail.isBlank() || !cleanEmail.contains("@")) {
                         emailError = "Please enter a valid Gmail address"
+                    } else if (existingReporters.any { it.email.trim().equals(cleanEmail, ignoreCase = true) }) {
+                        emailError = "Duplicate copy not allowed! This reporter is already invited or registered."
                     } else {
-                        onInvite(email.trim(), name.ifBlank { "News Reporter" }, selectedRole)
+                        onInvite(cleanEmail, name.ifBlank { "News Reporter" }, selectedRole)
                     }
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = PrimaryIndigo),
@@ -486,12 +553,129 @@ fun InviteReporterDialog(
             ) {
                 Icon(Icons.Default.Send, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Invite & Mail")
+                Text("Invite & Share")
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
                 Text("Cancel")
+            }
+        }
+    )
+}
+
+@Composable
+fun InviteSuccessDialog(
+    profile: UserProfile,
+    appLink: String,
+    onDismiss: () -> Unit,
+    onCopyLink: (String) -> Unit,
+    onShareLink: () -> Unit,
+    onSendMail: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.CheckCircle, contentDescription = null, tint = SuccessGreen)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Invitation Ready", fontWeight = FontWeight.Bold)
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = PrimaryIndigo.copy(alpha = 0.08f),
+                    border = BorderStroke(1.dp, PrimaryIndigo.copy(alpha = 0.25f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text(profile.displayName, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyLarge)
+                        Text(profile.email, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Badge(containerColor = AccentAmber.copy(alpha = 0.2f)) {
+                            Text("ROLE: ${profile.role}", color = AccentAmber, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(4.dp))
+                        }
+                    }
+                }
+
+                Text("Direct App Invitation Link:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = appLink,
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        IconButton(onClick = { onCopyLink(appLink) }, modifier = Modifier.size(28.dp)) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = "Copy Link", tint = PrimaryIndigo, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+
+                Text(
+                    text = "If email app did not open automatically, copy the invitation link above or share via WhatsApp / SMS below.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { onCopyLink(appLink) },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Copy Link", fontSize = 11.sp)
+                    }
+
+                    Button(
+                        onClick = onShareLink,
+                        colors = ButtonDefaults.buttonColors(containerColor = PrimaryIndigo),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Share Link", fontSize = 11.sp)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onSendMail,
+                colors = ButtonDefaults.buttonColors(containerColor = SecondaryTeal),
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                Icon(Icons.Default.Email, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("Open Email App")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close")
             }
         }
     )
@@ -819,6 +1003,7 @@ fun AdminReportItemCard(
 fun AdminReportersManagementTab(
     reporters: List<UserProfile>,
     onInviteClick: () -> Unit,
+    onShareInvite: (UserProfile) -> Unit,
     onToggleStatus: (UserProfile, Boolean) -> Unit,
     onPromoteAdmin: (UserProfile) -> Unit
 ) {
@@ -940,6 +1125,12 @@ fun AdminReportersManagementTab(
 
                             // Actions
                             Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (reporter.isInvited) {
+                                    IconButton(onClick = { onShareInvite(reporter) }) {
+                                        Icon(Icons.Default.Share, contentDescription = "Share Invite Link", tint = PrimaryIndigo, modifier = Modifier.size(20.dp))
+                                    }
+                                }
+
                                 if (reporter.isActive && !reporter.isInvited) {
                                     OutlinedButton(
                                         onClick = { onToggleStatus(reporter, false) },
@@ -1173,14 +1364,111 @@ fun AdminAppConfigTab(
                     shape = RoundedCornerShape(12.dp)
                 )
 
-                OutlinedTextField(
-                    value = updateApkUrl,
-                    onValueChange = { updateApkUrl = it },
-                    label = { Text("APK / App Download URL") },
-                    placeholder = { Text("https://...") },
+                var accessibilityError by remember { mutableStateOf<String?>(null) }
+                var isCheckingLink by remember { mutableStateOf(false) }
+
+                LaunchedEffect(updateApkUrl) {
+                    if (updateApkUrl.isNotBlank()) {
+                        isCheckingLink = true
+                        accessibilityError = com.example.util.DriveUrlConverter.checkLinkAccessibility(updateApkUrl)
+                        isCheckingLink = false
+                    } else {
+                        accessibilityError = null
+                    }
+                }
+
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
-                )
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = updateApkUrl,
+                        onValueChange = { updateApkUrl = it },
+                        label = { Text("APK / App Download URL") },
+                        placeholder = { Text("https://...") },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                        isError = accessibilityError != null,
+                        supportingText = if (isCheckingLink) {
+                            { Text("Verifying link accessibility...", color = PrimaryIndigo) }
+                        } else null,
+                        trailingIcon = if (com.example.util.DriveUrlConverter.isDriveUrl(updateApkUrl)) {
+                            {
+                                Icon(
+                                    imageVector = if (isCheckingLink) Icons.Default.Sync else Icons.Default.CloudSync,
+                                    contentDescription = "Drive Link Detected",
+                                    tint = if (accessibilityError != null) Color.Red else PrimaryIndigo,
+                                    modifier = Modifier.clickable {
+                                        updateApkUrl = com.example.util.DriveUrlConverter.convertToDirectDownload(updateApkUrl)
+                                    }
+                                )
+                            }
+                        } else null
+                    )
+
+                    if (com.example.util.DriveUrlConverter.isDriveUrl(updateApkUrl) && !updateApkUrl.contains("uc?export=download")) {
+                        Button(
+                            onClick = {
+                                updateApkUrl = com.example.util.DriveUrlConverter.convertToDirectDownload(updateApkUrl)
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp),
+                            modifier = Modifier.height(56.dp)
+                        ) {
+                            Icon(Icons.Default.Link, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Auto-Link", fontSize = 11.sp)
+                        }
+                    }
+                }
+
+                accessibilityError?.let { error ->
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.3f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(error, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                            }
+                            if (error.contains("403")) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    "🔧 HOW TO FIX (Steps to resolve 403):\n" +
+                                    "1. Go to your Google Drive and find the APK file.\n" +
+                                    "2. Right-click the file and select 'Share'.\n" +
+                                    "3. Under 'General access', change 'Restricted' to 'Anyone with the link'.\n" +
+                                    "4. Click 'Done' and then click 'Auto-Link' here again.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    lineHeight = 14.sp
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (com.example.util.DriveUrlConverter.isDriveUrl(updateApkUrl) && updateApkUrl.contains("uc?export=download") && accessibilityError == null) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = SuccessGreen.copy(alpha = 0.1f),
+                        border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.3f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = SuccessGreen, modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Google Drive Direct Download Link Active & Public", style = MaterialTheme.typography.labelSmall, color = SuccessGreen)
+                        }
+                    }
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1200,7 +1488,6 @@ fun AdminAppConfigTab(
                 ) {
                     Button(
                         onClick = {
-                            updateBroadcastActive = true
                             val updated = appConfig.copy(
                                 appName = appName,
                                 tagline = tagline,

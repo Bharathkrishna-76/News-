@@ -175,7 +175,7 @@ fun SettingsDialog(
                         ) {
                             Column {
                                 Text(
-                                    text = "Installed Version: ${appConfig.appVersion}",
+                                    text = "Installed Version: v${com.example.BuildConfig.VERSION_NAME}",
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -224,11 +224,12 @@ fun SettingsDialog(
                                 onClick = {
                                     isCheckingUpdate = true
                                     updateCheckResult = "Checking Firebase cloud..."
-                                    // Simulated async check against appConfig
-                                    if (appConfig.updateBroadcastActive) {
+                                    // Real check against BuildConfig
+                                    val currentVer = com.example.BuildConfig.VERSION_NAME
+                                    if (appConfig.updateBroadcastActive && appConfig.latestVersion != currentVer) {
                                         updateCheckResult = "🚀 New Update v${appConfig.latestVersion} is available to install!"
                                     } else {
-                                        updateCheckResult = "✅ You have the latest version (${appConfig.appVersion})"
+                                        updateCheckResult = "✅ You have the latest version (v$currentVer)"
                                     }
                                     isCheckingUpdate = false
                                 },
@@ -243,13 +244,9 @@ fun SettingsDialog(
                             Button(
                                 onClick = {
                                     val targetUrl = appConfig.updateApkUrl.ifBlank {
-                                        "https://ais-dev-i5p5xu2oaqof7x5ryrp3v3-479721705625.asia-southeast1.run.app"
+                                        "https://gen-lang-client-0916654373.web.app/CityVoice.apk"
                                     }
-                                    try {
-                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)))
-                                    } catch (e: Exception) {
-                                        /* ignore */
-                                    }
+                                    com.example.util.DownloadHelper.downloadApk(context, targetUrl)
                                 },
                                 shape = RoundedCornerShape(12.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = PrimaryIndigo),

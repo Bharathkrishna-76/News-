@@ -220,6 +220,14 @@ class NewsRepository(private val db: FirebaseFirestore) {
 
     suspend fun inviteReporter(email: String, role: String, displayName: String): UserProfile {
         val cleanEmail = email.trim().lowercase()
+        require(cleanEmail.contains("@")) { "Invalid email address format." }
+
+        // Duplicate check: ensure duplicate email copy is not allowed
+        val existingQuery = usersCollection.whereEqualTo("email", cleanEmail).get().await()
+        if (!existingQuery.isEmpty) {
+            throw IllegalArgumentException("A reporter with email '$cleanEmail' has already been invited or registered.")
+        }
+
         val docId = "invite_" + cleanEmail.replace("@", "_at_").replace(".", "_")
         val docRef = usersCollection.document(docId)
         val adminEmail = auth.currentUser?.email ?: primaryAdminEmail
@@ -470,12 +478,19 @@ class NewsRepository(private val db: FirebaseFirestore) {
                 }
             }
 
-            // Seed AppConfig if not present
-            val configSnapshot = configCollection.document("general").get().await()
-            if (!configSnapshot.exists()) {
-                val defaultConfig = AppConfig()
-                configCollection.document("general").set(defaultConfig).await()
-            }
+            // Seed or sync AppConfig with live v2.9.0 broadcast in Firestore
+            val updatePayload = mapOf(
+                "appName" to "CityVoice",
+                "tagline" to "Live Local News & Public Voice",
+                "appVersion" to "v2.9.0",
+                "latestVersion" to "2.9.0",
+                "updateTitle" to "🚀 CityVoice v2.9.0 Update!",
+                "updateNotes" to "• Google Drive Autolink: Paste any Drive link in Admin panel to fix 404 errors\n• New: Smart URL converter for direct APK downloads\n• Improved: Fixed public access permission issues\n• Fixed: Reporter invitation WhatsApp sharing",
+                "updateApkUrl" to "", 
+                "isUpdateForce" to false,
+                "updateBroadcastActive" to true
+            )
+            configCollection.document("general").set(updatePayload, com.google.firebase.firestore.SetOptions.merge()).await()
         } catch (e: Exception) {
             Log.i("NewsRepo", "Skipped initial seeding: ${e.message}")
         }

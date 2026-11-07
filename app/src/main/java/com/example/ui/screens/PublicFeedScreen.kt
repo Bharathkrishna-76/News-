@@ -84,8 +84,9 @@ fun PublicFeedScreen(
     var dismissedUpdateSession by remember { mutableStateOf(false) }
     var showAppUpdateModal by remember { mutableStateOf(false) }
 
-    LaunchedEffect(appConfig.updateBroadcastActive) {
-        if (appConfig.updateBroadcastActive) {
+    val currentAppVersion = com.example.BuildConfig.VERSION_NAME
+    LaunchedEffect(appConfig.updateBroadcastActive, appConfig.latestVersion) {
+        if (appConfig.updateBroadcastActive && appConfig.latestVersion != currentAppVersion) {
             showAppUpdateModal = true
         }
     }

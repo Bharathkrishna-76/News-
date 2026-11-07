@@ -144,14 +144,10 @@ fun AppUpdateDialog(
                 Button(
                     onClick = {
                         val targetUrl = appConfig.updateApkUrl.ifBlank {
-                            "https://ais-dev-i5p5xu2oaqof7x5ryrp3v3-479721705625.asia-southeast1.run.app"
+                            "https://gen-lang-client-0916654373.web.app/CityVoice.apk"
                         }
-                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl))
-                        try {
-                            context.startActivity(intent)
-                        } catch (e: Exception) {
-                            /* ignore */
-                        }
+                        com.example.util.DownloadHelper.downloadApk(context, targetUrl)
+                        if (!appConfig.isUpdateForce) onDismiss()
                     },
                     modifier = Modifier
                         .fillMaxWidth()

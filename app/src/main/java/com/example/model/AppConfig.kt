@@ -21,6 +21,7 @@ data class UserProfile(
     val phoneNumber: String = "",
     val licenseDays: Int = 30, // Default 30-day license
     val licenseExpiresAtMillis: Long = 0L, // 0 means unexpired / perpetual until set, or computed upon activation
+    val inviteToken: String = "", // Unique token generated for each invitation
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) : Serializable {
@@ -39,6 +40,12 @@ data class UserProfile(
         if (isAdmin || licenseExpiresAtMillis <= 0L) return 999
         val diff = licenseExpiresAtMillis - System.currentTimeMillis()
         return if (diff <= 0) 0 else (diff / (1000 * 60 * 60 * 24)).toInt()
+    }
+
+    fun buildDirectLink(downloadBaseUrl: String): String {
+        val cleanEmail = email.trim().lowercase()
+        val token = if (inviteToken.isNotBlank()) inviteToken else cleanEmail.replace("@", "_at_").replace(".", "_")
+        return "cityvoice://invite?email=${java.net.URLEncoder.encode(cleanEmail, "UTF-8")}&role=${role}&days=${licenseDays}&token=${token}&download=${java.net.URLEncoder.encode(downloadBaseUrl, "UTF-8")}"
     }
 }
 

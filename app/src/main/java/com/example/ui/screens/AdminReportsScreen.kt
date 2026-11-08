@@ -86,19 +86,29 @@ fun AdminReportsScreen(
         }
     }
 
+    fun getDynamicInviteLink(profile: UserProfile): String {
+        return profile.buildDirectLink(invitationAppLink)
+    }
+
     fun launchMailIntent(profile: UserProfile) {
+        val directInviteLink = getDynamicInviteLink(profile)
         val mailText = """
             Hello ${profile.displayName},
 
-            You have been invited by the Newsroom Administrator to join CityVoice as a ${profile.role} with ${profile.licenseDays} days of validity.
+            You have been assigned the role of ${profile.role} with ${profile.licenseDays} days of validity on CityVoice.
 
-            🔗 Direct App Download & Verification Link:
+            🔗 Step 1: Download & Install App
             $invitationAppLink
 
+            🔑 Step 2: Instant Activation Link (Tap after installing app):
+            $directInviteLink
+
             Instructions:
-            1. Download and install CityVoice from the link above.
-            2. Open the app and hold the top logo for 10 seconds to enter Secret Gateway (PIN: ${appConfig.secretPin.ifBlank { "7676" }}).
-            3. Tap 'Sign in with Google' using ${profile.email}. Your reporter license will activate immediately!
+            1. Install CityVoice from the download link above.
+            2. Open the app and tap the Activation Link or sign in with Google using '${profile.email}'.
+            3. Your assigned role (${profile.role}) will be automatically authenticated via Firebase.
+
+            Note: Access is strictly restricted to invited members only.
 
             Regards,
             CityVoice Newsroom Administration
@@ -107,7 +117,7 @@ fun AdminReportsScreen(
         val mailIntent = Intent(Intent.ACTION_SEND).apply {
             type = "message/rfc822"
             putExtra(Intent.EXTRA_EMAIL, arrayOf(profile.email))
-            putExtra(Intent.EXTRA_SUBJECT, "CityVoice Newsroom Reporter Invitation & Access Link")
+            putExtra(Intent.EXTRA_SUBJECT, "CityVoice: ${profile.role} Invitation & Direct Activation Link")
             putExtra(Intent.EXTRA_TEXT, mailText)
         }
         try {
@@ -119,12 +129,16 @@ fun AdminReportsScreen(
     }
 
     fun shareLinkViaApps(profile: UserProfile) {
+        val directInviteLink = getDynamicInviteLink(profile)
         val shareText = """
-            📰 CityVoice Newsroom Reporter Invitation
-            Hello ${profile.displayName}, you have been invited to join CityVoice Newsroom as a ${profile.role} (${profile.licenseDays} Days Access)!
+            📰 CityVoice Newsroom Invitation: ${profile.role}
+            Hello ${profile.displayName}, you have been assigned ${profile.role} access (${profile.licenseDays} Days)!
 
-            🔗 Download App:
+            📥 1. Download App:
             $invitationAppLink
+
+            🚀 2. Activation Link:
+            $directInviteLink
 
             Sign in with Google using ${profile.email} to start publishing.
         """.trimIndent()
@@ -384,6 +398,7 @@ fun AdminReportsScreen(
                             )
                             1 -> AdminReportersManagementTab(
                                 reporters = reporters,
+                                onRefresh = { viewModel.refreshReporters() },
                                 onInviteClick = { showInviteDialog = true },
                                 onShareInvite = { profile -> activeInviteProfile = profile },
                                 onToggleStatus = { user, isActive ->
@@ -483,9 +498,10 @@ fun AdminReportsScreen(
     }
 
     activeInviteProfile?.let { profile ->
+        val dynamicInviteLink = getDynamicInviteLink(profile)
         InviteSuccessDialog(
             profile = profile,
-            appLink = invitationAppLink,
+            appLink = dynamicInviteLink,
             onDismiss = { activeInviteProfile = null },
             onCopyLink = { link ->
                 clipboardManager.setText(AnnotatedString(link))
@@ -1156,12 +1172,17 @@ fun AdminReportItemCard(
 @Composable
 fun AdminReportersManagementTab(
     reporters: List<UserProfile>,
+    onRefresh: () -> Unit = {},
     onInviteClick: () -> Unit,
     onShareInvite: (UserProfile) -> Unit,
     onToggleStatus: (UserProfile, Boolean) -> Unit,
     onPromoteAdmin: (UserProfile) -> Unit,
     onRenewLicense: (UserProfile) -> Unit
 ) {
+    LaunchedEffect(Unit) {
+        onRefresh()
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1185,14 +1206,27 @@ fun AdminReportersManagementTab(
                 )
             }
 
-            Button(
-                onClick = onInviteClick,
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = PrimaryIndigo)
-            ) {
-                Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = onRefresh,
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Icon(
+                        Icons.Default.Refresh,
+                        contentDescription = "Refresh Reporters",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
                 Spacer(modifier = Modifier.width(4.dp))
-                Text("Invite")
+                Button(
+                    onClick = onInviteClick,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = PrimaryIndigo)
+                ) {
+                    Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Invite")
+                }
             }
         }
 

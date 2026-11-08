@@ -34,6 +34,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         com.example.util.DownloadHelper.registerInstallReceiver(this)
         enableEdgeToEdge()
+
+        val inviteUri = intent?.data
+        val isInviteLink = inviteUri?.scheme == "cityvoice" && inviteUri.host == "invite"
+
         setContent {
             val viewModel: NewsViewModel = viewModel()
             val themeMode by viewModel.themeMode.collectAsState()
@@ -49,7 +53,21 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    var currentScreen by remember { mutableStateOf<Screen>(Screen.Feed) }
+                    var currentScreen by remember { 
+                        mutableStateOf<Screen>(
+                            if (isInviteLink) {
+                                val currentUser = Firebase.auth.currentUser
+                                if (currentUser != null) {
+                                    viewModel.loadUserProfile(currentUser)
+                                    Screen.AdminReports
+                                } else {
+                                    Screen.AdminAuth
+                                }
+                            } else {
+                                Screen.Feed
+                            }
+                        ) 
+                    }
 
                     // Handle back press
                     BackHandler(enabled = currentScreen !is Screen.Feed) {

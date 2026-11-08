@@ -179,9 +179,11 @@ class NewsRepository(private val db: FirebaseFirestore) {
         }
 
         // Check if there is a pending invite for this email in Firebase
-        var assignedRole = if (email.equals(primaryAdminEmail, ignoreCase = true)) UserRole.ADMIN.name else UserRole.REPORTER.name
+        val isSuperAdmin = email.equals(primaryAdminEmail, ignoreCase = true)
+        var assignedRole = if (isSuperAdmin) UserRole.ADMIN.name else ""
         var initialLicenseDays = 30
         var computedExpiry = 0L
+        var foundInvite = false
 
         try {
             val inviteQuery = usersCollection.whereEqualTo("email", email).get().await()
@@ -193,6 +195,7 @@ class NewsRepository(private val db: FirebaseFirestore) {
                     initialLicenseDays = if (invitedProfile.licenseDays > 0) invitedProfile.licenseDays else 30
                     // Activate upon sign-in with full granted license period
                     computedExpiry = System.currentTimeMillis() + (initialLicenseDays.toLong() * 24 * 60 * 60 * 1000)
+                    foundInvite = true
                     if (inviteDoc.id != uid) {
                         try { inviteDoc.reference.delete().await() } catch (_: Exception) {}
                     }
@@ -202,10 +205,14 @@ class NewsRepository(private val db: FirebaseFirestore) {
             Log.i("NewsRepo", "Invite query check skipped: ${e.message}")
         }
 
-        if (email.equals(primaryAdminEmail, ignoreCase = true)) {
+        // Strict Gate: Non-admin users MUST have an assigned invite
+        if (!isSuperAdmin && !foundInvite) {
+            throw SecurityException("Access Denied: Google account '$email' has not been assigned a role or invited by the Administrator.")
+        }
+
+        if (isSuperAdmin) {
+            assignedRole = UserRole.ADMIN.name
             computedExpiry = 0L // Admin never expires
-        } else if (computedExpiry == 0L) {
-            computedExpiry = System.currentTimeMillis() + (initialLicenseDays.toLong() * 24 * 60 * 60 * 1000)
         }
 
         val newProfile = UserProfile(
@@ -238,6 +245,8 @@ class NewsRepository(private val db: FirebaseFirestore) {
         val cleanEmail = email.trim().lowercase()
         require(cleanEmail.contains("@")) { "Invalid email address format." }
 
+        // Generate unique token for this invitation cycle
+        val uniqueToken = "inv_" + java.util.UUID.randomUUID().toString().take(8)
         val docId = "invite_" + cleanEmail.replace("@", "_at_").replace(".", "_")
         val docRef = usersCollection.document(docId)
         val adminEmail = auth.currentUser?.email ?: primaryAdminEmail
@@ -251,7 +260,8 @@ class NewsRepository(private val db: FirebaseFirestore) {
             status = "INVITED",
             invitedBy = adminEmail,
             licenseDays = validityDays,
-            licenseExpiresAtMillis = 0L // computed on activation
+            licenseExpiresAtMillis = 0L, // computed on activation
+            inviteToken = uniqueToken
         )
 
         val payload = mapOf(
@@ -263,6 +273,7 @@ class NewsRepository(private val db: FirebaseFirestore) {
             "invitedBy" to adminEmail,
             "licenseDays" to validityDays,
             "licenseExpiresAtMillis" to 0L,
+            "inviteToken" to uniqueToken,
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()
         )
@@ -286,6 +297,16 @@ class NewsRepository(private val db: FirebaseFirestore) {
                 emit(emptyList())
             }
         )
+    }
+
+    suspend fun getReportersOnce(): List<UserProfile> {
+        return try {
+            val snapshot = usersCollection.get().await()
+            snapshot.toObjects(UserProfile::class.java)
+        } catch (e: Exception) {
+            Log.e("NewsRepo", "Error fetching reporters once", e)
+            emptyList()
+        }
     }
 
     suspend fun updateReporterStatus(userId: String, isActive: Boolean) {

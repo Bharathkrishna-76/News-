@@ -11,6 +11,8 @@ import com.example.model.UserRole
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
+import android.util.Log
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
@@ -18,6 +20,7 @@ import kotlinx.coroutines.launch
 
 class NewsViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = NewsRepository(application)
+    private var reportersJob: Job? = null
 
     private val _articles = MutableStateFlow<List<NewsArticle>>(emptyList())
     val articles: StateFlow<List<NewsArticle>> = _articles
@@ -96,12 +99,7 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             // Observe Reporters list
-            launch {
-                repository.observeReporters()
-                    .collect { list ->
-                        _reportersList.value = list
-                    }
-            }
+            refreshReporters()
 
             // Observe All Comments for Feedback tab
             launch {
@@ -265,6 +263,32 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
         return pin.trim() == currentSecret.trim()
     }
 
+    fun startObservingReporters() {
+        reportersJob?.cancel()
+        reportersJob = viewModelScope.launch {
+            repository.observeReporters()
+                .collect { list ->
+                    if (list.isNotEmpty()) {
+                        _reportersList.value = list
+                    }
+                }
+        }
+    }
+
+    fun refreshReporters() {
+        viewModelScope.launch {
+            try {
+                val list = repository.getReportersOnce()
+                if (list.isNotEmpty()) {
+                    _reportersList.value = list
+                }
+            } catch (e: Exception) {
+                Log.e("NewsViewModel", "Error refreshing reporters", e)
+            }
+        }
+        startObservingReporters()
+    }
+
     fun loadUserProfile(user: FirebaseUser?) {
         if (user == null) {
             _currentUserProfile.value = null
@@ -280,6 +304,8 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
                 if (!isSuperAdmin && !profile.isActive) {
                     Firebase.auth.signOut()
                     _currentUserProfile.value = null
+                } else if (isSuperAdmin || profile.isAdmin) {
+                    refreshReporters()
                 }
             } catch (e: Exception) {
                 val isSuperAdmin = user.email.equals(repository.primaryAdminEmail, ignoreCase = true)
@@ -292,6 +318,7 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
                         role = UserRole.ADMIN.name,
                         isActive = true
                     )
+                    refreshReporters()
                 } else {
                     // All other users must be verified in Firestore
                     Firebase.auth.signOut()

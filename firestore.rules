@@ -27,10 +27,9 @@ service cloud.firestore {
       allow create, update, delete: if isApprovedMember();
     }
 
-    // User Profiles: Public read for reporter bylines and management listeners without auth-race errors.
-    // Writes: SuperAdmin can create, update, and delete any user profile. Users can create/update their own document.
+    // User Profiles: SuperAdmin can read/write any user. Users can read/update their own document.
     match /users/{userId} {
-      allow read: if true;
+      allow read: if isSuperAdmin() || request.auth.uid == userId;
       allow create: if isSuperAdmin() || (isAuthenticated() && request.auth.uid == userId);
       allow update: if isSuperAdmin() || (isAuthenticated() && request.auth.uid == userId);
       allow delete: if isSuperAdmin();

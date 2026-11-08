@@ -1,6 +1,9 @@
 package com.example.ui.viewmodel
 
 import android.app.Application
+import android.content.Context
+import android.net.Uri
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.NewsRepository
@@ -11,7 +14,6 @@ import com.example.model.UserRole
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
-import android.util.Log
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -396,6 +398,17 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
                 onSuccess()
             } catch (e: Exception) {
                 onError(e.localizedMessage ?: "Failed to delete article")
+            }
+        }
+    }
+
+    fun uploadImage(context: Context, uri: Uri, onSuccess: (String) -> Unit, onError: (String) -> Unit) {
+        viewModelScope.launch {
+            try {
+                val url = repository.uploadImage(context, uri)
+                onSuccess(url)
+            } catch (e: Exception) {
+                onError(e.localizedMessage ?: "Failed to upload image")
             }
         }
     }

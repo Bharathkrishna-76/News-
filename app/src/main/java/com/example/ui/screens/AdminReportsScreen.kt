@@ -522,6 +522,7 @@ fun AdminReportsScreen(
     if (showAddDialog) {
         ArticleEditorDialog(
             article = null,
+            viewModel = viewModel,
             onDismiss = { showAddDialog = false },
             onSave = { newArticle ->
                 viewModel.addArticle(
@@ -539,6 +540,7 @@ fun AdminReportsScreen(
     editingArticle?.let { article ->
         ArticleEditorDialog(
             article = article,
+            viewModel = viewModel,
             onDismiss = { editingArticle = null },
             onSave = { updated ->
                 viewModel.updateArticle(

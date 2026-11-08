@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.content.Context
+import android.net.Uri
 import android.util.Log
 import com.example.R
 import com.example.model.AppConfig
@@ -13,7 +14,9 @@ import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.snapshots
+import com.google.firebase.storage.FirebaseStorage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -442,6 +445,28 @@ class NewsRepository(private val db: FirebaseFirestore) {
         }
     }
 
+    // --- Image Handling ---
+
+    suspend fun uploadImage(context: Context, uri: Uri): String {
+        requireUserId()
+        val storageRef = FirebaseStorage.getInstance().reference.child("news_images/${System.currentTimeMillis()}.jpg")
+        
+        // Compression
+        val bitmap = android.provider.MediaStore.Images.Media.getBitmap(context.contentResolver, uri)
+        val baos = java.io.ByteArrayOutputStream()
+        var quality = 100
+        bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, quality, baos)
+        while (baos.size() > 300 * 1024 && quality > 10) {
+            baos.reset()
+            quality -= 10
+            bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, quality, baos)
+        }
+        val data = baos.toByteArray()
+        
+        storageRef.putBytes(data).await()
+        return storageRef.downloadUrl.await().toString()
+    }
+
     // --- Seed Initial Data (Multilingual: Kannada, English, Telugu, Hindi, YouTube Video) ---
 
     suspend fun seedInitialDataIfNeeded() {
@@ -555,19 +580,19 @@ class NewsRepository(private val db: FirebaseFirestore) {
                 }
             }
 
-            // Seed or sync AppConfig with live v3.0.0 broadcast in Firestore
+            // Seed or sync AppConfig with live v3.0.3 broadcast in Firestore
             val updatePayload = mapOf(
                 "appName" to "CityVoice",
                 "tagline" to "Live Local News & Public Voice",
-                "appVersion" to "v3.0.0",
-                "latestVersion" to "3.0.0",
+                "appVersion" to "v3.0.3",
+                "latestVersion" to "3.0.3",
                 "updateTitle" to "🛡️ Privacy & Security Maintenance Update",
                 "updateNotes" to "• Major: High-Level Gatekeeper Security enabled\n• Whitelisted-only Admin/Reporter login enforcement\n• New: Animated Live Temperature widget\n• Fixed: Google Drive download timeout bugs\n• UI: Secret Gateway hold increased to 10s",
-                "updateApkUrl" to "", 
+                "updateApkUrl" to "",
                 "isUpdateForce" to true,
                 "updateBroadcastActive" to true
             )
-            configCollection.document("general").set(updatePayload, com.google.firebase.firestore.SetOptions.merge()).await()
+            configCollection.document("general").set(updatePayload, SetOptions.merge()).await()
         } catch (e: Exception) {
             Log.i("NewsRepo", "Skipped initial seeding: ${e.message}")
         }

@@ -1337,34 +1337,34 @@ fun AdminReportersManagementTab(
                                 }
 
                                 // Actions
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     if (reporter.isInvited) {
-                                        IconButton(onClick = { onShareInvite(reporter) }) {
-                                            Icon(Icons.Default.Share, contentDescription = "Share Invite Link", tint = PrimaryIndigo, modifier = Modifier.size(20.dp))
+                                        IconButton(onClick = { onShareInvite(reporter) }, modifier = Modifier.size(48.dp)) {
+                                            Icon(Icons.Default.Share, contentDescription = "Share Invite Link", tint = PrimaryIndigo, modifier = Modifier.size(24.dp))
                                         }
                                     }
 
                                     if (!reporter.isAdmin) {
                                         OutlinedButton(
                                             onClick = { onRenewLicense(reporter) },
-                                            shape = RoundedCornerShape(10.dp),
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                            modifier = Modifier.height(32.dp)
+                                            shape = RoundedCornerShape(12.dp),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                            modifier = Modifier.height(48.dp)
                                         ) {
-                                            Icon(Icons.Default.Autorenew, contentDescription = null, modifier = Modifier.size(13.dp))
-                                            Spacer(modifier = Modifier.width(3.dp))
-                                            Text("Renew", fontSize = 11.sp)
+                                            Icon(Icons.Default.Autorenew, contentDescription = null, modifier = Modifier.size(20.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Renew", fontSize = 14.sp)
                                         }
 
                                         IconButton(
                                             onClick = { onDeleteReporter(reporter) },
-                                            modifier = Modifier.size(32.dp)
+                                            modifier = Modifier.size(48.dp)
                                         ) {
                                             Icon(
                                                 Icons.Default.Delete,
                                                 contentDescription = "Delete Reporter",
                                                 tint = Color.Red,
-                                                modifier = Modifier.size(18.dp)
+                                                modifier = Modifier.size(24.dp)
                                             )
                                         }
                                     }
@@ -1373,21 +1373,21 @@ fun AdminReportersManagementTab(
                                         OutlinedButton(
                                             onClick = { onToggleStatus(reporter, false) },
                                             colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.Red),
-                                            shape = RoundedCornerShape(10.dp),
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                            modifier = Modifier.height(32.dp)
+                                            shape = RoundedCornerShape(12.dp),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                            modifier = Modifier.height(48.dp)
                                         ) {
-                                            Text("Block", fontSize = 11.sp)
+                                            Text("Block", fontSize = 14.sp)
                                         }
                                     } else {
                                         Button(
                                             onClick = { onToggleStatus(reporter, true) },
                                             colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen),
-                                            shape = RoundedCornerShape(10.dp),
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                            modifier = Modifier.height(32.dp)
+                                            shape = RoundedCornerShape(12.dp),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                            modifier = Modifier.height(48.dp)
                                         ) {
-                                            Text("Activate", fontSize = 11.sp)
+                                            Text("Activate", fontSize = 14.sp)
                                         }
                                     }
                                 }

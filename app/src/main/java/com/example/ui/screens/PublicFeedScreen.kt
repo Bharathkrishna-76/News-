@@ -86,11 +86,29 @@ fun PublicFeedScreen(
     var showAppUpdateModal by remember { mutableStateOf(false) }
 
     fun normalizeVersion(v: String): String = v.trim().lowercase().removePrefix("v")
+    fun isVersionNewer(latest: String, current: String): Boolean {
+        val cleanLatest = normalizeVersion(latest)
+        val cleanCurrent = normalizeVersion(current)
+        if (cleanLatest == cleanCurrent) return false
+        val latestParts = cleanLatest.split('.').mapNotNull { it.toIntOrNull() }
+        val currentParts = cleanCurrent.split('.').mapNotNull { it.toIntOrNull() }
+        for (i in 0 until maxOf(latestParts.size, currentParts.size)) {
+            val l = latestParts.getOrElse(i) { 0 }
+            val c = currentParts.getOrElse(i) { 0 }
+            if (l > c) return true
+            if (l < c) return false
+        }
+        return cleanLatest != cleanCurrent
+    }
+
     val currentAppVersion = com.example.BuildConfig.VERSION_NAME
+    val prefs = remember { context.getSharedPreferences("cityvoice_prefs", android.content.Context.MODE_PRIVATE) }
+    var dismissedVersion by remember { mutableStateOf(prefs.getString("dismissed_version", "") ?: "") }
+
     LaunchedEffect(appConfig.updateBroadcastActive, appConfig.latestVersion) {
         val latestNormal = normalizeVersion(appConfig.latestVersion)
-        val currentNormal = normalizeVersion(currentAppVersion)
-        if (appConfig.updateBroadcastActive && latestNormal != currentNormal) {
+        val isNewer = isVersionNewer(appConfig.latestVersion, currentAppVersion)
+        if (appConfig.updateBroadcastActive && isNewer && dismissedVersion != latestNormal) {
             showAppUpdateModal = true
         }
     }
@@ -876,6 +894,9 @@ fun PublicFeedScreen(
             onDismiss = {
                 showAppUpdateModal = false
                 dismissedUpdateSession = true
+                val newDismissed = normalizeVersion(appConfig.latestVersion)
+                prefs.edit().putString("dismissed_version", newDismissed).apply()
+                dismissedVersion = newDismissed
             }
         )
     }

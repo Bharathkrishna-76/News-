@@ -34,6 +34,7 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -97,7 +98,7 @@ fun PublicFeedScreen(
 
     LaunchedEffect(isHoldingLogo) {
         if (isHoldingLogo) {
-            val totalDurationMs = 5000L
+            val totalDurationMs = 10000L
             val stepMs = 50L
             var accumulated = 0L
             while (accumulated < totalDurationMs && isHoldingLogo) {
@@ -318,7 +319,17 @@ fun PublicFeedScreen(
 
                         // Right actions: Weather Capsule & Settings
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            // Google News Weather Widget Pill
+                            // Google News Weather Widget Pill (ANIMATED)
+                            val weatherRotation by infiniteTransition.animateFloat(
+                                initialValue = 0f,
+                                targetValue = 15f,
+                                animationSpec = infiniteRepeatable(
+                                    animation = tween(2000, easing = androidx.compose.animation.core.LinearEasing),
+                                    repeatMode = RepeatMode.Reverse
+                                ),
+                                label = "weather_rotate"
+                            )
+
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
                                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
@@ -328,13 +339,18 @@ fun PublicFeedScreen(
                                     modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text("⛅", fontSize = 12.sp)
+                                    Text(
+                                        text = "⛅", 
+                                        fontSize = 14.sp,
+                                        modifier = Modifier.graphicsLayer { rotationZ = weatherRotation }
+                                    )
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text(
                                         text = "28°C",
                                         style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurface
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.scale(pulseScale) // Reusing pulse scale for breathing effect
                                     )
                                 }
                             }

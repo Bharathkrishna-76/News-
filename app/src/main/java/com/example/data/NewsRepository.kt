@@ -478,16 +478,16 @@ class NewsRepository(private val db: FirebaseFirestore) {
                 }
             }
 
-            // Seed or sync AppConfig with live v2.9.0 broadcast in Firestore
+            // Seed or sync AppConfig with live v3.0.0 broadcast in Firestore
             val updatePayload = mapOf(
                 "appName" to "CityVoice",
                 "tagline" to "Live Local News & Public Voice",
-                "appVersion" to "v2.9.0",
-                "latestVersion" to "2.9.0",
-                "updateTitle" to "🚀 CityVoice v2.9.0 Update!",
-                "updateNotes" to "• Google Drive Autolink: Paste any Drive link in Admin panel to fix 404 errors\n• New: Smart URL converter for direct APK downloads\n• Improved: Fixed public access permission issues\n• Fixed: Reporter invitation WhatsApp sharing",
+                "appVersion" to "v3.0.0",
+                "latestVersion" to "3.0.0",
+                "updateTitle" to "🛡️ Privacy & Security Maintenance Update",
+                "updateNotes" to "• Major: High-Level Gatekeeper Security enabled\n• Whitelisted-only Admin/Reporter login enforcement\n• New: Animated Live Temperature widget\n• Fixed: Google Drive download timeout bugs\n• UI: Secret Gateway hold increased to 10s",
                 "updateApkUrl" to "", 
-                "isUpdateForce" to false,
+                "isUpdateForce" to true,
                 "updateBroadcastActive" to true
             )
             configCollection.document("general").set(updatePayload, com.google.firebase.firestore.SetOptions.merge()).await()

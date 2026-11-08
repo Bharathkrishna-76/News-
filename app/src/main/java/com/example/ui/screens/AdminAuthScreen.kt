@@ -147,9 +147,35 @@ fun AdminAuthScreen(
                                 credentialManager = credentialManager,
                                 scope = coroutineScope,
                                 onAuthSuccess = {
-                                    viewModel.loadUserProfile(Firebase.auth.currentUser)
-                                    isLoading = false
-                                    onAuthSuccess()
+                                    val user = Firebase.auth.currentUser
+                                    val email = user?.email?.lowercase() ?: ""
+                                    val isAdmin = email == "echo.cloud76@gmail.com"
+                                    
+                                    // Check if user is in our Firestore whitelist
+                                    coroutineScope.launch {
+                                        try {
+                                            val snapshot = com.google.firebase.firestore.FirebaseFirestore.getInstance()
+                                                .collection("users")
+                                                .document(user?.uid ?: "")
+                                                .get()
+                                                .await()
+                                            
+                                            if (isAdmin || snapshot.exists()) {
+                                                viewModel.loadUserProfile(user)
+                                                isLoading = false
+                                                onAuthSuccess()
+                                            } else {
+                                                // NOT INVITED! Force Sign Out
+                                                Firebase.auth.signOut()
+                                                isLoading = false
+                                                errorMessage = "🚨 Access Denied: Your Google account ($email) has not been invited by the Administrator."
+                                            }
+                                        } catch (e: Exception) {
+                                            Firebase.auth.signOut()
+                                            isLoading = false
+                                            errorMessage = "Security Check Failed: ${e.message}"
+                                        }
+                                    }
                                 },
                                 onAuthError = { err ->
                                     isLoading = false

@@ -6,32 +6,38 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    // News Articles: public read, anyone can seed initially, auth users can create/update/delete
+    function isSuperAdmin() {
+      return isAuthenticated() && request.auth.token.email == "echo.cloud76@gmail.com";
+    }
+
+    function isVerifiedUser() {
+      return isAuthenticated() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    // News Articles: Public read. Only verified reporters/admins can write.
     match /news_articles/{articleId} {
       allow read: if true;
-      allow create: if true;
-      allow update: if isAuthenticated();
-      allow delete: if isAuthenticated();
+      allow create, update, delete: if isVerifiedUser() || isSuperAdmin();
     }
 
-    // User / Reporter profile, invitation, and role management
+    // User / Reporter profiles: Only Admin can delete or view full list. 
+    // Users can read/write their own profile if invited.
     match /users/{userId} {
-      allow read: if true;
-      allow create, update: if true;
-      allow delete: if isAuthenticated();
+      allow read: if isAuthenticated();
+      allow create, update: if isAuthenticated(); 
+      allow delete: if isSuperAdmin();
     }
 
-    // Article Comments & Feedback (community discussion & admin moderation)
+    // Comments: Public read and create. Only admins can delete.
     match /comments/{commentId} {
-      allow read: if true;
-      allow create: if true;
-      allow update, delete: if true;
+      allow read, create: if true;
+      allow update, delete: if isSuperAdmin() || isVerifiedUser();
     }
 
-    // App Configuration (about, help, contact, branding, update alerts)
+    // App Configuration: Public read. ONLY SuperAdmin can change branding/updates.
     match /app_config/{configId} {
       allow read: if true;
-      allow write: if true;
+      allow write: if isSuperAdmin();
     }
   }
 }

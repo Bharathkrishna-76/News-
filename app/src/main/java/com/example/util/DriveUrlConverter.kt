@@ -16,7 +16,8 @@ object DriveUrlConverter {
 
         val fileId = extractFileId(trimmed)
         return if (fileId != null) {
-            "https://drive.google.com/uc?export=download&id=$fileId"
+            // Updated to a more direct endpoint that often bypasses initial warning pages
+            "https://drive.usercontent.google.com/download?id=$fileId&confirm=t&export=download"
         } else {
             trimmed
         }
@@ -42,12 +43,11 @@ object DriveUrlConverter {
 
     fun isDriveUrl(url: String): Boolean {
         val trimmed = url.trim()
-        return trimmed.contains("drive.google.com") || trimmed.contains("docs.google.com")
+        return trimmed.contains("drive.google.com") || trimmed.contains("docs.google.com") || trimmed.contains("drive.usercontent.google.com")
     }
 
     /**
-     * Checks if the provided URL is publicly accessible and not returning a 403 or 404.
-     * Note: This is a best-effort check from the device's network.
+     * Checks if the provided URL is publicly accessible and returning a real file.
      */
     suspend fun checkLinkAccessibility(url: String): String? {
         val trimmed = url.trim()
@@ -58,24 +58,30 @@ object DriveUrlConverter {
                 val client = okhttp3.OkHttpClient.Builder()
                     .followRedirects(true)
                     .followSslRedirects(true)
-                    .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+                    .connectTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
                     .build()
                 
                 val request = okhttp3.Request.Builder()
                     .url(trimmed)
-                    .head()
+                    .get() // Use GET instead of HEAD because Drive warning pages return 200 on HEAD too
                     .build()
                 
                 client.newCall(request).execute().use { response ->
-                    when (response.code) {
-                        200 -> null // Accessible
-                        403 -> "Access Denied (403): The Google Drive file is likely private. Please set sharing to 'Anyone with the link'."
-                        404 -> "Not Found (404): The link appears to be broken or the file was deleted."
-                        else -> "Warning: Server returned code ${response.code}. This link might not work for all users."
+                    val contentType = response.header("Content-Type", "") ?: ""
+                    val isHtml = contentType.contains("text/html")
+                    
+                    when {
+                        response.code == 403 -> "Access Denied (403): The Google Drive file is private."
+                        response.code == 404 -> "Not Found (404): Broken link."
+                        response.code == 200 && isHtml -> {
+                            "Warning: Link leads to a Google Drive Web Page, not a direct file. Tap 'Auto-Link' to fix this."
+                        }
+                        response.code == 200 -> null // Success (Binary/Direct)
+                        else -> "Warning: Unexpected response (${response.code})."
                     }
                 }
             } catch (e: Exception) {
-                "Connection Error: Unable to verify link. Please ensure the URL is correct and public."
+                "Connection Error: Unable to verify link."
             }
         }
     }

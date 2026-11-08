@@ -35,15 +35,15 @@ data class AppConfig(
     val helpContactEmail: String = "echo.cloud76@gmail.com",
     val helpContactPhone: String = "+91 98450 12345",
     val helplineAddress: String = "City Media Complex, 4th Floor, Metro Center",
-    val appVersion: String = "v2.9.0",
+    val appVersion: String = "v3.0.0",
     val secretPin: String = "7676",
     val customLogoUrl: String = "",
     val defaultFontFamily: String = "Default",
     val scrollingMarqueeText: String = "Welcome to CityVoice • Real-time verified local news • Live Kannada, English, Telugu & Hindi reports",
-    val latestVersion: String = "2.9.0",
-    val updateTitle: String = "🚀 CityVoice v2.9.0 Update!",
-    val updateNotes: String = "• Google Drive Autolink: Paste any Drive link in Admin panel to fix 404 errors\n• New: Smart URL converter for direct APK downloads\n• Improved: Fixed public access permission issues\n• Fixed: Reporter invitation WhatsApp sharing",
+    val latestVersion: String = "3.0.0",
+    val updateTitle: String = "🛡️ Privacy & Security Maintenance Update",
+    val updateNotes: String = "• Major: High-Level Gatekeeper Security enabled\n• Whitelisted-only Admin/Reporter login enforcement\n• New: Animated Live Temperature widget\n• Fixed: Google Drive download timeout bugs\n• UI: Secret Gateway hold increased to 10s",
     val updateApkUrl: String = "", // Instruct user to paste Drive link in Admin panel
-    val isUpdateForce: Boolean = false,
+    val isUpdateForce: Boolean = true,
     val updateBroadcastActive: Boolean = true
 ) : Serializable

@@ -67,5 +67,7 @@ data class AppConfig(
     val updateNotes: String = "• Major: High-Level Gatekeeper Security enabled\n• Whitelisted-only Admin/Reporter login enforcement\n• New: Animated Live Temperature widget\n• Fixed: Google Drive download timeout bugs\n• UI: Secret Gateway hold increased to 10s",
     val updateApkUrl: String = "", // Instruct user to paste Drive link in Admin panel
     val isUpdateForce: Boolean = true,
-    val updateBroadcastActive: Boolean = true
+    val updateBroadcastActive: Boolean = true,
+    val isAppSuspended: Boolean = false,
+    val suspensionMessage: String = "App is temporarily undergoing scheduled maintenance. Please check back later."
 ) : Serializable

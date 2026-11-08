@@ -44,6 +44,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.example.model.AppConfig
 import com.example.model.NewsArticle
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.NewsViewModel
@@ -600,9 +601,15 @@ fun PublicFeedScreen(
                 .background(MaterialTheme.colorScheme.background)
                 .padding(padding)
         ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                // Right-to-Left Live Flash / Scrolling Ticker (Shown across tabs or headlines)
-                val tickerArticles = articles.filter { it.isBreaking || it.newsType == "SCROLLING_TICKER" || it.newsType == "BREAKING" }
+            if (appConfig.isAppSuspended) {
+                AppSuspendedView(
+                    appConfig = appConfig,
+                    onOpenAdminGateway = { showSecretPinDialog = true }
+                )
+            } else {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    // Right-to-Left Live Flash / Scrolling Ticker (Shown across tabs or headlines)
+                    val tickerArticles = articles.filter { it.isBreaking || it.newsType == "SCROLLING_TICKER" || it.newsType == "BREAKING" }
                 if (tickerArticles.isNotEmpty() && activeNavTab != FeedNavigationTab.SAVED) {
                     Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
                         ScrollingNewsMarquee(
@@ -900,6 +907,7 @@ fun PublicFeedScreen(
             }
         )
     }
+}
 }
 
 // ---------------------------------------------------------------------------
@@ -1498,6 +1506,101 @@ fun DailyhuntVideoCard(
                             )
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun AppSuspendedView(
+    appConfig: AppConfig,
+    onOpenAdminGateway: () -> Unit
+) {
+    val displayMessage = remember(appConfig.suspensionMessage, appConfig.appName) {
+        if (appConfig.suspensionMessage.isNotBlank()) appConfig.suspensionMessage
+        else "The ${appConfig.appName} service is currently undergoing scheduled maintenance. Please check back soon."
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(26.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.5.dp, Color.Red.copy(alpha = 0.35f)),
+            elevation = CardDefaults.cardElevation(defaultElevation = 6.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(72.dp)
+                        .clip(CircleShape)
+                        .background(Color.Red.copy(alpha = 0.12f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Block,
+                        contentDescription = "App Suspended",
+                        tint = Color.Red,
+                        modifier = Modifier.size(38.dp)
+                    )
+                }
+
+                Text(
+                    text = "App Temporarily Suspended",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                )
+
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = displayMessage,
+                        style = MaterialTheme.typography.bodyMedium,
+                        lineHeight = 22.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        modifier = Modifier.padding(16.dp)
+                    )
+                }
+
+                if (appConfig.helpContactEmail.isNotBlank()) {
+                    Text(
+                        text = "Contact Support: ${appConfig.helpContactEmail}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = PrimaryIndigo,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                OutlinedButton(
+                    onClick = onOpenAdminGateway,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, PrimaryIndigo.copy(alpha = 0.5f))
+                ) {
+                    Icon(Icons.Default.AdminPanelSettings, contentDescription = null, modifier = Modifier.size(16.dp), tint = PrimaryIndigo)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Admin Gateway Login", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PrimaryIndigo)
                 }
             }
         }

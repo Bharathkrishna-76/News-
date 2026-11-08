@@ -1424,6 +1424,8 @@ fun AdminAppConfigTab(
     var updateApkUrl by remember(appConfig) { mutableStateOf(appConfig.updateApkUrl) }
     var isUpdateForce by remember(appConfig) { mutableStateOf(appConfig.isUpdateForce) }
     var updateBroadcastActive by remember(appConfig) { mutableStateOf(appConfig.updateBroadcastActive) }
+    var isAppSuspended by remember(appConfig) { mutableStateOf(appConfig.isAppSuspended) }
+    var suspensionMessage by remember(appConfig) { mutableStateOf(appConfig.suspensionMessage) }
 
     val fontsList = listOf("Default", "Kannada", "Anek Kannada", "Noto Serif Kannada", "Hubballi", "Baloo", "Poppins", "Playfair", "Roboto Mono", "Serif", "Monospace", "Cursive")
 
@@ -1800,7 +1802,9 @@ fun AdminAppConfigTab(
                                 updateNotes = updateNotes,
                                 updateApkUrl = updateApkUrl,
                                 isUpdateForce = isUpdateForce,
-                                updateBroadcastActive = true
+                                updateBroadcastActive = true,
+                                isAppSuspended = isAppSuspended,
+                                suspensionMessage = suspensionMessage
                             )
                             onSaveConfig(updated)
                         },
@@ -1834,7 +1838,9 @@ fun AdminAppConfigTab(
                                     updateNotes = updateNotes,
                                     updateApkUrl = updateApkUrl,
                                     isUpdateForce = isUpdateForce,
-                                    updateBroadcastActive = false
+                                    updateBroadcastActive = false,
+                                    isAppSuspended = isAppSuspended,
+                                    suspensionMessage = suspensionMessage
                                 )
                                 onSaveConfig(updated)
                             },
@@ -1844,6 +1850,64 @@ fun AdminAppConfigTab(
                             Text("Stop Broadcast", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
                         }
                     }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // ⛔ App Operational Status & Maintenance Toggle
+        Card(
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = if (isAppSuspended) Color.Red.copy(alpha = 0.08f) else SuccessGreen.copy(alpha = 0.08f)
+            ),
+            border = BorderStroke(1.dp, if (isAppSuspended) Color.Red.copy(alpha = 0.4f) else SuccessGreen.copy(alpha = 0.4f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = if (isAppSuspended) Icons.Default.Block else Icons.Default.CheckCircle,
+                            contentDescription = null,
+                            tint = if (isAppSuspended) Color.Red else SuccessGreen
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column {
+                            Text(
+                                text = if (isAppSuspended) "⛔ App Temporarily Suspended" else "🟢 App Status: LIVE & ONLINE",
+                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = if (isAppSuspended) Color.Red else SuccessGreen
+                            )
+                            Text(
+                                text = if (isAppSuspended) "App feed is locked for users with maintenance message" else "Normal operation - All users & reporters can access feed",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Switch(
+                        checked = isAppSuspended,
+                        onCheckedChange = { isAppSuspended = it },
+                        colors = SwitchDefaults.colors(checkedThumbColor = Color.Red, checkedTrackColor = Color.Red.copy(alpha = 0.3f))
+                    )
+                }
+
+                if (isAppSuspended) {
+                    OutlinedTextField(
+                        value = suspensionMessage,
+                        onValueChange = { suspensionMessage = it },
+                        label = { Text("Maintenance / Suspension Announcement") },
+                        placeholder = { Text("App is temporarily undergoing scheduled maintenance...") },
+                        modifier = Modifier.fillMaxWidth().height(80.dp),
+                        shape = RoundedCornerShape(12.dp)
+                    )
                 }
             }
         }
@@ -1869,7 +1933,9 @@ fun AdminAppConfigTab(
                     updateNotes = updateNotes,
                     updateApkUrl = updateApkUrl,
                     isUpdateForce = isUpdateForce,
-                    updateBroadcastActive = updateBroadcastActive
+                    updateBroadcastActive = updateBroadcastActive,
+                    isAppSuspended = isAppSuspended,
+                    suspensionMessage = suspensionMessage
                 )
                 onSaveConfig(updated)
             },

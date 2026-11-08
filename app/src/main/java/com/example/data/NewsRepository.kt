@@ -285,6 +285,10 @@ class NewsRepository(private val db: FirebaseFirestore) {
     }
 
     fun observeReporters(): Flow<List<UserProfile>> = flow {
+        if (auth.currentUser == null) {
+            emit(emptyList())
+            return@flow
+        }
         emitAll(
             usersCollection.snapshots().map { snapshot ->
                 snapshot.toObjects(UserProfile::class.java)
@@ -295,7 +299,7 @@ class NewsRepository(private val db: FirebaseFirestore) {
                 if (firestoreError == null && error is CancellationException) throw error
                 val exceptionToLog = firestoreError ?: (error as? Exception)
                 if (exceptionToLog != null) {
-                    Log.e("NewsRepo", "Error observing reporters", exceptionToLog)
+                    Log.w("NewsRepo", "Reporter flow notice: ${exceptionToLog.message}")
                 }
                 emit(emptyList())
             }
@@ -303,11 +307,12 @@ class NewsRepository(private val db: FirebaseFirestore) {
     }
 
     suspend fun getReportersOnce(): List<UserProfile> {
+        if (auth.currentUser == null) return emptyList()
         return try {
             val snapshot = usersCollection.get().await()
             snapshot.toObjects(UserProfile::class.java)
         } catch (e: Exception) {
-            Log.e("NewsRepo", "Error fetching reporters once", e)
+            Log.w("NewsRepo", "Reporter fetch notice: ${e.message}")
             emptyList()
         }
     }
@@ -435,7 +440,9 @@ class NewsRepository(private val db: FirebaseFirestore) {
             "updateNotes" to config.updateNotes,
             "updateApkUrl" to config.updateApkUrl,
             "isUpdateForce" to config.isUpdateForce,
-            "updateBroadcastActive" to config.updateBroadcastActive
+            "updateBroadcastActive" to config.updateBroadcastActive,
+            "isAppSuspended" to config.isAppSuspended,
+            "suspensionMessage" to config.suspensionMessage
         )
         try {
             configCollection.document("general").set(payload).await()

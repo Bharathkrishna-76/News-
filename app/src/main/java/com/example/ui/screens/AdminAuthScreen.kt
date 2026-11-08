@@ -148,32 +148,37 @@ fun AdminAuthScreen(
                                 scope = coroutineScope,
                                 onAuthSuccess = {
                                     val user = Firebase.auth.currentUser
-                                    val email = user?.email?.lowercase() ?: ""
+                                    val email = user?.email?.trim()?.lowercase() ?: ""
                                     val isAdmin = email == "echo.cloud76@gmail.com"
                                     
-                                    // Check if user is in our Firestore whitelist
                                     coroutineScope.launch {
-                                        try {
-                                            val snapshot = com.google.firebase.firestore.FirebaseFirestore.getInstance()
-                                                .collection("users")
-                                                .document(user?.uid ?: "")
-                                                .get()
-                                                .await()
-                                            
-                                            if (isAdmin || snapshot.exists()) {
-                                                viewModel.loadUserProfile(user)
-                                                isLoading = false
-                                                onAuthSuccess()
-                                            } else {
-                                                // NOT INVITED! Force Sign Out
+                                        if (isAdmin) {
+                                            viewModel.loadUserProfile(user)
+                                            isLoading = false
+                                            onAuthSuccess()
+                                        } else {
+                                            try {
+                                                val dbId = context.getString(R.string.firestore_database_id)
+                                                val snapshot = com.google.firebase.firestore.FirebaseFirestore.getInstance(dbId)
+                                                    .collection("users")
+                                                    .document(user?.uid ?: "")
+                                                    .get()
+                                                    .await()
+                                                
+                                                if (snapshot.exists()) {
+                                                    viewModel.loadUserProfile(user)
+                                                    isLoading = false
+                                                    onAuthSuccess()
+                                                } else {
+                                                    Firebase.auth.signOut()
+                                                    isLoading = false
+                                                    errorMessage = "🚨 Access Denied: Your Google account ($email) has not been invited by the Administrator."
+                                                }
+                                            } catch (e: Exception) {
                                                 Firebase.auth.signOut()
                                                 isLoading = false
-                                                errorMessage = "🚨 Access Denied: Your Google account ($email) has not been invited by the Administrator."
+                                                errorMessage = "Security Check Failed: ${e.message}"
                                             }
-                                        } catch (e: Exception) {
-                                            Firebase.auth.signOut()
-                                            isLoading = false
-                                            errorMessage = "Security Check Failed: ${e.message}"
                                         }
                                     }
                                 },

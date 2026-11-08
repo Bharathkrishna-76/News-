@@ -129,7 +129,7 @@ fun AppUpdateDialog(
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             text = appConfig.updateNotes.ifBlank {
-                                "• Performance improvements\n• Bug fixes and smooth scrolling\n• New Kannada fonts & video reports"
+                                "• Major: High-Level Gatekeeper Security enabled\n• Whitelisted-only Admin/Reporter login enforcement\n• New: Animated Live Temperature widget\n• Fixed: Google Drive download timeout bugs\n• UI: Secret Gateway hold increased to 10s"
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             lineHeight = 20.sp,

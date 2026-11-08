@@ -85,9 +85,12 @@ fun PublicFeedScreen(
     var dismissedUpdateSession by remember { mutableStateOf(false) }
     var showAppUpdateModal by remember { mutableStateOf(false) }
 
+    fun normalizeVersion(v: String): String = v.trim().lowercase().removePrefix("v")
     val currentAppVersion = com.example.BuildConfig.VERSION_NAME
     LaunchedEffect(appConfig.updateBroadcastActive, appConfig.latestVersion) {
-        if (appConfig.updateBroadcastActive && appConfig.latestVersion != currentAppVersion) {
+        val latestNormal = normalizeVersion(appConfig.latestVersion)
+        val currentNormal = normalizeVersion(currentAppVersion)
+        if (appConfig.updateBroadcastActive && latestNormal != currentNormal) {
             showAppUpdateModal = true
         }
     }

@@ -224,12 +224,15 @@ fun SettingsDialog(
                                 onClick = {
                                     isCheckingUpdate = true
                                     updateCheckResult = "Checking Firebase cloud..."
-                                    // Real check against BuildConfig
-                                    val currentVer = com.example.BuildConfig.VERSION_NAME
-                                    if (appConfig.updateBroadcastActive && appConfig.latestVersion != currentVer) {
+                                    
+                                    fun normalizeVersion(v: String): String = v.trim().lowercase().removePrefix("v")
+                                    val latestNormal = normalizeVersion(appConfig.latestVersion)
+                                    val currentNormal = normalizeVersion(com.example.BuildConfig.VERSION_NAME)
+                                    
+                                    if (appConfig.updateBroadcastActive && latestNormal != currentNormal) {
                                         updateCheckResult = "🚀 New Update v${appConfig.latestVersion} is available to install!"
                                     } else {
-                                        updateCheckResult = "✅ You have the latest version (v$currentVer)"
+                                        updateCheckResult = "✅ You have the latest version (v${com.example.BuildConfig.VERSION_NAME})"
                                     }
                                     isCheckingUpdate = false
                                 },

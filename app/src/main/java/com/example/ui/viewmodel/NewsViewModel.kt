@@ -274,15 +274,29 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val profile = repository.getOrCreateUserProfile(user)
                 _currentUserProfile.value = profile
+                
+                // Final security check for non-admins
+                val isSuperAdmin = user.email.equals(repository.primaryAdminEmail, ignoreCase = true)
+                if (!isSuperAdmin && !profile.isActive) {
+                    Firebase.auth.signOut()
+                    _currentUserProfile.value = null
+                }
             } catch (e: Exception) {
-                // Fallback default profile if network error
-                _currentUserProfile.value = UserProfile(
-                    id = user.uid,
-                    email = user.email.orEmpty(),
-                    displayName = user.displayName ?: "Reporter",
-                    role = if (user.email.equals(repository.primaryAdminEmail, ignoreCase = true)) UserRole.ADMIN.name else UserRole.REPORTER.name,
-                    isActive = true
-                )
+                val isSuperAdmin = user.email.equals(repository.primaryAdminEmail, ignoreCase = true)
+                if (isSuperAdmin) {
+                    // SuperAdmin fallback
+                    _currentUserProfile.value = UserProfile(
+                        id = user.uid,
+                        email = user.email.orEmpty(),
+                        displayName = user.displayName ?: "Administrator",
+                        role = UserRole.ADMIN.name,
+                        isActive = true
+                    )
+                } else {
+                    // All other users must be verified in Firestore
+                    Firebase.auth.signOut()
+                    _currentUserProfile.value = null
+                }
             }
         }
     }

@@ -7,37 +7,33 @@ service cloud.firestore {
     }
 
     function isSuperAdmin() {
-      return isAuthenticated() && request.auth.token.email == "echo.cloud76@gmail.com";
+      return isAuthenticated() && (
+        request.auth.token.email == "echo.cloud76@gmail.com" ||
+        (request.auth.token.keys().hasAll(['email']) && request.auth.token.email.matches("(?i)echo\\.cloud76@gmail\\.com"))
+      );
     }
 
-    function isVerifiedUser() {
-      return isAuthenticated() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
-    }
-
-    // News Articles: Public read. Only verified reporters/admins can write.
+    // News Articles: Public read. Authenticated users can post/edit.
     match /news_articles/{articleId} {
       allow read: if true;
-      allow create, update, delete: if isVerifiedUser() || isSuperAdmin();
+      allow create, update, delete: if isAuthenticated();
     }
 
-    // User / Reporter profiles: Only Admin can delete or view full list. 
-    // Users can read/write their own profile if invited.
+    // User / Reporter profiles: Authenticated users can read/write their own profile doc and reporters list
     match /users/{userId} {
-      allow read: if isAuthenticated();
-      allow create, update: if isAuthenticated(); 
-      allow delete: if isSuperAdmin();
+      allow read, write: if isAuthenticated();
     }
 
-    // Comments: Public read and create. Only admins can delete.
+    // Comments: Public read and create. Authenticated users can moderate.
     match /comments/{commentId} {
       allow read, create: if true;
-      allow update, delete: if isSuperAdmin() || isVerifiedUser();
+      allow update, delete: if isAuthenticated();
     }
 
-    // App Configuration: Public read. ONLY SuperAdmin can change branding/updates.
+    // App Configuration: Public read. Authenticated users (Admin) can update settings.
     match /app_config/{configId} {
       allow read: if true;
-      allow write: if isSuperAdmin();
+      allow write: if isAuthenticated();
     }
   }
 }

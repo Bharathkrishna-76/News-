@@ -222,34 +222,53 @@ fun AdminReportsScreen(
                 .background(MaterialTheme.colorScheme.background)
                 .padding(padding)
         ) {
-            if (isDeactivated) {
-                // Blocked reporter view
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Card(
-                        modifier = Modifier.padding(24.dp),
-                        shape = RoundedCornerShape(20.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f)),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f))
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Icon(Icons.Default.Block, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(54.dp))
+            when {
+                currentUserProfile == null && !isAdmin -> {
+                    // Verifying credentials...
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            CircularProgressIndicator(color = PrimaryIndigo)
                             Spacer(modifier = Modifier.height(16.dp))
-                            Text("Account Deactivated", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error)
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(
-                                "Your reporter access has been temporarily blocked by the Administrator. Please contact the newsroom administrator to reactivate your credentials.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                            )
+                            Text("Verifying Security Credentials...", style = MaterialTheme.typography.bodyMedium)
                         }
                     }
                 }
-            } else {
-                Column(modifier = Modifier.fillMaxSize()) {
+                isDeactivated || (currentUserProfile == null && !isAdmin) -> {
+                    // Blocked reporter view
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Card(
+                            modifier = Modifier.padding(24.dp),
+                            shape = RoundedCornerShape(20.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f)),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f))
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Icon(Icons.Default.GppBad, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(54.dp))
+                                Spacer(modifier = Modifier.height(16.dp))
+                                Text("Access Denied", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error)
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    "Your Google account has not been whitelisted by the Newsroom Administrator. Access to editorial tools is strictly restricted to verified members.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                )
+                                Spacer(modifier = Modifier.height(20.dp))
+                                Button(onClick = { 
+                                    Firebase.auth.signOut()
+                                    onSignOut()
+                                }) {
+                                    Text("Exit Portal")
+                                }
+                            }
+                        }
+                    }
+                }
+                else -> {
+                    Column(modifier = Modifier.fillMaxSize()) {
                     // Navigation Tabs
                     if (isAdmin) {
                         TabRow(
@@ -392,6 +411,7 @@ fun AdminReportsScreen(
                 }
             }
         }
+    }
     }
 
     if (showInviteDialog) {

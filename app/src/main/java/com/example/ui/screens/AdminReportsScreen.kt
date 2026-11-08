@@ -61,19 +61,21 @@ fun AdminReportsScreen(
     val currentUserProfile by viewModel.currentUserProfile.collectAsState()
     val currentUser = Firebase.auth.currentUser
 
-    val defaultAppLink = "https://gen-lang-client-0916654373.web.app/CityVoice.apk"
+    val defaultAppLink = "https://drive.usercontent.google.com/download?id=1TMXOx9e-Q7UL82LgOVQLevLIc9VmaIP7&confirm=t&export=download"
     val invitationAppLink = appConfig.updateApkUrl.ifBlank { defaultAppLink }
 
     // Admin vs Reporter role check
     val isAdmin = currentUserProfile?.isAdmin == true ||
             currentUser?.email.equals("echo.cloud76@gmail.com", ignoreCase = true)
     val isDeactivated = currentUserProfile != null && !currentUserProfile!!.isActive && !isAdmin
+    val isExpired = currentUserProfile != null && currentUserProfile!!.isLicenseExpired && !isAdmin
 
     var selectedAdminTab by remember { mutableIntStateOf(0) } // 0: Reports, 1: Reporters, 2: Comments, 3: App Branding
     var showAddDialog by remember { mutableStateOf(false) }
     var showInviteDialog by remember { mutableStateOf(false) }
     var activeInviteProfile by remember { mutableStateOf<UserProfile?>(null) }
     var editingArticle by remember { mutableStateOf<NewsArticle?>(null) }
+    var renewingReporter by remember { mutableStateOf<UserProfile?>(null) }
     var snackbarMessage by remember { mutableStateOf<String?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -88,36 +90,40 @@ fun AdminReportsScreen(
         val mailText = """
             Hello ${profile.displayName},
 
-            You have been invited by the Newsroom Administrator to join CityVoice as a ${profile.role}.
+            You have been invited by the Newsroom Administrator to join CityVoice as a ${profile.role} with ${profile.licenseDays} days of validity.
 
-            🔗 Direct App Access & Verification Link:
+            🔗 Direct App Download & Verification Link:
             $invitationAppLink
 
-            Please open the link above and sign in with Google using your invited email address (${profile.email}) to verify your reporter account and start publishing news stories.
+            Instructions:
+            1. Download and install CityVoice from the link above.
+            2. Open the app and hold the top logo for 10 seconds to enter Secret Gateway (PIN: ${appConfig.secretPin.ifBlank { "7676" }}).
+            3. Tap 'Sign in with Google' using ${profile.email}. Your reporter license will activate immediately!
 
             Regards,
             CityVoice Newsroom Administration
         """.trimIndent()
 
-        val mailIntent = Intent(Intent.ACTION_SENDTO).apply {
-            data = Uri.parse("mailto:${profile.email}")
-            putExtra(Intent.EXTRA_SUBJECT, "CityVoice Newsroom Reporter Invitation")
+        val mailIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "message/rfc822"
+            putExtra(Intent.EXTRA_EMAIL, arrayOf(profile.email))
+            putExtra(Intent.EXTRA_SUBJECT, "CityVoice Newsroom Reporter Invitation & Access Link")
             putExtra(Intent.EXTRA_TEXT, mailText)
         }
         try {
-            context.startActivity(Intent.createChooser(mailIntent, "Send Invitation Email via"))
+            context.startActivity(Intent.createChooser(mailIntent, "Send Invitation via"))
         } catch (e: Exception) {
-            /* ignore */
+            clipboardManager.setText(AnnotatedString(mailText))
+            snackbarMessage = "Invitation text copied to clipboard!"
         }
     }
 
     fun shareLinkViaApps(profile: UserProfile) {
         val shareText = """
             📰 CityVoice Newsroom Reporter Invitation
+            Hello ${profile.displayName}, you have been invited to join CityVoice Newsroom as a ${profile.role} (${profile.licenseDays} Days Access)!
 
-            Hello ${profile.displayName}, you have been invited to join CityVoice Newsroom as a ${profile.role}!
-
-            🔗 App Access Link:
+            🔗 Download App:
             $invitationAppLink
 
             Sign in with Google using ${profile.email} to start publishing.
@@ -131,7 +137,8 @@ fun AdminReportsScreen(
         try {
             context.startActivity(Intent.createChooser(sendIntent, "Share Invitation Link via"))
         } catch (e: Exception) {
-            /* ignore */
+            clipboardManager.setText(AnnotatedString(shareText))
+            snackbarMessage = "Invitation link copied to clipboard!"
         }
     }
 
@@ -203,7 +210,7 @@ fun AdminReportsScreen(
             )
         },
         floatingActionButton = {
-            if (!isDeactivated && (selectedAdminTab == 0 || !isAdmin)) {
+            if (!isDeactivated && !isExpired && (selectedAdminTab == 0 || !isAdmin)) {
                 ExtendedFloatingActionButton(
                     onClick = { showAddDialog = true },
                     containerColor = PrimaryIndigo,
@@ -230,6 +237,43 @@ fun AdminReportsScreen(
                             CircularProgressIndicator(color = PrimaryIndigo)
                             Spacer(modifier = Modifier.height(16.dp))
                             Text("Verifying Security Credentials...", style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+                isExpired -> {
+                    // Reporter License Expired View
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Card(
+                            modifier = Modifier.padding(24.dp),
+                            shape = RoundedCornerShape(20.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f)),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f))
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Icon(Icons.Default.HourglassDisabled, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(54.dp))
+                                Spacer(modifier = Modifier.height(16.dp))
+                                Text("Reporter License Expired", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error)
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    "Your reporter publishing license period has expired. You cannot publish or edit news reports until the Newsroom Administrator renews your validity days.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                )
+                                Spacer(modifier = Modifier.height(20.dp))
+                                Button(
+                                    onClick = { 
+                                        Firebase.auth.signOut()
+                                        onSignOut()
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                                ) {
+                                    Text("Sign Out")
+                                }
+                            }
                         }
                     }
                 }
@@ -359,6 +403,9 @@ fun AdminReportsScreen(
                                         onSuccess = { snackbarMessage = "${user.displayName} promoted to Admin" },
                                         onError = { snackbarMessage = it }
                                     )
+                                },
+                                onRenewLicense = { user ->
+                                    renewingReporter = user
                                 }
                             )
                             2 -> AdminCommentsModerationTab(
@@ -418,16 +465,16 @@ fun AdminReportsScreen(
         InviteReporterDialog(
             existingReporters = reporters,
             onDismiss = { showInviteDialog = false },
-            onInvite = { email, name, role ->
+            onInvite = { email, name, role, validityDays ->
                 viewModel.inviteReporter(
                     email = email,
                     role = role,
                     displayName = name,
+                    validityDays = validityDays,
                     onSuccess = { createdProfile ->
                         showInviteDialog = false
                         activeInviteProfile = createdProfile
-                        snackbarMessage = "Invitation created! Sharing link..."
-                        launchMailIntent(createdProfile)
+                        snackbarMessage = "Invitation created with $validityDays days license!"
                     },
                     onError = { err -> snackbarMessage = err }
                 )
@@ -482,17 +529,79 @@ fun AdminReportsScreen(
             }
         )
     }
+
+    renewingReporter?.let { target ->
+        var renewDays by remember { mutableStateOf("30") }
+        AlertDialog(
+            onDismissRequest = { renewingReporter = null },
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Autorenew, contentDescription = null, tint = PrimaryIndigo)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Renew Reporter License", fontWeight = FontWeight.Bold)
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Renew validity license for ${target.displayName} (${target.email}).")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf("7", "30", "90", "365").forEach { days ->
+                            FilterChip(
+                                selected = renewDays == days,
+                                onClick = { renewDays = days },
+                                label = { Text("$days Days", fontSize = 11.sp) }
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = renewDays,
+                        onValueChange = { if (it.all { c -> c.isDigit() }) renewDays = it },
+                        label = { Text("Days to Add") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val daysInt = renewDays.toIntOrNull() ?: 30
+                        viewModel.renewReporterLicense(
+                            userId = target.id,
+                            days = daysInt,
+                            onSuccess = {
+                                renewingReporter = null
+                                snackbarMessage = "License renewed for ${target.displayName} by $daysInt days!"
+                            },
+                            onError = { snackbarMessage = it }
+                        )
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = PrimaryIndigo)
+                ) {
+                    Text("Renew & Activate")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { renewingReporter = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
 }
 
 @Composable
 fun InviteReporterDialog(
     existingReporters: List<UserProfile>,
     onDismiss: () -> Unit,
-    onInvite: (email: String, name: String, role: String) -> Unit
+    onInvite: (email: String, name: String, role: String, validityDays: Int) -> Unit
 ) {
     var email by remember { mutableStateOf("") }
     var name by remember { mutableStateOf("") }
     var selectedRole by remember { mutableStateOf(UserRole.REPORTER.name) }
+    var validityDaysText by remember { mutableStateOf("30") }
     var emailError by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
@@ -507,7 +616,7 @@ fun InviteReporterDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    "Enter the Google / Gmail ID of the reporter. When they sign into the app with Google Auth, their reporter role will automatically link.",
+                    "Enter the Google / Gmail ID of the reporter. When they sign into the app with Google Auth, their reporter role and validity license will activate automatically.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -531,6 +640,30 @@ fun InviteReporterDialog(
                     onValueChange = { name = it },
                     label = { Text("Reporter Display Name") },
                     placeholder = { Text("Rahul Sharma") },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                )
+
+                // License validity days selector
+                Text("License Validity Period", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val presets = listOf("7" to "7 Days", "30" to "30 Days", "90" to "90 Days", "365" to "1 Year")
+                    presets.forEach { (days, label) ->
+                        FilterChip(
+                            selected = validityDaysText == days,
+                            onClick = { validityDaysText = days },
+                            label = { Text(label, fontSize = 11.sp) }
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = validityDaysText,
+                    onValueChange = { if (it.all { char -> char.isDigit() }) validityDaysText = it },
+                    label = { Text("Custom Validity (Days)") },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp)
                 )
@@ -560,12 +693,13 @@ fun InviteReporterDialog(
             Button(
                 onClick = {
                     val cleanEmail = email.trim().lowercase()
+                    val daysInt = validityDaysText.toIntOrNull() ?: 30
                     if (cleanEmail.isBlank() || !cleanEmail.contains("@")) {
                         emailError = "Please enter a valid Gmail address"
                     } else if (existingReporters.any { it.email.trim().equals(cleanEmail, ignoreCase = true) }) {
                         emailError = "Duplicate copy not allowed! This reporter is already invited or registered."
                     } else {
-                        onInvite(cleanEmail, name.ifBlank { "News Reporter" }, selectedRole)
+                        onInvite(cleanEmail, name.ifBlank { "News Reporter" }, selectedRole, daysInt)
                     }
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = PrimaryIndigo),
@@ -1025,7 +1159,8 @@ fun AdminReportersManagementTab(
     onInviteClick: () -> Unit,
     onShareInvite: (UserProfile) -> Unit,
     onToggleStatus: (UserProfile, Boolean) -> Unit,
-    onPromoteAdmin: (UserProfile) -> Unit
+    onPromoteAdmin: (UserProfile) -> Unit,
+    onRenewLicense: (UserProfile) -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -1044,7 +1179,7 @@ fun AdminReportersManagementTab(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "Invite Google Auth reporters, activate, or block access",
+                    text = "Invite Google Auth reporters, set license validity days, or renew expired licenses",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1084,88 +1219,122 @@ fun AdminReportersManagementTab(
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f))
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (reporter.isInvited) AccentAmber.copy(alpha = 0.18f)
-                                            else if (reporter.isActive) PrimaryIndigo.copy(alpha = 0.15f)
-                                            else Color.Red.copy(alpha = 0.15f)
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = if (reporter.isAdmin) Icons.Default.Shield else if (reporter.isInvited) Icons.Default.MailOutline else Icons.Default.Person,
-                                        contentDescription = null,
-                                        tint = if (reporter.isInvited) AccentAmber else if (reporter.isActive) PrimaryIndigo else Color.Red,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-
-                                Spacer(modifier = Modifier.width(12.dp))
-
-                                Column {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            text = reporter.displayName.ifBlank { "Journalist" },
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.Bold
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (reporter.isInvited) AccentAmber.copy(alpha = 0.18f)
+                                                else if (reporter.isLicenseExpired) Color.Red.copy(alpha = 0.18f)
+                                                else if (reporter.isActive) PrimaryIndigo.copy(alpha = 0.15f)
+                                                else Color.Red.copy(alpha = 0.15f)
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = if (reporter.isAdmin) Icons.Default.Shield 
+                                                else if (reporter.isInvited) Icons.Default.MailOutline 
+                                                else if (reporter.isLicenseExpired) Icons.Default.HourglassDisabled
+                                                else Icons.Default.Person,
+                                            contentDescription = null,
+                                            tint = if (reporter.isInvited) AccentAmber else if (reporter.isLicenseExpired) Color.Red else if (reporter.isActive) PrimaryIndigo else Color.Red,
+                                            modifier = Modifier.size(20.dp)
                                         )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Badge(
-                                            containerColor = if (reporter.isInvited) AccentAmber.copy(alpha = 0.2f)
-                                            else if (reporter.isActive) SuccessGreen.copy(alpha = 0.2f)
-                                            else Color.Red.copy(alpha = 0.2f)
-                                        ) {
+                                    }
+
+                                    Spacer(modifier = Modifier.width(12.dp))
+
+                                    Column {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
                                             Text(
-                                                text = if (reporter.isInvited) "INVITED" else if (reporter.isActive) "ACTIVE" else "BLOCKED",
-                                                color = if (reporter.isInvited) AccentAmber else if (reporter.isActive) SuccessGreen else Color.Red,
-                                                fontSize = 9.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                modifier = Modifier.padding(horizontal = 4.dp)
+                                                text = reporter.displayName.ifBlank { "Journalist" },
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Badge(
+                                                containerColor = if (reporter.isInvited) AccentAmber.copy(alpha = 0.2f)
+                                                else if (reporter.isLicenseExpired) Color.Red.copy(alpha = 0.2f)
+                                                else if (reporter.isActive) SuccessGreen.copy(alpha = 0.2f)
+                                                else Color.Red.copy(alpha = 0.2f)
+                                            ) {
+                                                Text(
+                                                    text = if (reporter.isInvited) "INVITED" 
+                                                        else if (reporter.isLicenseExpired) "EXPIRED" 
+                                                        else if (reporter.isActive) "ACTIVE" 
+                                                        else "BLOCKED",
+                                                    color = if (reporter.isInvited) AccentAmber else if (reporter.isLicenseExpired) Color.Red else if (reporter.isActive) SuccessGreen else Color.Red,
+                                                    fontSize = 9.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.padding(horizontal = 4.dp)
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = reporter.email,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        if (!reporter.isAdmin) {
+                                            Text(
+                                                text = if (reporter.isLicenseExpired) "⚠️ License Expired (0 Days Remaining)" 
+                                                    else "⏳ License: ${reporter.daysRemaining} days remaining",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (reporter.isLicenseExpired) Color.Red else SecondaryTeal,
+                                                fontWeight = FontWeight.SemiBold
                                             )
                                         }
                                     }
-                                    Text(
-                                        text = reporter.email,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-
-                            // Actions
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (reporter.isInvited) {
-                                    IconButton(onClick = { onShareInvite(reporter) }) {
-                                        Icon(Icons.Default.Share, contentDescription = "Share Invite Link", tint = PrimaryIndigo, modifier = Modifier.size(20.dp))
-                                    }
                                 }
 
-                                if (reporter.isActive && !reporter.isInvited) {
-                                    OutlinedButton(
-                                        onClick = { onToggleStatus(reporter, false) },
-                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.Red),
-                                        shape = RoundedCornerShape(10.dp)
-                                    ) {
-                                        Text("Block", fontSize = 12.sp)
+                                // Actions
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    if (reporter.isInvited) {
+                                        IconButton(onClick = { onShareInvite(reporter) }) {
+                                            Icon(Icons.Default.Share, contentDescription = "Share Invite Link", tint = PrimaryIndigo, modifier = Modifier.size(20.dp))
+                                        }
                                     }
-                                } else {
-                                    Button(
-                                        onClick = { onToggleStatus(reporter, true) },
-                                        colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen),
-                                        shape = RoundedCornerShape(10.dp)
-                                    ) {
-                                        Text("Activate", fontSize = 12.sp)
+
+                                    if (!reporter.isAdmin) {
+                                        OutlinedButton(
+                                            onClick = { onRenewLicense(reporter) },
+                                            shape = RoundedCornerShape(10.dp),
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                            modifier = Modifier.height(32.dp)
+                                        ) {
+                                            Icon(Icons.Default.Autorenew, contentDescription = null, modifier = Modifier.size(13.dp))
+                                            Spacer(modifier = Modifier.width(3.dp))
+                                            Text("Renew", fontSize = 11.sp)
+                                        }
+                                    }
+
+                                    if (reporter.isActive && !reporter.isInvited) {
+                                        OutlinedButton(
+                                            onClick = { onToggleStatus(reporter, false) },
+                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.Red),
+                                            shape = RoundedCornerShape(10.dp),
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                            modifier = Modifier.height(32.dp)
+                                        ) {
+                                            Text("Block", fontSize = 11.sp)
+                                        }
+                                    } else {
+                                        Button(
+                                            onClick = { onToggleStatus(reporter, true) },
+                                            colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen),
+                                            shape = RoundedCornerShape(10.dp),
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                            modifier = Modifier.height(32.dp)
+                                        ) {
+                                            Text("Activate", fontSize = 11.sp)
+                                        }
                                     }
                                 }
                             }
@@ -1231,11 +1400,61 @@ fun AdminAppConfigTab(
         OutlinedTextField(
             value = customLogoUrl,
             onValueChange = { customLogoUrl = it },
-            label = { Text("Custom Logo Image URL (Brand Kit Icon)") },
+            label = { Text("Custom 10-Second Secret Logo URL (Brand Kit Icon)") },
             placeholder = { Text("https://...") },
+            supportingText = { Text("This logo is shown in the top header and held for 10 seconds to access the secret gateway.") },
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(12.dp)
         )
+
+        // Logo Presets and Live Preview
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Surface(
+                modifier = Modifier.size(54.dp),
+                shape = RoundedCornerShape(14.dp),
+                color = PrimaryIndigo,
+                shadowElevation = 3.dp
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    if (customLogoUrl.isNotBlank()) {
+                        AsyncImage(
+                            model = customLogoUrl,
+                            contentDescription = "Preview",
+                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Icon(Icons.Default.Campaign, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
+                    }
+                }
+            }
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Select Quick Icon Preset:", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(top = 4.dp).horizontalScroll(rememberScrollState())
+                ) {
+                    val presets = listOf(
+                        "News Hub" to "https://images.unsplash.com/photo-1585829365295-ab7cd400c167?w=120&auto=format&fit=crop&q=80",
+                        "Metro Press" to "https://images.unsplash.com/photo-1504711434969-e33886168f5c?w=120&auto=format&fit=crop&q=80",
+                        "Golden Mic" to "https://images.unsplash.com/photo-1590602847861-f357a9332bbc?w=120&auto=format&fit=crop&q=80",
+                        "Clear (Default)" to ""
+                    )
+                    presets.forEach { (name, url) ->
+                        FilterChip(
+                            selected = customLogoUrl == url,
+                            onClick = { customLogoUrl = url },
+                            label = { Text(name, fontSize = 11.sp) }
+                        )
+                    }
+                }
+            }
+        }
 
         Text("Default Global Typography Font", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
         Row(

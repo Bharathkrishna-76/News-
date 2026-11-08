@@ -19,12 +19,27 @@ data class UserProfile(
     val status: String = "ACTIVE", // "ACTIVE", "INVITED", "PENDING"
     val invitedBy: String = "",
     val phoneNumber: String = "",
+    val licenseDays: Int = 30, // Default 30-day license
+    val licenseExpiresAtMillis: Long = 0L, // 0 means unexpired / perpetual until set, or computed upon activation
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) : Serializable {
     val isAdmin: Boolean get() = role.equals(UserRole.ADMIN.name, ignoreCase = true)
     val isReporter: Boolean get() = role.equals(UserRole.REPORTER.name, ignoreCase = true) || isAdmin
     val isInvited: Boolean get() = status.equals("INVITED", ignoreCase = true)
+    
+    // Check if reporter license is expired (admins never expire)
+    val isLicenseExpired: Boolean get() {
+        if (isAdmin) return false
+        if (licenseExpiresAtMillis <= 0L) return false
+        return System.currentTimeMillis() > licenseExpiresAtMillis
+    }
+
+    val daysRemaining: Int get() {
+        if (isAdmin || licenseExpiresAtMillis <= 0L) return 999
+        val diff = licenseExpiresAtMillis - System.currentTimeMillis()
+        return if (diff <= 0) 0 else (diff / (1000 * 60 * 60 * 24)).toInt()
+    }
 }
 
 data class AppConfig(

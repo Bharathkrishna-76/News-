@@ -119,6 +119,70 @@ fun PublicFeedScreen(
         }
     }
 
+    // Live Device Location tracking
+    var userLocationName by remember { mutableStateOf("Bengaluru") }
+    val locationManager = remember { context.getSystemService(Context.LOCATION_SERVICE) as? android.location.LocationManager }
+    
+    fun fetchDeviceLocation() {
+        try {
+            val hasFine = androidx.core.content.ContextCompat.checkSelfPermission(
+                context, android.Manifest.permission.ACCESS_FINE_LOCATION
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            val hasCoarse = androidx.core.content.ContextCompat.checkSelfPermission(
+                context, android.Manifest.permission.ACCESS_COARSE_LOCATION
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+            if (hasFine || hasCoarse) {
+                val provider = when {
+                    locationManager?.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER) == true -> android.location.LocationManager.GPS_PROVIDER
+                    locationManager?.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER) == true -> android.location.LocationManager.NETWORK_PROVIDER
+                    else -> android.location.LocationManager.PASSIVE_PROVIDER
+                }
+                val lastLoc = provider?.let { locationManager?.getLastKnownLocation(it) }
+                if (lastLoc != null) {
+                    try {
+                        val geocoder = android.location.Geocoder(context, Locale.getDefault())
+                        val addresses = geocoder.getFromLocation(lastLoc.latitude, lastLoc.longitude, 1)
+                        val address = addresses?.firstOrNull()
+                        val locality = address?.locality ?: address?.subAdminArea ?: address?.adminArea
+                        if (!locality.isNullOrBlank()) {
+                            userLocationName = locality
+                        }
+                    } catch (e: Exception) {
+                        /* ignore geocoder network errors */
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            /* ignore permission security checks */
+        }
+    }
+
+    val locationPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()
+    ) { permissions ->
+        if (permissions[android.Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            permissions[android.Manifest.permission.ACCESS_COARSE_LOCATION] == true) {
+            fetchDeviceLocation()
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        val hasFine = androidx.core.content.ContextCompat.checkSelfPermission(
+            context, android.Manifest.permission.ACCESS_FINE_LOCATION
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (!hasFine) {
+            locationPermissionLauncher.launch(
+                arrayOf(
+                    android.Manifest.permission.ACCESS_FINE_LOCATION,
+                    android.Manifest.permission.ACCESS_COARSE_LOCATION
+                )
+            )
+        } else {
+            fetchDeviceLocation()
+        }
+    }
+
     val categories = remember {
         listOf(
             CategoryItem("All", "⚡"),
@@ -312,7 +376,7 @@ fun PublicFeedScreen(
                                     )
                                 }
                                 Text(
-                                    text = if (isHoldingLogo) "Hold ${(5 - (holdProgress * 5)).toInt()}s for Gateway..." else "$todayFormatted • Daily Edition",
+                                    text = if (isHoldingLogo) "Hold ${(10 - (holdProgress * 10)).toInt()}s for Gateway..." else "$todayFormatted • Daily Edition",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (isHoldingLogo) PrimaryIndigo else MaterialTheme.colorScheme.onSurfaceVariant,
                                     fontWeight = if (isHoldingLogo) FontWeight.Bold else FontWeight.Normal
@@ -336,24 +400,39 @@ fun PublicFeedScreen(
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
                                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                                border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+                                border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)),
+                                modifier = Modifier.clickable { fetchDeviceLocation() }
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
+                                    Icon(
+                                        imageVector = Icons.Default.LocationOn,
+                                        contentDescription = "Location",
+                                        tint = SecondaryTeal,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(3.dp))
+                                    Text(
+                                        text = userLocationName,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
                                     Text(
                                         text = "⛅", 
                                         fontSize = 14.sp,
                                         modifier = Modifier.graphicsLayer { rotationZ = weatherRotation }
                                     )
-                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Spacer(modifier = Modifier.width(3.dp))
                                     Text(
                                         text = "28°C",
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.ExtraBold,
                                         color = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.scale(pulseScale) // Reusing pulse scale for breathing effect
+                                        modifier = Modifier.scale(pulseScale)
                                     )
                                 }
                             }
@@ -515,8 +594,12 @@ fun PublicFeedScreen(
                     }
                 }
 
-                // In-App Update Top Floating Alert Banner (when broadcast is active)
-                if (appConfig.updateBroadcastActive) {
+                // In-App Update Top Floating Alert Banner (when broadcast is active AND version differs)
+                val isUpdateAvailable = appConfig.updateBroadcastActive && 
+                        normalizeVersion(appConfig.latestVersion) != normalizeVersion(currentAppVersion) &&
+                        !dismissedUpdateSession
+
+                if (isUpdateAvailable) {
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = PrimaryIndigo.copy(alpha = 0.12f),

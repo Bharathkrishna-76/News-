@@ -180,6 +180,9 @@ class NewsRepository(private val db: FirebaseFirestore) {
 
         // Check if there is a pending invite for this email in Firebase
         var assignedRole = if (email.equals(primaryAdminEmail, ignoreCase = true)) UserRole.ADMIN.name else UserRole.REPORTER.name
+        var initialLicenseDays = 30
+        var computedExpiry = 0L
+
         try {
             val inviteQuery = usersCollection.whereEqualTo("email", email).get().await()
             if (!inviteQuery.isEmpty) {
@@ -187,6 +190,9 @@ class NewsRepository(private val db: FirebaseFirestore) {
                 val invitedProfile = inviteDoc.toObject(UserProfile::class.java)
                 if (invitedProfile != null) {
                     assignedRole = invitedProfile.role
+                    initialLicenseDays = if (invitedProfile.licenseDays > 0) invitedProfile.licenseDays else 30
+                    // Activate upon sign-in with full granted license period
+                    computedExpiry = System.currentTimeMillis() + (initialLicenseDays.toLong() * 24 * 60 * 60 * 1000)
                     if (inviteDoc.id != uid) {
                         try { inviteDoc.reference.delete().await() } catch (_: Exception) {}
                     }
@@ -196,13 +202,21 @@ class NewsRepository(private val db: FirebaseFirestore) {
             Log.i("NewsRepo", "Invite query check skipped: ${e.message}")
         }
 
+        if (email.equals(primaryAdminEmail, ignoreCase = true)) {
+            computedExpiry = 0L // Admin never expires
+        } else if (computedExpiry == 0L) {
+            computedExpiry = System.currentTimeMillis() + (initialLicenseDays.toLong() * 24 * 60 * 60 * 1000)
+        }
+
         val newProfile = UserProfile(
             id = uid,
             email = email,
             displayName = user.displayName ?: (if (assignedRole == UserRole.ADMIN.name) "Administrator" else "Reporter"),
             role = assignedRole,
             isActive = true,
-            status = "ACTIVE"
+            status = "ACTIVE",
+            licenseDays = initialLicenseDays,
+            licenseExpiresAtMillis = computedExpiry
         )
 
         val payload = mapOf(
@@ -211,6 +225,8 @@ class NewsRepository(private val db: FirebaseFirestore) {
             "role" to newProfile.role,
             "isActive" to newProfile.isActive,
             "status" to "ACTIVE",
+            "licenseDays" to newProfile.licenseDays,
+            "licenseExpiresAtMillis" to newProfile.licenseExpiresAtMillis,
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()
         )
@@ -218,15 +234,9 @@ class NewsRepository(private val db: FirebaseFirestore) {
         return newProfile
     }
 
-    suspend fun inviteReporter(email: String, role: String, displayName: String): UserProfile {
+    suspend fun inviteReporter(email: String, role: String, displayName: String, validityDays: Int = 30): UserProfile {
         val cleanEmail = email.trim().lowercase()
         require(cleanEmail.contains("@")) { "Invalid email address format." }
-
-        // Duplicate check: ensure duplicate email copy is not allowed
-        val existingQuery = usersCollection.whereEqualTo("email", cleanEmail).get().await()
-        if (!existingQuery.isEmpty) {
-            throw IllegalArgumentException("A reporter with email '$cleanEmail' has already been invited or registered.")
-        }
 
         val docId = "invite_" + cleanEmail.replace("@", "_at_").replace(".", "_")
         val docRef = usersCollection.document(docId)
@@ -239,7 +249,9 @@ class NewsRepository(private val db: FirebaseFirestore) {
             role = role,
             isActive = true,
             status = "INVITED",
-            invitedBy = adminEmail
+            invitedBy = adminEmail,
+            licenseDays = validityDays,
+            licenseExpiresAtMillis = 0L // computed on activation
         )
 
         val payload = mapOf(
@@ -249,6 +261,8 @@ class NewsRepository(private val db: FirebaseFirestore) {
             "isActive" to true,
             "status" to "INVITED",
             "invitedBy" to adminEmail,
+            "licenseDays" to validityDays,
+            "licenseExpiresAtMillis" to 0L,
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()
         )
@@ -260,8 +274,15 @@ class NewsRepository(private val db: FirebaseFirestore) {
         emitAll(
             usersCollection.snapshots().map { snapshot ->
                 snapshot.toObjects(UserProfile::class.java)
-            }.catch { e ->
-                Log.e("NewsRepo", "Error observing reporters", e)
+            }.catch { error ->
+                val firestoreError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreError == null && error is CancellationException) throw error
+                val exceptionToLog = firestoreError ?: (error as? Exception)
+                if (exceptionToLog != null) {
+                    Log.e("NewsRepo", "Error observing reporters", exceptionToLog)
+                }
                 emit(emptyList())
             }
         )
@@ -273,6 +294,31 @@ class NewsRepository(private val db: FirebaseFirestore) {
             usersCollection.document(userId).update("isActive", isActive).await()
         } catch (e: Exception) {
             Log.e("NewsRepo", "Failed to update reporter status", e)
+            throw e
+        }
+    }
+
+    suspend fun renewReporterLicense(userId: String, additionalDays: Int) {
+        requireUserId()
+        try {
+            val doc = usersCollection.document(userId).get().await()
+            val existing = doc.toObject(UserProfile::class.java)
+            val baseTime = if (existing != null && existing.licenseExpiresAtMillis > System.currentTimeMillis()) {
+                existing.licenseExpiresAtMillis
+            } else {
+                System.currentTimeMillis()
+            }
+            val newExpiry = baseTime + (additionalDays.toLong() * 24 * 60 * 60 * 1000)
+            usersCollection.document(userId).update(
+                mapOf(
+                    "licenseDays" to additionalDays,
+                    "licenseExpiresAtMillis" to newExpiry,
+                    "isActive" to true,
+                    "status" to "ACTIVE"
+                )
+            ).await()
+        } catch (e: Exception) {
+            Log.e("NewsRepo", "Failed to renew reporter license", e)
             throw e
         }
     }

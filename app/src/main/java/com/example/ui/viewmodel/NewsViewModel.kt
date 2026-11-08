@@ -307,6 +307,10 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
             onError("Your reporter account has been deactivated by the Administrator. Please contact support.")
             return
         }
+        if (profile != null && profile.isLicenseExpired) {
+            onError("Your reporter validity license has expired (${profile.daysRemaining} days remaining). Please contact Administrator to renew.")
+            return
+        }
 
         viewModelScope.launch {
             try {
@@ -322,6 +326,10 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
         val profile = _currentUserProfile.value
         if (profile != null && !profile.isActive) {
             onError("Your reporter account has been deactivated by the Administrator.")
+            return
+        }
+        if (profile != null && profile.isLicenseExpired) {
+            onError("Your reporter validity license has expired. Contact Administrator to renew.")
             return
         }
 
@@ -357,6 +365,17 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun renewReporterLicense(userId: String, days: Int, onSuccess: () -> Unit, onError: (String) -> Unit) {
+        viewModelScope.launch {
+            try {
+                repository.renewReporterLicense(userId, days)
+                onSuccess()
+            } catch (e: Exception) {
+                onError(e.localizedMessage ?: "Failed to renew license")
+            }
+        }
+    }
+
     fun updateReporterRole(userId: String, newRole: String, onSuccess: () -> Unit, onError: (String) -> Unit) {
         viewModelScope.launch {
             try {
@@ -368,10 +387,10 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun inviteReporter(email: String, role: String, displayName: String, onSuccess: (UserProfile) -> Unit, onError: (String) -> Unit) {
+    fun inviteReporter(email: String, role: String, displayName: String, validityDays: Int = 30, onSuccess: (UserProfile) -> Unit, onError: (String) -> Unit) {
         viewModelScope.launch {
             try {
-                val profile = repository.inviteReporter(email, role, displayName)
+                val profile = repository.inviteReporter(email, role, displayName, validityDays)
                 onSuccess(profile)
             } catch (e: Exception) {
                 onError(e.localizedMessage ?: "Failed to invite reporter")

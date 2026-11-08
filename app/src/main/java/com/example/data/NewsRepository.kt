@@ -319,6 +319,16 @@ class NewsRepository(private val db: FirebaseFirestore) {
         }
     }
 
+    suspend fun deleteReporter(userId: String) {
+        requireUserId()
+        try {
+            usersCollection.document(userId).delete().await()
+        } catch (e: Exception) {
+            Log.e("NewsRepo", "Failed to delete reporter", e)
+            throw e
+        }
+    }
+
     suspend fun renewReporterLicense(userId: String, additionalDays: Int) {
         requireUserId()
         try {

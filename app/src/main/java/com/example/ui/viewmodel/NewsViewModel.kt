@@ -329,13 +329,20 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun addArticle(article: NewsArticle, onSuccess: () -> Unit, onError: (String) -> Unit) {
-        val profile = _currentUserProfile.value
-        if (profile != null && !profile.isActive) {
-            onError("Your reporter account has been deactivated by the Administrator. Please contact support.")
+        val user = Firebase.auth.currentUser
+        if (user == null) {
+            onError("You must be signed in to publish news.")
             return
         }
-        if (profile != null && profile.isLicenseExpired) {
-            onError("Your reporter validity license has expired (${profile.daysRemaining} days remaining). Please contact Administrator to renew.")
+        val profile = _currentUserProfile.value
+        val isSuperAdmin = user.email.equals(repository.primaryAdminEmail, ignoreCase = true)
+
+        if (profile != null && !profile.isActive && !isSuperAdmin) {
+            onError("Your reporter account has been deactivated by the Administrator.")
+            return
+        }
+        if (profile != null && profile.isLicenseExpired && !isSuperAdmin) {
+            onError("Your reporter validity license has expired. Contact Administrator to renew.")
             return
         }
 
@@ -345,6 +352,18 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
                 onSuccess()
             } catch (e: Exception) {
                 onError(e.localizedMessage ?: "Failed to add article")
+            }
+        }
+    }
+
+    fun deleteReporter(userId: String, onSuccess: () -> Unit, onError: (String) -> Unit) {
+        viewModelScope.launch {
+            try {
+                repository.deleteReporter(userId)
+                refreshReporters()
+                onSuccess()
+            } catch (e: Exception) {
+                onError(e.localizedMessage ?: "Failed to delete reporter")
             }
         }
     }

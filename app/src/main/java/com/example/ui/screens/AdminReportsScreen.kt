@@ -421,6 +421,13 @@ fun AdminReportsScreen(
                                 },
                                 onRenewLicense = { user ->
                                     renewingReporter = user
+                                },
+                                onDeleteReporter = { user ->
+                                    viewModel.deleteReporter(
+                                        user.id,
+                                        onSuccess = { snackbarMessage = "${user.displayName} deleted. They cannot login until re-invited." },
+                                        onError = { snackbarMessage = it }
+                                    )
                                 }
                             )
                             2 -> AdminCommentsModerationTab(
@@ -1177,7 +1184,8 @@ fun AdminReportersManagementTab(
     onShareInvite: (UserProfile) -> Unit,
     onToggleStatus: (UserProfile, Boolean) -> Unit,
     onPromoteAdmin: (UserProfile) -> Unit,
-    onRenewLicense: (UserProfile) -> Unit
+    onRenewLicense: (UserProfile) -> Unit,
+    onDeleteReporter: (UserProfile) -> Unit
 ) {
     LaunchedEffect(Unit) {
         onRefresh()
@@ -1347,9 +1355,21 @@ fun AdminReportersManagementTab(
                                             Spacer(modifier = Modifier.width(3.dp))
                                             Text("Renew", fontSize = 11.sp)
                                         }
+
+                                        IconButton(
+                                            onClick = { onDeleteReporter(reporter) },
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Delete,
+                                                contentDescription = "Delete Reporter",
+                                                tint = Color.Red,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
                                     }
 
-                                    if (reporter.isActive && !reporter.isInvited) {
+                                    if (reporter.isActive) {
                                         OutlinedButton(
                                             onClick = { onToggleStatus(reporter, false) },
                                             colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.Red),

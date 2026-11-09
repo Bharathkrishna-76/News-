@@ -281,7 +281,13 @@ fun PublicFeedScreen(
         }
     }
 
-    Scaffold(
+    if (appConfig.isAppSuspended) {
+        AppSuspendedView(
+            appConfig = appConfig,
+            onOpenAdminGateway = { showSecretPinDialog = true }
+        )
+    } else {
+        Scaffold(
         topBar = {
             Surface(
                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
@@ -589,13 +595,7 @@ fun PublicFeedScreen(
                 .background(MaterialTheme.colorScheme.background)
                 .padding(padding)
         ) {
-            if (appConfig.isAppSuspended) {
-                AppSuspendedView(
-                    appConfig = appConfig,
-                    onOpenAdminGateway = { showSecretPinDialog = true }
-                )
-            } else {
-                Column(modifier = Modifier.fillMaxSize()) {
+            Column(modifier = Modifier.fillMaxSize()) {
                     // Right-to-Left Live Flash / Scrolling Ticker (Shown across tabs or headlines)
                     val tickerArticles = articles.filter { it.isBreaking || it.newsType == "SCROLLING_TICKER" || it.newsType == "BREAKING" }
                 if (tickerArticles.isNotEmpty() && activeNavTab != FeedNavigationTab.SAVED) {
@@ -859,6 +859,7 @@ fun PublicFeedScreen(
             }
         }
     }
+}
 
     // Settings Dialog
     if (showSettingsDialog) {
@@ -894,7 +895,6 @@ fun PublicFeedScreen(
                 dismissedVersion = newDismissed
             }
         )
-    }
     }
 }
 

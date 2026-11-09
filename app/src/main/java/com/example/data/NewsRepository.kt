@@ -18,14 +18,22 @@ import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.snapshots
 import com.google.firebase.storage.FirebaseStorage
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 
-class NewsRepository(private val db: FirebaseFirestore) {
+class NewsRepository(
+    private val db: FirebaseFirestore,
+    private val appContext: Context? = null
+) {
 
     constructor(context: Context) : this(
         try {
@@ -38,7 +46,8 @@ class NewsRepository(private val db: FirebaseFirestore) {
             }
         } catch (_: Exception) {
             FirebaseFirestore.getInstance()
-        }
+        },
+        context.applicationContext
     )
 
     private val auth = Firebase.auth
@@ -459,20 +468,259 @@ class NewsRepository(private val db: FirebaseFirestore) {
         }
     }
 
-    // --- App Configuration ---
+    // --- App Configuration Helpers ---
 
-    fun observeAppConfig(): Flow<AppConfig> = flow {
-        emitAll(
-            configCollection.document("general").snapshots().map { snapshot ->
-                snapshot.toObject(AppConfig::class.java) ?: AppConfig()
-            }.catch { e ->
-                Log.e("NewsRepo", "Error observing app config", e)
-                emit(AppConfig())
+    private fun findField(data: Map<String, Any?>, vararg candidates: String): Any? {
+        for (c in candidates) {
+            if (data.containsKey(c)) return data[c]
+        }
+        val normalizedCandidates = candidates.map { it.replace("_", "").replace("-", "").lowercase() }
+        for ((key, value) in data) {
+            val cleanKey = key.trim().replace("_", "").replace("-", "").lowercase()
+            if (cleanKey in normalizedCandidates) return value
+        }
+        return null
+    }
+
+    private fun parseBooleanFlexible(value: Any?, default: Boolean = false): Boolean {
+        if (value == null) return default
+        return when (value) {
+            is Boolean -> value
+            is Number -> value.toInt() == 1
+            is String -> {
+                when (value.trim().lowercase()) {
+                    "true", "yes", "1", "t", "y", "suspended", "maintenance", "on", "enable", "enabled", "block", "blocked" -> true
+                    "false", "no", "0", "f", "n", "active", "live", "off", "disable", "disabled", "unblock", "normal" -> false
+                    else -> default
+                }
             }
+            else -> default
+        }
+    }
+
+    fun parseAppConfig(data: Map<String, Any?>?): AppConfig {
+        if (data == null) return getCachedAppConfig()
+
+        // Match any suspension field name regardless of naming style or casing
+        val rawSuspended = findField(
+            data,
+            "isAppSuspended",
+            "suspended",
+            "isSuspended",
+            "is_app_suspended",
+            "suspend",
+            "suspendApp",
+            "suspend_app",
+            "appSuspended",
+            "app_suspended",
+            "maintenance",
+            "maintenanceMode",
+            "isMaintenance"
+        )
+        val statusVal = findField(data, "status", "appStatus", "app_status")?.toString()?.trim()?.lowercase()
+        val isSuspended = when {
+            rawSuspended != null -> parseBooleanFlexible(rawSuspended, default = false)
+            statusVal != null -> statusVal in listOf("suspended", "maintenance", "blocked", "offline", "disabled")
+            else -> false
+        }
+
+        val rawForce = findField(data, "isUpdateForce", "forceUpdate", "force_update", "is_update_force", "force")
+        val isUpdateForce = parseBooleanFlexible(rawForce, default = false)
+
+        val rawBroadcast = findField(data, "updateBroadcastActive", "broadcastActive", "broadcast", "isBroadcast", "updateBroadcast")
+        val updateBroadcastActive = parseBooleanFlexible(rawBroadcast, default = false)
+
+        val rawMsg = findField(data, "suspensionMessage", "maintenanceMessage", "suspendMessage", "message", "maintenance_message")
+        val msg = rawMsg?.toString() ?: ""
+
+        val rawAppName = findField(data, "appName", "app_name", "name")
+        val appName = rawAppName?.toString()?.trim() ?: "CityVoice"
+
+        val rawAppVersion = findField(data, "appVersion", "app_version")
+        val appVersion = rawAppVersion?.toString()?.trim() ?: "v3.0.4"
+
+        val rawLatestVersion = findField(data, "latestVersion", "latest_version", "version")
+        val latestVersion = rawLatestVersion?.toString()?.trim() ?: "3.0.4"
+
+        val rawUpdateTitle = findField(data, "updateTitle", "update_title")
+        val updateTitle = rawUpdateTitle?.toString() ?: ""
+
+        val rawUpdateNotes = findField(data, "updateNotes", "update_notes", "notes")
+        val updateNotes = rawUpdateNotes?.toString() ?: ""
+
+        val rawUpdateApkUrl = findField(data, "updateApkUrl", "update_apk_url", "apkUrl", "downloadUrl")
+        val updateApkUrl = rawUpdateApkUrl?.toString() ?: ""
+
+        val rawSecretPin = findField(data, "secretPin", "secret_pin", "adminPin", "pin")
+        val secretPin = rawSecretPin?.toString()?.trim() ?: "7676"
+
+        val rawLogo = findField(data, "customLogoUrl", "custom_logo_url", "logoUrl")
+        val customLogoUrl = rawLogo?.toString() ?: ""
+
+        val rawFont = findField(data, "defaultFontFamily", "default_font_family", "fontFamily")
+        val defaultFontFamily = rawFont?.toString() ?: "Default"
+
+        val rawMarquee = findField(data, "scrollingMarqueeText", "scrolling_marquee_text", "marquee")
+        val scrollingMarqueeText = rawMarquee?.toString() ?: ""
+
+        return AppConfig(
+            appName = appName,
+            tagline = findField(data, "tagline")?.toString() ?: "Live Local News & Public Voice",
+            aboutText = findField(data, "aboutText", "about_text")?.toString() ?: "",
+            helpContactEmail = findField(data, "helpContactEmail", "help_contact_email", "email")?.toString() ?: "",
+            helpContactPhone = findField(data, "helpContactPhone", "help_contact_phone", "phone")?.toString() ?: "",
+            helplineAddress = findField(data, "helplineAddress", "helpline_address", "address")?.toString() ?: "",
+            appVersion = appVersion,
+            secretPin = secretPin,
+            customLogoUrl = customLogoUrl,
+            defaultFontFamily = defaultFontFamily,
+            scrollingMarqueeText = scrollingMarqueeText,
+            latestVersion = latestVersion,
+            updateTitle = updateTitle,
+            updateNotes = updateNotes,
+            updateApkUrl = updateApkUrl,
+            isUpdateForce = isUpdateForce,
+            updateBroadcastActive = updateBroadcastActive,
+            isAppSuspended = isSuspended,
+            suspensionMessage = msg
         )
     }
 
+    fun getCachedAppConfig(): AppConfig {
+        val sp = appContext?.getSharedPreferences("cityvoice_config", Context.MODE_PRIVATE) ?: return AppConfig()
+        if (!sp.contains("isAppSuspended") && !sp.contains("appName")) return AppConfig()
+        return AppConfig(
+            appName = sp.getString("appName", "CityVoice") ?: "CityVoice",
+            tagline = sp.getString("tagline", "Live Local News & Public Voice") ?: "Live Local News & Public Voice",
+            aboutText = sp.getString("aboutText", "") ?: "",
+            helpContactEmail = sp.getString("helpContactEmail", "") ?: "",
+            helpContactPhone = sp.getString("helpContactPhone", "") ?: "",
+            helplineAddress = sp.getString("helplineAddress", "") ?: "",
+            appVersion = sp.getString("appVersion", "v3.0.4") ?: "v3.0.4",
+            secretPin = sp.getString("secretPin", "7676") ?: "7676",
+            customLogoUrl = sp.getString("customLogoUrl", "") ?: "",
+            defaultFontFamily = sp.getString("defaultFontFamily", "Default") ?: "Default",
+            scrollingMarqueeText = sp.getString("scrollingMarqueeText", "") ?: "",
+            latestVersion = sp.getString("latestVersion", "3.0.4") ?: "3.0.4",
+            updateTitle = sp.getString("updateTitle", "🚀 CityVoice Latest Version Update") ?: "",
+            updateNotes = sp.getString("updateNotes", "") ?: "",
+            updateApkUrl = sp.getString("updateApkUrl", "") ?: "",
+            isUpdateForce = sp.getBoolean("isUpdateForce", false),
+            updateBroadcastActive = sp.getBoolean("updateBroadcastActive", false),
+            isAppSuspended = sp.getBoolean("isAppSuspended", false),
+            suspensionMessage = sp.getString("suspensionMessage", "") ?: ""
+        )
+    }
+
+    fun saveCachedAppConfig(config: AppConfig) {
+        val sp = appContext?.getSharedPreferences("cityvoice_config", Context.MODE_PRIVATE) ?: return
+        sp.edit()
+            .putString("appName", config.appName)
+            .putString("tagline", config.tagline)
+            .putString("aboutText", config.aboutText)
+            .putString("helpContactEmail", config.helpContactEmail)
+            .putString("helpContactPhone", config.helpContactPhone)
+            .putString("helplineAddress", config.helplineAddress)
+            .putString("appVersion", config.appVersion)
+            .putString("secretPin", config.secretPin)
+            .putString("customLogoUrl", config.customLogoUrl)
+            .putString("defaultFontFamily", config.defaultFontFamily)
+            .putString("scrollingMarqueeText", config.scrollingMarqueeText)
+            .putString("latestVersion", config.latestVersion)
+            .putString("updateTitle", config.updateTitle)
+            .putString("updateNotes", config.updateNotes)
+            .putString("updateApkUrl", config.updateApkUrl)
+            .putBoolean("isUpdateForce", config.isUpdateForce)
+            .putBoolean("updateBroadcastActive", config.updateBroadcastActive)
+            .putBoolean("isAppSuspended", config.isAppSuspended)
+            .putString("suspensionMessage", config.suspensionMessage)
+            .apply()
+    }
+
+    fun getAllFirestoreInstances(): List<FirebaseFirestore> {
+        val list = mutableListOf<FirebaseFirestore>()
+        try {
+            list.add(FirebaseFirestore.getInstance())
+        } catch (_: Exception) {}
+        try {
+            val app = com.google.firebase.FirebaseApp.getInstance()
+            val db1 = FirebaseFirestore.getInstance(app, "ai-studio-android-news-f1c9bb78-0604-4e1c-ad59-235c488c6ee3")
+            if (!list.contains(db1)) list.add(db1)
+        } catch (_: Exception) {}
+        try {
+            val app = com.google.firebase.FirebaseApp.getInstance()
+            val db2 = FirebaseFirestore.getInstance(app, "ai-studio-android-cbd4c337-b738-42d2-aa2e-ee2ac467e95b")
+            if (!list.contains(db2)) list.add(db2)
+        } catch (_: Exception) {}
+        if (!list.contains(db)) list.add(db)
+        return list
+    }
+
+    fun observeAppConfig(): Flow<AppConfig> = flow {
+        var currentConfig = getCachedAppConfig()
+        emit(currentConfig)
+
+        val firestoreList = getAllFirestoreInstances()
+        val flowList: List<Flow<AppConfig>> = firestoreList.map { firestore: FirebaseFirestore ->
+            firestore.collection("app_config")
+                .snapshots()
+                .mapNotNull { querySnapshot: com.google.firebase.firestore.QuerySnapshot ->
+                    if (!querySnapshot.isEmpty) {
+                        val doc = querySnapshot.documents.firstOrNull { it.id == "general" }
+                            ?: querySnapshot.documents.firstOrNull { d ->
+                                d.data?.keys?.any { k -> k.contains("suspend", ignoreCase = true) || k.contains("maintenance", ignoreCase = true) } == true
+                            }
+                            ?: querySnapshot.documents.firstOrNull()
+                        doc?.data?.let { parseAppConfig(it) }
+                    } else null
+                }
+                .catch { e ->
+                    Log.w("NewsRepo", "Config listener notice: ${e.message}")
+                }
+        }
+
+        if (flowList.isNotEmpty()) {
+            flowList.merge().collect { newConfig ->
+                val suspendedChanged = newConfig.isAppSuspended != currentConfig.isAppSuspended
+                currentConfig = newConfig
+                saveCachedAppConfig(newConfig)
+                emit(newConfig)
+
+                // If suspension was changed in Firebase Console, immediately sync across all database instances!
+                if (suspendedChanged) {
+                    CoroutineScope(Dispatchers.IO).launch {
+                        syncAppSuspendedState(newConfig.isAppSuspended, newConfig.suspensionMessage)
+                    }
+                }
+            }
+        }
+    }
+
+    suspend fun syncAppSuspendedState(isSuspended: Boolean, message: String = "") {
+        val payload = mapOf(
+            "isAppSuspended" to isSuspended,
+            "suspended" to isSuspended,
+            "is_app_suspended" to isSuspended,
+            "isSuspended" to isSuspended,
+            "suspend" to isSuspended,
+            "status" to if (isSuspended) "SUSPENDED" else "ACTIVE",
+            "isUpdateForce" to isSuspended,
+            "forceUpdate" to isSuspended,
+            "updateBroadcastActive" to isSuspended,
+            "suspensionMessage" to message.ifBlank { "App is temporarily undergoing scheduled maintenance. Please check back later." },
+            "updatedAtMillis" to System.currentTimeMillis()
+        )
+        for (f in getAllFirestoreInstances()) {
+            try {
+                f.collection("app_config").document("general").set(payload, SetOptions.merge()).await()
+            } catch (e: Exception) {
+                Log.w("NewsRepo", "syncAppSuspendedState notice: ${e.message}")
+            }
+        }
+    }
+
     suspend fun updateAppConfig(config: AppConfig) {
+        saveCachedAppConfig(config)
         val payload = mapOf(
             "appName" to config.appName,
             "tagline" to config.tagline,
@@ -489,16 +737,25 @@ class NewsRepository(private val db: FirebaseFirestore) {
             "updateTitle" to config.updateTitle,
             "updateNotes" to config.updateNotes,
             "updateApkUrl" to config.updateApkUrl,
-            "isUpdateForce" to config.isUpdateForce,
-            "updateBroadcastActive" to config.updateBroadcastActive,
+            "isUpdateForce" to (config.isUpdateForce || config.isAppSuspended),
+            "forceUpdate" to (config.isUpdateForce || config.isAppSuspended),
+            "updateBroadcastActive" to (config.updateBroadcastActive || config.isAppSuspended),
             "isAppSuspended" to config.isAppSuspended,
-            "suspensionMessage" to config.suspensionMessage
+            "suspended" to config.isAppSuspended,
+            "is_app_suspended" to config.isAppSuspended,
+            "isSuspended" to config.isAppSuspended,
+            "suspend" to config.isAppSuspended,
+            "status" to if (config.isAppSuspended) "SUSPENDED" else "ACTIVE",
+            "suspensionMessage" to config.suspensionMessage,
+            "updatedAtMillis" to System.currentTimeMillis()
         )
-        try {
-            configCollection.document("general").set(payload).await()
-        } catch (e: Exception) {
-            Log.e("NewsRepo", "Failed to update app config", e)
-            throw e
+
+        for (f in getAllFirestoreInstances()) {
+            try {
+                f.collection("app_config").document("general").set(payload, SetOptions.merge()).await()
+            } catch (e: Exception) {
+                Log.w("NewsRepo", "Failed to update app config on firestore instance: ${e.message}")
+            }
         }
     }
 
@@ -643,6 +900,7 @@ class NewsRepository(private val db: FirebaseFirestore) {
             // Only seed AppConfig if it doesn't exist, to avoid overwriting admin manual updates
             val configDoc = configCollection.document("general").get().await()
             if (!configDoc.exists()) {
+                val cached = getCachedAppConfig()
                 val updatePayload = mapOf(
                     "appName" to "CityVoice",
                     "tagline" to "Live Local News & Public Voice",
@@ -650,9 +908,11 @@ class NewsRepository(private val db: FirebaseFirestore) {
                     "latestVersion" to "3.0.4",
                     "updateTitle" to "🚀 CityVoice Latest Version Update",
                     "updateNotes" to "• Updated security permissions & reporter access control\n• Live Open-Meteo weather integration\n• Automatic image compression under 300KB",
-                    "updateApkUrl" to "https://ais-pre-i5p5xu2oaqof7x5ryrp3v3-479721705625.asia-southeast1.run.app/CityVoice.apk",
+                    "updateApkUrl" to "https://ais-pre-eluie6crwvti7zndfgvrlk-260325378866.asia-southeast1.run.app/CityVoice.apk",
                     "isUpdateForce" to false,
-                    "updateBroadcastActive" to false
+                    "updateBroadcastActive" to false,
+                    "isAppSuspended" to cached.isAppSuspended,
+                    "suspended" to cached.isAppSuspended
                 )
                 configCollection.document("general").set(updatePayload).await()
             }

@@ -87,6 +87,14 @@ class MainActivity : ComponentActivity() {
                         ) 
                     }
 
+                    val appConfig by viewModel.appConfig.collectAsState()
+
+                    LaunchedEffect(appConfig.isAppSuspended) {
+                        if (appConfig.isAppSuspended && currentScreen is Screen.Detail) {
+                            currentScreen = Screen.Feed
+                        }
+                    }
+
                     // Handle back press
                     BackHandler(enabled = currentScreen !is Screen.Feed) {
                         currentScreen = Screen.Feed

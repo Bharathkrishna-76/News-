@@ -1933,6 +1933,54 @@ fun AdminAppConfigTab(
                         shape = RoundedCornerShape(12.dp)
                     )
                 }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    Button(
+                        onClick = {
+                            val updated = appConfig.copy(
+                                appName = appName,
+                                tagline = tagline,
+                                aboutText = aboutText,
+                                helpContactEmail = helpEmail,
+                                helpContactPhone = helpPhone,
+                                helplineAddress = helplineAddress,
+                                secretPin = secretPin,
+                                appVersion = appVersion,
+                                customLogoUrl = customLogoUrl,
+                                defaultFontFamily = defaultFontFamily,
+                                scrollingMarqueeText = scrollingMarqueeText,
+                                latestVersion = latestVersion,
+                                updateTitle = updateTitle,
+                                updateNotes = updateNotes,
+                                updateApkUrl = updateApkUrl,
+                                isUpdateForce = isUpdateForce,
+                                updateBroadcastActive = updateBroadcastActive,
+                                isAppSuspended = isAppSuspended,
+                                suspensionMessage = suspensionMessage
+                            )
+                            onSaveConfig(updated)
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isAppSuspended) Color.Red else SuccessGreen
+                        ),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Icon(
+                            if (isAppSuspended) Icons.Default.Block else Icons.Default.CheckCircle,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            if (isAppSuspended) "Broadcast Suspension Now" else "Set App Active Now",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
             }
         }
 

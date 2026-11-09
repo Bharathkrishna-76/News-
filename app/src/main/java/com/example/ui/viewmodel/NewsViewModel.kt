@@ -52,7 +52,7 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
     private val _errorMessage = MutableStateFlow<String?>(null)
     val errorMessage: StateFlow<String?> = _errorMessage
 
-    private val _appConfig = MutableStateFlow(AppConfig())
+    private val _appConfig = MutableStateFlow(repository.getCachedAppConfig())
     val appConfig: StateFlow<AppConfig> = _appConfig
 
     private val _currentUserProfile = MutableStateFlow<UserProfile?>(null)
@@ -177,6 +177,7 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateAppConfig(config: AppConfig, onSuccess: () -> Unit = {}, onError: (String) -> Unit = {}) {
+        _appConfig.value = config
         viewModelScope.launch {
             try {
                 repository.updateAppConfig(config)

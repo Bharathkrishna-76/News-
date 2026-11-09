@@ -13,6 +13,40 @@ service cloud.firestore {
       );
     }
 
+    // Check if a config document marks the app as suspended
+    function isDocSuspended(docPath) {
+      return exists(docPath) && (
+        get(docPath).data.get('isAppSuspended', false) == true ||
+        get(docPath).data.get('isAppSuspended', '') == 'true' ||
+        get(docPath).data.get('isAppSuspended', '') == 'True' ||
+        get(docPath).data.get('isAppSuspended', '') == 'TRUE' ||
+        get(docPath).data.get('isAppSuspended', '') == '1' ||
+        get(docPath).data.get('suspended', false) == true ||
+        get(docPath).data.get('suspended', '') == 'true' ||
+        get(docPath).data.get('suspended', '') == 'True' ||
+        get(docPath).data.get('suspended', '') == 'TRUE' ||
+        get(docPath).data.get('suspended', '') == '1' ||
+        get(docPath).data.get('is_app_suspended', false) == true ||
+        get(docPath).data.get('is_app_suspended', '') == 'true' ||
+        get(docPath).data.get('isSuspended', false) == true ||
+        get(docPath).data.get('isSuspended', '') == 'true' ||
+        get(docPath).data.get('suspend', false) == true ||
+        get(docPath).data.get('suspend', '') == 'true' ||
+        get(docPath).data.get('status', '') == 'SUSPENDED' ||
+        get(docPath).data.get('status', '') == 'suspended' ||
+        get(docPath).data.get('status', '') == 'MAINTENANCE' ||
+        get(docPath).data.get('status', '') == 'maintenance'
+      );
+    }
+
+    // Check if the app is active across all possible config doc IDs
+    function isAppActive() {
+      return !isDocSuspended(/databases/$(database)/documents/app_config/general) &&
+             !isDocSuspended(/databases/$(database)/documents/app_config/config) &&
+             !isDocSuspended(/databases/$(database)/documents/app_config/settings) &&
+             !isDocSuspended(/databases/$(database)/documents/app_config/app);
+    }
+
     // Check if caller is a verified, active, non-blocked reporter or SuperAdmin
     function isApprovedMember() {
       return isAuthenticated() && (
@@ -25,10 +59,13 @@ service cloud.firestore {
       );
     }
 
-    // News Articles: Public read. STRICT: Only approved active reporters or SuperAdmin can publish or edit.
+    // News Articles:
+    // - When active: Public read is working.
+    // - When suspended: App is disabled for users (read blocked unless SuperAdmin).
+    // - Create/update/delete: STRICT: Only approved active reporters or SuperAdmin.
     match /news_articles/{articleId} {
-      allow read: if true;
-      allow create, update, delete: if isApprovedMember();
+      allow read: if isSuperAdmin() || isAppActive();
+      allow create, update, delete: if isApprovedMember() && (isSuperAdmin() || isAppActive());
     }
 
     // User Accounts & Invitations:
@@ -42,16 +79,22 @@ service cloud.firestore {
       allow delete: if isSuperAdmin();
     }
 
-    // Public Comments & Feedback: Public can read and submit comments. Only approved staff or SuperAdmin can moderate/delete.
+    // Public Comments & Feedback:
+    // - When active: Public can read and submit comments.
+    // - When suspended: Disabled (blocked unless SuperAdmin).
+    // - Only approved staff or SuperAdmin can moderate/delete.
     match /comments/{commentId} {
-      allow read, create: if true;
+      allow read, create: if isSuperAdmin() || isAppActive();
       allow update, delete: if isApprovedMember();
     }
 
-    // System App Configuration: Public read. STRICT: Only SuperAdmin can modify branding, PIN, or maintenance mode.
+    // System App Configuration:
+    // - Public read: Always allowed so client apps can check isAppSuspended, branding, and update announcements.
+    // - Write: STRICT: Only SuperAdmin can modify branding, PIN, or toggle active/suspended maintenance mode.
     match /app_config/{configId} {
       allow read: if true;
       allow write: if isSuperAdmin();
     }
   }
 }
+

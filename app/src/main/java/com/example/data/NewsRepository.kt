@@ -70,8 +70,29 @@ class NewsRepository(private val db: FirebaseFirestore) {
         )
     }
 
+    private suspend fun verifyActiveReporterPermission(uid: String) {
+        val userEmail = auth.currentUser?.email.orEmpty().trim().lowercase()
+        if (userEmail.equals(primaryAdminEmail, ignoreCase = true)) return
+        try {
+            val doc = usersCollection.document(uid).get().await()
+            if (doc.exists()) {
+                val profile = doc.toObject(UserProfile::class.java)
+                if (profile != null && !profile.isAdmin) {
+                    if (!profile.isActive || profile.status.equals("BLOCKED", ignoreCase = true) || profile.isLicenseExpired) {
+                        throw SecurityException("Access Denied: Your reporter account has been blocked or suspended by Administrator.")
+                    }
+                }
+            }
+        } catch (e: SecurityException) {
+            throw e
+        } catch (_: Exception) {
+            /* allow through if network error on verification, Firestore security rules will enforce */
+        }
+    }
+
     suspend fun addArticle(article: NewsArticle) {
         val uid = requireUserId()
+        verifyActiveReporterPermission(uid)
 
         // Auto-extract YouTube thumbnail if YouTube URL is provided
         val autoThumbnail = if (article.youtubeUrl.isNotBlank()) {
@@ -113,7 +134,8 @@ class NewsRepository(private val db: FirebaseFirestore) {
     }
 
     suspend fun updateArticle(article: NewsArticle) {
-        requireUserId()
+        val uid = requireUserId()
+        verifyActiveReporterPermission(uid)
         require(article.id.isNotBlank()) { "Article ID must not be blank" }
 
         val autoThumbnail = if (article.youtubeUrl.isNotBlank()) {
@@ -150,7 +172,8 @@ class NewsRepository(private val db: FirebaseFirestore) {
     }
 
     suspend fun deleteArticle(articleId: String) {
-        requireUserId()
+        val uid = requireUserId()
+        verifyActiveReporterPermission(uid)
         try {
             articlesCollection.document(articleId).delete().await()
         } catch (e: Exception) {
@@ -176,6 +199,9 @@ class NewsRepository(private val db: FirebaseFirestore) {
                 if (email.equals(primaryAdminEmail, ignoreCase = true) && !existing.isAdmin) {
                     docRef.update("role", UserRole.ADMIN.name).await()
                     return existing.copy(role = UserRole.ADMIN.name)
+                }
+                if (!existing.isAdmin && (!existing.isActive || existing.status.equals("BLOCKED", ignoreCase = true) || existing.isLicenseExpired)) {
+                    throw SecurityException("Access Denied: Your reporter account '${existing.email}' has been blocked or suspended by Administrator.")
                 }
                 return existing
             }
@@ -587,19 +613,22 @@ class NewsRepository(private val db: FirebaseFirestore) {
                 }
             }
 
-            // Seed or sync AppConfig with live v3.0.3 broadcast in Firestore
-            val updatePayload = mapOf(
-                "appName" to "CityVoice",
-                "tagline" to "Live Local News & Public Voice",
-                "appVersion" to "v3.0.3",
-                "latestVersion" to "3.0.3",
-                "updateTitle" to "🛡️ Privacy & Security Maintenance Update",
-                "updateNotes" to "• Major: High-Level Gatekeeper Security enabled\n• Whitelisted-only Admin/Reporter login enforcement\n• New: Animated Live Temperature widget\n• Fixed: Google Drive download timeout bugs\n• UI: Secret Gateway hold increased to 10s",
-                "updateApkUrl" to "",
-                "isUpdateForce" to true,
-                "updateBroadcastActive" to true
-            )
-            configCollection.document("general").set(updatePayload, SetOptions.merge()).await()
+            // Only seed AppConfig if it doesn't exist, to avoid overwriting admin manual updates
+            val configDoc = configCollection.document("general").get().await()
+            if (!configDoc.exists()) {
+                val updatePayload = mapOf(
+                    "appName" to "CityVoice",
+                    "tagline" to "Live Local News & Public Voice",
+                    "appVersion" to "v3.0.4",
+                    "latestVersion" to "3.0.4",
+                    "updateTitle" to "🚀 CityVoice Latest Version Update",
+                    "updateNotes" to "• Updated security permissions & reporter access control\n• Live Open-Meteo weather integration\n• Automatic image compression under 300KB",
+                    "updateApkUrl" to "https://ais-pre-i5p5xu2oaqof7x5ryrp3v3-479721705625.asia-southeast1.run.app/CityVoice.apk",
+                    "isUpdateForce" to false,
+                    "updateBroadcastActive" to false
+                )
+                configCollection.document("general").set(updatePayload).await()
+            }
         } catch (e: Exception) {
             Log.i("NewsRepo", "Skipped initial seeding: ${e.message}")
         }

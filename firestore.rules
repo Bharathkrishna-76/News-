@@ -13,11 +13,15 @@ service cloud.firestore {
       );
     }
 
-    // Check if user has an active document in /users/{uid} or is SuperAdmin
+    // Check if user has an active, non-blocked document in /users/{uid} or is SuperAdmin
     function isApprovedMember() {
       return isAuthenticated() && (
         isSuperAdmin() ||
-        exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        (
+          exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isActive == true &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status != "BLOCKED"
+        )
       );
     }
 

@@ -19,6 +19,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import java.util.Calendar
+import java.util.Locale
 
 class NewsViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = NewsRepository(application)
@@ -63,6 +67,19 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
     // Theme mode: "SYSTEM", "DARK", "LIGHT"
     private val _themeMode = MutableStateFlow("SYSTEM")
     val themeMode: StateFlow<String> = _themeMode
+
+    // Live Weather & Location
+    private val _userLocationName = MutableStateFlow("Bengaluru")
+    val userLocationName: StateFlow<String> = _userLocationName
+
+    private val _userTemperature = MutableStateFlow("28°C")
+    val userTemperature: StateFlow<String> = _userTemperature
+
+    private val _weatherIcon = MutableStateFlow("⛅")
+    val weatherIcon: StateFlow<String> = _weatherIcon
+
+    private var hasFetchedLocation = false
+    private var locationListener: android.location.LocationListener? = null
 
     init {
         viewModelScope.launch {
@@ -154,111 +171,49 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
         _likedIds.value = current
     }
 
-    private fun getCuratedDefaultArticles(): List<NewsArticle> {
-        return listOf(
-            NewsArticle(
-                id = "default_1",
-                title = "City Council Approves New Downtown Green Corridor & High-Speed Transit Hub",
-                content = "In a landmark 8-2 vote last night, the City Council approved the master plan for the Downtown Green Corridor. The project will transform four blocks of Central Avenue into a lush pedestrian plaza featuring native flora, smart LED lighting, solar benches, and dedicated bicycle lanes. Construction is slated to begin next spring with completion expected by late 2027.",
-                summary = "Central Avenue to be transformed into a sustainable pedestrian plaza and smart transit hub.",
-                category = "Local",
-                language = "English",
-                newsType = "BREAKING",
-                fontFamily = "Poppins",
-                authorName = "Elena Rostova",
-                imageUrl = "https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?q=80&w=1000&auto=format&fit=crop",
-                youtubeUrl = "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-                youtubeThumbnailUrl = "https://img.youtube.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
-                location = "Central District",
-                isBreaking = true,
-                viewsCount = 3840L,
-                likesCount = 512L
-            ),
-            NewsArticle(
-                id = "default_2",
-                title = "ನಗರದ ನೂತನ ಮೆಟ್ರೋ ಮಾರ್ಗ ವಿಸ್ತರಣೆಗೆ ಚಾಲನೆ: ಸಾರಿಗೆ ದಟ್ಟಣೆಗೆ ಮುಕ್ತಿ",
-                content = "ನಗರದ ಪ್ರಮುಖ ಉಪನಗರಗಳನ್ನು ಸಂಪರ್ಕಿಸುವ 18 ಕಿಲೋಮೀಟರ್ ಉದ್ದದ ನೂತನ ಮೆಟ್ರೋ ಎರಡನೇ ಹಂತದ ಕಾಮಗಾರಿಗೆ ಇಂದು ಮುಖ್ಯಮಂತ್ರಿಗಳು ಚಾಲನೆ ನೀಡಿದರು. ಈ ಯೋಜನೆಯಿಂದಾಗಿ ದೈನಂದಿನ 2 ಲಕ್ಷಕ್ಕೂ ಹೆಚ್ಚು ಪ್ರಯಾಣಿಕರಿಗೆ ಅನುಕೂಲವಾಗಲಿದ್ದು, ನಗರದ ಮುಖ್ಯ ರಸ್ತೆಗಳ ಸಂಚಾರ ದಟ್ಟಣೆ ಶೇ 35 ರಷ್ಟು ಕಡಿಮೆಯಾಗುವ ನಿರೀಕ್ಷೆಯಿದೆ.",
-                summary = "ನಗರದ ಮೆಟ್ರೋ ಎರಡನೇ ಹಂತದ ಹೊಸ ಮಾರ್ಗ ನಿರ್ಮಾಣಕ್ಕೆ ಇಂದು ಶಂಕುಸ್ಥಾಪನೆ ನೆರವೇರಿತು.",
-                category = "Local",
-                language = "Kannada",
-                newsType = "FEED",
-                fontFamily = "Noto Sans Kannada",
-                authorName = "ಆನಂದ್ ಕುಮಾರ್",
-                imageUrl = "https://images.unsplash.com/photo-1544620347-c4fd4a3d5957?q=80&w=1000&auto=format&fit=crop",
-                location = "ಬೆಂಗಳೂರು ಕೇಂದ್ರ",
-                isBreaking = false,
-                viewsCount = 4290L,
-                likesCount = 890L
-            ),
-            NewsArticle(
-                id = "default_3",
-                title = "Watch Live Report: 25th Annual Spring Arts & Riverside Cultural Festival",
-                content = "Watch our comprehensive video documentary on this year's landmark arts and music extravaganza along the waterfront. Over 60 acclaimed jazz ensembles, folk performers, and interactive digital exhibits attracted thousands of local families this weekend.",
-                summary = "Full video coverage of the riverside spring festival with exclusive artist interviews.",
-                category = "Culture",
-                language = "English",
-                newsType = "SCROLLING_TICKER",
-                fontFamily = "Playfair Display",
-                authorName = "Sophia Chen",
-                imageUrl = "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?q=80&w=1000&auto=format&fit=crop",
-                youtubeUrl = "https://www.youtube.com/watch?v=kJQP7kiw5Fk",
-                youtubeThumbnailUrl = "https://img.youtube.com/vi/kJQP7kiw5Fk/hqdefault.jpg",
-                location = "Riverside Arena",
-                isBreaking = false,
-                viewsCount = 5820L,
-                likesCount = 1240L
-            ),
-            NewsArticle(
-                id = "default_4",
-                title = "నగరంలో అత్యాధునిక ఏఐ ఇన్నోవేషన్ సెంటర్ ప్రారంభం: 10,000 ఉద్యోగాలు",
-                content = "రాష్ట్ర ఐటీ శాఖ ఆధ్వర్యంలో నగర శివారులో నిర్మించిన హైటెక్ ఇన్నోవేషన్ సెంటర్ ను ఈరోజు ఘనంగా ప్రారంభించారు. ప్రముఖ గ్లోబల్ టెక్ సంస్థలు ఇందులో తమ కార్యాలయాలను ఏర్పాటు చేస్తున్నట్లు ప్రకటించాయి.",
-                summary = "నగరంలో అత్యాధునిక ఇన్నోవేషన్ పార్క్ ప్రారంభం, వేలాది యువతకు కొత్త కొలువులు.",
-                category = "Tech",
-                language = "Telugu",
-                newsType = "FEED",
-                fontFamily = "Default",
-                authorName = "రమేష్ వర్మ",
-                imageUrl = "https://images.unsplash.com/photo-1519389950473-47ba0277781c?q=80&w=1000&auto=format&fit=crop",
-                location = "హైటెక్ సిటీ",
-                isBreaking = false,
-                viewsCount = 2890L,
-                likesCount = 475L
-            ),
-            NewsArticle(
-                id = "default_5",
-                title = "स्मार्ट सिटी मिशन: शहर के 20 चौराहों पर लगे नए सौर ऊर्जा युक्त आधुनिक ट्रैफिक सिग्नल्स",
-                content = "शहर के यातायात को पर्यावरण अनुकूल और सुचारू बनाने के लिए नगर निगम ने 20 प्रमुख चौराहों पर आधुनिक सोलर पावर्ड ट्रैफिक सिग्नल्स स्थापित किए हैं। यह प्रणाली पावर कट के दौरान भी निरंतर कार्य करेगी।",
-                summary = "शहर के प्रमुख चौराहों पर सौर ऊर्जा से संचालित हाईटेक ट्रैफिक लाइटें शुरू।",
-                category = "Local",
-                language = "Hindi",
-                newsType = "FEED",
-                fontFamily = "Default",
-                authorName = "विकास शर्मा",
-                imageUrl = "https://images.unsplash.com/photo-1517732306149-e8f829eb588a?q=80&w=1000&auto=format&fit=crop",
-                location = "सेंट्रल स्क्वेयर",
-                isBreaking = false,
-                viewsCount = 3110L,
-                likesCount = 620L
-            ),
-            NewsArticle(
-                id = "default_6",
-                title = "ರಾಜ್ಯಾದ್ಯಂತ ಸುರಿಯುತ್ತಿರುವ ಮುಂಗಾರು ಪೂರ್ವ ಮಳೆ: ಜಲಾಶಯಗಳಲ್ಲಿ ನೀರಿನ ಮಟ್ಟ ಹೆಚ್ಚಳ",
-                content = "ಕಳೆದ ಮೂರು ದಿನಗಳಿಂದ ರಾಜ್ಯದ ಕರಾವಳಿ ಹಾಗೂ ಮಲೆನಾಡು ಭಾಗಗಳಲ್ಲಿ ಭಾರಿ ಮಳೆಯಾಗುತ್ತಿದ್ದು, ಪ್ರಮುಖ ಜಲಾಶಯಗಳಿಗೆ ನೀರಿನ ಒಳಹರಿವು ಹೆಚ್ಚಾಗಿದೆ. ಕೃಷಿ ಚಟುವಟಿಕೆಗಳು ಗರಿಗೆದರಿದ್ದು ರೈತರ ಮುಖದಲ್ಲಿ ಮಂದಹಾಸ ಮೂಡಿದೆ.",
-                summary = "ಕರಾವಳಿ ಮತ್ತು ಮಲೆನಾಡಿನಲ್ಲಿ ಉತ್ತಮ ಮಳೆ, ರೈತರಲ್ಲಿ ಹರ್ಷ.",
-                category = "Weather",
-                language = "Kannada",
-                newsType = "FEED",
-                fontFamily = "Baloo Tamma 2",
-                authorName = "ಕೀರ್ತಿ ನಾರಾಯಣ್",
-                imageUrl = "https://images.unsplash.com/photo-1534274988757-a28bf1a57c17?q=80&w=1000&auto=format&fit=crop",
-                location = "ಮಲೆನಾಡು ವಿಭಾಗ",
-                isBreaking = false,
-                viewsCount = 3680L,
-                likesCount = 740L
-            )
-        )
+    fun updateAppConfig(config: AppConfig, onSuccess: () -> Unit = {}, onError: (String) -> Unit = {}) {
+        viewModelScope.launch {
+            try {
+                repository.updateAppConfig(config)
+                onSuccess()
+            } catch (e: Exception) {
+                onError(e.localizedMessage ?: "Failed to save settings")
+            }
+        }
     }
 
+    fun addArticle(article: NewsArticle, onSuccess: () -> Unit, onError: (String) -> Unit) {
+        viewModelScope.launch {
+            try {
+                repository.addArticle(article)
+                onSuccess()
+            } catch (e: Exception) {
+                onError(e.localizedMessage ?: "Failed to post article")
+            }
+        }
+    }
+
+    fun updateArticle(article: NewsArticle, onSuccess: () -> Unit, onError: (String) -> Unit) {
+        viewModelScope.launch {
+            try {
+                repository.updateArticle(article)
+                onSuccess()
+            } catch (e: Exception) {
+                onError(e.localizedMessage ?: "Failed to update article")
+            }
+        }
+    }
+
+    fun deleteArticle(articleId: String, onSuccess: () -> Unit, onError: (String) -> Unit) {
+        viewModelScope.launch {
+            try {
+                repository.deleteArticle(articleId)
+                onSuccess()
+            } catch (e: Exception) {
+                onError(e.localizedMessage ?: "Failed to delete article")
+            }
+        }
+    }
 
     fun verifySecretPin(pin: String): Boolean {
         val currentSecret = _appConfig.value.secretPin.ifBlank { "7676" }
@@ -300,60 +255,53 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val profile = repository.getOrCreateUserProfile(user)
                 _currentUserProfile.value = profile
-                
-                // Final security check for non-admins
-                val isSuperAdmin = user.email.equals(repository.primaryAdminEmail, ignoreCase = true)
-                if (!isSuperAdmin && !profile.isActive) {
-                    Firebase.auth.signOut()
-                    _currentUserProfile.value = null
-                } else if (isSuperAdmin || profile.isAdmin) {
+                if (profile.isAdmin) {
                     refreshReporters()
                 }
+            } catch (e: SecurityException) {
+                _errorMessage.value = e.message
+                _currentUserProfile.value = null
             } catch (e: Exception) {
-                val isSuperAdmin = user.email.equals(repository.primaryAdminEmail, ignoreCase = true)
-                if (isSuperAdmin) {
-                    // SuperAdmin fallback
+                Log.e("NewsViewModel", "Error loading profile", e)
+                if (user.email.equals(repository.primaryAdminEmail, ignoreCase = true)) {
                     _currentUserProfile.value = UserProfile(
                         id = user.uid,
-                        email = user.email.orEmpty(),
-                        displayName = user.displayName ?: "Administrator",
+                        email = user.email ?: "",
                         role = UserRole.ADMIN.name,
                         isActive = true
                     )
-                    refreshReporters()
                 } else {
-                    // All other users must be verified in Firestore
-                    Firebase.auth.signOut()
                     _currentUserProfile.value = null
                 }
             }
         }
     }
 
-    fun addArticle(article: NewsArticle, onSuccess: () -> Unit, onError: (String) -> Unit) {
-        val user = Firebase.auth.currentUser
-        if (user == null) {
-            onError("You must be signed in to publish news.")
-            return
-        }
-        val profile = _currentUserProfile.value
-        val isSuperAdmin = user.email.equals(repository.primaryAdminEmail, ignoreCase = true)
-
-        if (profile != null && !profile.isActive && !isSuperAdmin) {
-            onError("Your reporter account has been deactivated by the Administrator.")
-            return
-        }
-        if (profile != null && profile.isLicenseExpired && !isSuperAdmin) {
-            onError("Your reporter validity license has expired. Contact Administrator to renew.")
-            return
-        }
-
+    fun updateReporterStatus(userId: String, isActive: Boolean, onSuccess: () -> Unit, onError: (String) -> Unit) {
         viewModelScope.launch {
             try {
-                repository.addArticle(article)
+                repository.updateReporterStatus(userId, isActive)
                 onSuccess()
+                refreshReporters()
             } catch (e: Exception) {
-                onError(e.localizedMessage ?: "Failed to add article")
+                onError(e.localizedMessage ?: "Failed to update status")
+            }
+        }
+    }
+
+    // Alias for toggleReporterStatus used in AdminReportsScreen
+    fun toggleReporterStatus(userId: String, isActive: Boolean, onSuccess: () -> Unit, onError: (String) -> Unit) {
+        updateReporterStatus(userId, isActive, onSuccess, onError)
+    }
+
+    fun renewReporterLicense(userId: String, days: Int, onSuccess: () -> Unit, onError: (String) -> Unit) {
+        viewModelScope.launch {
+            try {
+                repository.renewReporterLicense(userId, days)
+                onSuccess()
+                refreshReporters()
+            } catch (e: Exception) {
+                onError(e.localizedMessage ?: "Failed to renew license")
             }
         }
     }
@@ -362,75 +310,10 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             try {
                 repository.deleteReporter(userId)
-                refreshReporters()
                 onSuccess()
+                refreshReporters()
             } catch (e: Exception) {
                 onError(e.localizedMessage ?: "Failed to delete reporter")
-            }
-        }
-    }
-
-    fun updateArticle(article: NewsArticle, onSuccess: () -> Unit, onError: (String) -> Unit) {
-        val profile = _currentUserProfile.value
-        if (profile != null && !profile.isActive) {
-            onError("Your reporter account has been deactivated by the Administrator.")
-            return
-        }
-        if (profile != null && profile.isLicenseExpired) {
-            onError("Your reporter validity license has expired. Contact Administrator to renew.")
-            return
-        }
-
-        viewModelScope.launch {
-            try {
-                repository.updateArticle(article)
-                onSuccess()
-            } catch (e: Exception) {
-                onError(e.localizedMessage ?: "Failed to update article")
-            }
-        }
-    }
-
-    fun deleteArticle(articleId: String, onSuccess: () -> Unit, onError: (String) -> Unit) {
-        viewModelScope.launch {
-            try {
-                repository.deleteArticle(articleId)
-                onSuccess()
-            } catch (e: Exception) {
-                onError(e.localizedMessage ?: "Failed to delete article")
-            }
-        }
-    }
-
-    fun uploadImage(context: Context, uri: Uri, onSuccess: (String) -> Unit, onError: (String) -> Unit) {
-        viewModelScope.launch {
-            try {
-                val url = repository.uploadImage(context, uri)
-                onSuccess(url)
-            } catch (e: Exception) {
-                onError(e.localizedMessage ?: "Failed to upload image")
-            }
-        }
-    }
-
-    fun toggleReporterStatus(userId: String, isActive: Boolean, onSuccess: () -> Unit, onError: (String) -> Unit) {
-        viewModelScope.launch {
-            try {
-                repository.updateReporterStatus(userId, isActive)
-                onSuccess()
-            } catch (e: Exception) {
-                onError(e.localizedMessage ?: "Failed to update reporter status")
-            }
-        }
-    }
-
-    fun renewReporterLicense(userId: String, days: Int, onSuccess: () -> Unit, onError: (String) -> Unit) {
-        viewModelScope.launch {
-            try {
-                repository.renewReporterLicense(userId, days)
-                onSuccess()
-            } catch (e: Exception) {
-                onError(e.localizedMessage ?: "Failed to renew license")
             }
         }
     }
@@ -440,6 +323,7 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 repository.updateReporterRole(userId, newRole)
                 onSuccess()
+                refreshReporters()
             } catch (e: Exception) {
                 onError(e.localizedMessage ?: "Failed to update reporter role")
             }
@@ -486,14 +370,127 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun updateAppConfig(config: AppConfig, onSuccess: () -> Unit, onError: (String) -> Unit) {
+    fun uploadImage(context: Context, uri: Uri, onSuccess: (String) -> Unit, onError: (String) -> Unit) {
         viewModelScope.launch {
             try {
-                repository.updateAppConfig(config)
-                onSuccess()
+                val url = repository.uploadImage(context, uri)
+                onSuccess(url)
             } catch (e: Exception) {
-                onError(e.localizedMessage ?: "Failed to save settings")
+                onError(e.localizedMessage ?: "Failed to upload image")
             }
         }
     }
+
+    // --- Weather & Location ---
+
+    fun fetchLiveWeather(latitude: Double = 12.9716, longitude: Double = 77.5946) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val urlStr = "https://api.open-meteo.com/v1/forecast?latitude=$latitude&longitude=$longitude&current_weather=true"
+                val connection = java.net.URL(urlStr).openConnection() as java.net.HttpURLConnection
+                connection.connectTimeout = 4000
+                connection.readTimeout = 4000
+                if (connection.responseCode == 200) {
+                    val response = connection.inputStream.bufferedReader().use { it.readText() }
+                    val tempMatch = Regex("\"temperature\":\\s*([0-9.-]+)").find(response)
+                    val codeMatch = Regex("\"weathercode\":\\s*([0-9]+)").find(response)
+                    val tempVal = tempMatch?.groupValues?.get(1)?.toDoubleOrNull()
+                    val codeVal = codeMatch?.groupValues?.get(1)?.toIntOrNull() ?: 0
+
+                    if (tempVal != null) {
+                        val icon = when (codeVal) {
+                            0 -> "☀️"
+                            1, 2, 3 -> "⛅"
+                            45, 48 -> "🌫️"
+                            51, 53, 55, 61, 63, 65, 80, 81, 82 -> "🌧️"
+                            95, 96, 99 -> "⛈️"
+                            else -> "⛅"
+                        }
+                        _userTemperature.value = "${Math.round(tempVal)}°C"
+                        _weatherIcon.value = icon
+                    }
+                }
+            } catch (_: Exception) {
+                val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+                val estTemp = if (hour in 6..11) 24 + (hour - 6) else if (hour in 12..16) 30 - (hour - 12) / 2 else 23
+                _userTemperature.value = "${estTemp}°C"
+            }
+        }
+    }
+
+    fun fetchDeviceLocation(context: Context, force: Boolean = false) {
+        if (hasFetchedLocation && !force) return
+        
+        fetchLiveWeather() // Default
+        
+        try {
+            val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as? android.location.LocationManager
+            val hasFine = androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            val hasCoarse = androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.ACCESS_COARSE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+            if (hasFine || hasCoarse) {
+                val provider = when {
+                    locationManager?.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER) == true -> android.location.LocationManager.GPS_PROVIDER
+                    locationManager?.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER) == true -> android.location.LocationManager.NETWORK_PROVIDER
+                    else -> android.location.LocationManager.PASSIVE_PROVIDER
+                }
+                
+                val lastLoc = provider?.let { locationManager?.getLastKnownLocation(it) }
+                if (lastLoc != null) {
+                    processNewLocation(context, lastLoc)
+                }
+
+                if (provider != null && provider != android.location.LocationManager.PASSIVE_PROVIDER) {
+                    cleanupLocationListener()
+                    locationListener = object : android.location.LocationListener {
+                        override fun onLocationChanged(location: android.location.Location) {
+                            processNewLocation(context, location)
+                            cleanupLocationListener()
+                        }
+                        override fun onStatusChanged(p0: String?, p1: Int, p2: android.os.Bundle?) {}
+                        override fun onProviderEnabled(p0: String) {}
+                        override fun onProviderDisabled(p0: String) {}
+                    }
+                    locationManager?.requestLocationUpdates(provider, 0L, 0f, locationListener!!)
+                }
+            }
+        } catch (e: Exception) {
+            Log.e("NewsViewModel", "Location fetch error", e)
+        }
+        
+        hasFetchedLocation = true
+    }
+
+    private fun processNewLocation(context: Context, location: android.location.Location) {
+        fetchLiveWeather(location.latitude, location.longitude)
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val geocoder = android.location.Geocoder(context, Locale.getDefault())
+                val addresses = geocoder.getFromLocation(location.latitude, location.longitude, 1)
+                val locality = addresses?.firstOrNull()?.let { it.locality ?: it.subAdminArea ?: it.adminArea }
+                if (!locality.isNullOrBlank()) {
+                    _userLocationName.value = locality
+                }
+            } catch (_: Exception) {}
+        }
+    }
+
+    fun cleanupLocationListener() {
+        locationListener?.let {
+            try {
+                val lm = getApplication<Application>().getSystemService(Context.LOCATION_SERVICE) as? android.location.LocationManager
+                lm?.removeUpdates(it)
+            } catch (e: Exception) {
+                Log.e("NewsViewModel", "Error removing location updates", e)
+            }
+            locationListener = null
+        }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        cleanupLocationListener()
+    }
+
+    private fun getCuratedDefaultArticles(): List<NewsArticle> = emptyList()
 }

@@ -49,6 +49,9 @@ import com.example.model.NewsArticle
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.NewsViewModel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -138,51 +141,31 @@ fun PublicFeedScreen(
         }
     }
 
-    // Live Device Location tracking
-    var userLocationName by remember { mutableStateOf("Bengaluru") }
-    val locationManager = remember { context.getSystemService(Context.LOCATION_SERVICE) as? android.location.LocationManager }
-    
-    fun fetchDeviceLocation() {
-        try {
-            val hasFine = androidx.core.content.ContextCompat.checkSelfPermission(
-                context, android.Manifest.permission.ACCESS_FINE_LOCATION
-            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-            val hasCoarse = androidx.core.content.ContextCompat.checkSelfPermission(
-                context, android.Manifest.permission.ACCESS_COARSE_LOCATION
-            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-
-            if (hasFine || hasCoarse) {
-                val provider = when {
-                    locationManager?.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER) == true -> android.location.LocationManager.GPS_PROVIDER
-                    locationManager?.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER) == true -> android.location.LocationManager.NETWORK_PROVIDER
-                    else -> android.location.LocationManager.PASSIVE_PROVIDER
-                }
-                val lastLoc = provider?.let { locationManager?.getLastKnownLocation(it) }
-                if (lastLoc != null) {
-                    try {
-                        val geocoder = android.location.Geocoder(context, Locale.getDefault())
-                        val addresses = geocoder.getFromLocation(lastLoc.latitude, lastLoc.longitude, 1)
-                        val address = addresses?.firstOrNull()
-                        val locality = address?.locality ?: address?.subAdminArea ?: address?.adminArea
-                        if (!locality.isNullOrBlank()) {
-                            userLocationName = locality
-                        }
-                    } catch (e: Exception) {
-                        /* ignore geocoder network errors */
-                    }
-                }
-            }
-        } catch (e: Exception) {
-            /* ignore permission security checks */
-        }
-    }
+    // Live Weather & Device Location (observed from ViewModel)
+    val userLocationName by viewModel.userLocationName.collectAsState()
+    val userTemperature by viewModel.userTemperature.collectAsState()
+    val weatherIcon by viewModel.weatherIcon.collectAsState()
 
     val locationPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         contract = androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()
     ) { permissions ->
         if (permissions[android.Manifest.permission.ACCESS_FINE_LOCATION] == true ||
             permissions[android.Manifest.permission.ACCESS_COARSE_LOCATION] == true) {
-            fetchDeviceLocation()
+            viewModel.fetchDeviceLocation(context)
+        }
+    }
+
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
+                viewModel.cleanupLocationListener()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            viewModel.cleanupLocationListener()
         }
     }
 
@@ -198,7 +181,7 @@ fun PublicFeedScreen(
                 )
             )
         } else {
-            fetchDeviceLocation()
+            viewModel.fetchDeviceLocation(context)
         }
     }
 
@@ -420,7 +403,7 @@ fun PublicFeedScreen(
                                 shape = RoundedCornerShape(16.dp),
                                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
                                 border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)),
-                                modifier = Modifier.clickable { fetchDeviceLocation() }
+                                modifier = Modifier.clickable { viewModel.fetchDeviceLocation(context) }
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
@@ -441,13 +424,13 @@ fun PublicFeedScreen(
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
-                                        text = "⛅", 
+                                        text = weatherIcon,
                                         fontSize = 14.sp,
                                         modifier = Modifier.graphicsLayer { rotationZ = weatherRotation }
                                     )
                                     Spacer(modifier = Modifier.width(3.dp))
                                     Text(
-                                        text = "28°C",
+                                        text = userTemperature,
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.ExtraBold,
                                         color = MaterialTheme.colorScheme.onSurface,

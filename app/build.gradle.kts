@@ -10,14 +10,14 @@ plugins {
 
 android {
   namespace = "com.example"
-  compileSdk { version = release(36) { minorApiLevel = 1 } }
+  compileSdk = 36
 
   defaultConfig {
     applicationId = "com.aistudio.cityvoice.vnmzqa"
     minSdk = 24
-    targetSdk = 36
-    versionCode = 4
-    versionName = "3.0.3"
+    targetSdk = 34
+    versionCode = 5
+    versionName = "3.0.4"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

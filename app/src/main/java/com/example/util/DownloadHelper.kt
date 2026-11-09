@@ -19,12 +19,15 @@ object DownloadHelper {
      * Downloads an APK file using the system DownloadManager and prompts for install when done.
      */
     fun downloadApk(context: Context, url: String, fileName: String = "CityVoice_Update.apk") {
+        val cleanUrl = url.trim().ifBlank { "https://ais-pre-i5p5xu2oaqof7x5ryrp3v3-479721705625.asia-southeast1.run.app/CityVoice.apk" }
         try {
             // Delete old file if exists to prevent conflict
-            val file = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), fileName)
-            if (file.exists()) file.delete()
+            try {
+                val file = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), fileName)
+                if (file.exists()) file.delete()
+            } catch (_: Exception) {}
 
-            val request = DownloadManager.Request(Uri.parse(url)).apply {
+            val request = DownloadManager.Request(Uri.parse(cleanUrl)).apply {
                 setTitle("Downloading CityVoice Update")
                 setDescription("Installing the latest version...")
                 setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
@@ -37,7 +40,13 @@ object DownloadHelper {
             
             Toast.makeText(context, "Download started... Will autoinstall when finished", Toast.LENGTH_LONG).show()
         } catch (e: Exception) {
-            Toast.makeText(context, "Failed to start download: ${e.message}", Toast.LENGTH_SHORT).show()
+            try {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(cleanUrl))
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(intent)
+            } catch (ex: Exception) {
+                Toast.makeText(context, "Failed to download update: ${ex.message}", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 

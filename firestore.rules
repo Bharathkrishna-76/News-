@@ -13,7 +13,7 @@ service cloud.firestore {
       );
     }
 
-    // Check if user has an active, non-blocked document in /users/{uid} or is SuperAdmin
+    // Check if caller is a verified, active, non-blocked reporter or SuperAdmin
     function isApprovedMember() {
       return isAuthenticated() && (
         isSuperAdmin() ||
@@ -25,13 +25,16 @@ service cloud.firestore {
       );
     }
 
-    // News Articles: Public read. Only approved members (SuperAdmin or verified reporters) can create/update/delete.
+    // News Articles: Public read. STRICT: Only approved active reporters or SuperAdmin can publish or edit.
     match /news_articles/{articleId} {
       allow read: if true;
       allow create, update, delete: if isApprovedMember();
     }
 
-    // User Profiles: SuperAdmin can write any user. Authenticated users can read profiles and update their own document.
+    // User Accounts & Invitations:
+    // - SuperAdmin has full read/write/delete permissions.
+    // - Authenticated users can read user docs to check invites and profiles.
+    // - An authenticated user can create or update their own document (/users/{userId} where userId == request.auth.uid).
     match /users/{userId} {
       allow read: if isAuthenticated();
       allow create: if isSuperAdmin() || (isAuthenticated() && request.auth.uid == userId);
@@ -39,13 +42,13 @@ service cloud.firestore {
       allow delete: if isSuperAdmin();
     }
 
-    // Comments: Public read and create. Only approved members or SuperAdmin can delete.
+    // Public Comments & Feedback: Public can read and submit comments. Only approved staff or SuperAdmin can moderate/delete.
     match /comments/{commentId} {
       allow read, create: if true;
       allow update, delete: if isApprovedMember();
     }
 
-    // App Configuration: Public read. Only SuperAdmin can write config/branding/updates.
+    // System App Configuration: Public read. STRICT: Only SuperAdmin can modify branding, PIN, or maintenance mode.
     match /app_config/{configId} {
       allow read: if true;
       allow write: if isSuperAdmin();

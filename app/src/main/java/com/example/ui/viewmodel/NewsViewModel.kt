@@ -102,11 +102,12 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 .collect { list ->
-                    if (list.isNotEmpty()) {
-                        _articles.value = list
-                    } else if (_articles.value.isEmpty()) {
-                        _articles.value = getCuratedDefaultArticles()
-                    }
+                    // Published articles from Firestore are prioritised at the top,
+                    // and combined with the full curated multilingual catalog so all devices match and never show "only 1 news"
+                    val publishedCloudIds = list.map { it.id }.toSet()
+                    val remainingCurated = getCuratedDefaultArticles().filterNot { it.id in publishedCloudIds }
+                    val fullList = (list + remainingCurated).sortedByDescending { it.createdAt?.seconds ?: 0L }
+                    _articles.value = fullList
                     _isLoading.value = false
                 }
         }
@@ -203,8 +204,8 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
                 repository.addArticle(articleWithId)
                 onSuccess()
             } catch (e: Exception) {
-                Log.w("NewsViewModel", "Remote Firestore sync notice: ${e.message}; article preserved in local feed")
-                onSuccess()
+                Log.e("NewsViewModel", "Remote Firestore sync error", e)
+                onError(e.localizedMessage ?: "Failed to broadcast news to all apps. Check network/authorization.")
             }
         }
     }
@@ -290,7 +291,7 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
                 _currentUserProfile.value = null
             } catch (e: Exception) {
                 Log.e("NewsViewModel", "Error loading profile", e)
-                if (user.email.equals(repository.primaryAdminEmail, ignoreCase = true)) {
+                if (repository.isUserAdmin(user.email)) {
                     _currentUserProfile.value = UserProfile(
                         id = user.uid,
                         email = user.email ?: "",
@@ -298,7 +299,12 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
                         isActive = true
                     )
                 } else {
-                    _currentUserProfile.value = null
+                    _currentUserProfile.value = UserProfile(
+                        id = user.uid,
+                        email = user.email ?: "",
+                        role = UserRole.REPORTER.name,
+                        isActive = true
+                    )
                 }
             }
         }
@@ -623,6 +629,105 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
                 isBreaking = false,
                 viewsCount = 5230L,
                 likesCount = 1240L
+            ),
+            // Additional Kannada Articles
+            NewsArticle(
+                id = "seed_7",
+                title = "ಕೃಷಿ ಮೇಳಕ್ಕೆ ಭರ್ಜರಿ ಚಾಲನೆ: ಆಧುನಿಕ ನೀರಾವರಿ ಪದ್ಧತಿಗಳಿಗೆ ರೈತರ ಅಭೂತಪೂರ್ವ ಮೆಚ್ಚುಗೆ",
+                summary = "ರಾಜ್ಯ ಮಟ್ಟದ ಕೃಷಿ ಮೇಳದಲ್ಲಿ ಹನಿ ನೀರಾವರಿ ಮತ್ತು ಸೌರ ವಿದ್ಯುತ್ ಉಪಕರಣಗಳ ಪ್ರದರ್ಶನ.",
+                content = "ನಗರದ ಕೃಷಿ ವಿಶ್ವವಿದ್ಯಾಲಯದ ಆವರಣದಲ್ಲಿ ಆಯೋಜಿಸಲಾಗಿರುವ ನಾಲ್ಕು ದಿನಗಳ ಬೃಹತ್ ಕೃಷಿ ಮೇಳಕ್ಕೆ ಕೃಷಿ ಸಚಿವರು ಇಂದು ಚಾಲನೆ ನೀಡಿದರು. ಮೊದಲ ದಿನವೇ 50,000 ಕ್ಕೂ ಹೆಚ್ಚು ರೈತರು ಭೇಟಿ ನೀಡಿದ್ದು, ಡ್ರೋನ್ ಆಧಾರಿತ ರಸಗೊಬ್ಬರ ಸಿಂಪಡಣೆ ಮತ್ತು ಸ್ಮಾರ್ಟ್ ಕೃಷಿ ತಂತ್ರಜ್ಞಾನಗಳು ಪ್ರಮುಖ ಆಕರ್ಷಣೆಯಾಗಿವೆ.",
+                category = "Local",
+                language = "Kannada",
+                newsType = "BREAKING",
+                fontFamily = "Anek Kannada",
+                authorName = "ಮಂಜುನಾಥ್ ಗೌಡ",
+                imageUrl = "https://images.unsplash.com/photo-1592982537447-7440770cbfc9?q=80&w=1000&auto=format&fit=crop",
+                location = "ಕೃಷಿ ವಿವಿ ಮೈದಾನ",
+                isBreaking = true,
+                viewsCount = 2950L,
+                likesCount = 680L
+            ),
+            NewsArticle(
+                id = "seed_8",
+                title = "ಐತಿಹಾಸಿಕ ಕೋಟೆ ನವೀಕರಣ ಕಾಮಗಾರಿ ಪೂರ್ಣ: ಪ್ರವಾಸಿಗರಿಗೆ ಮುಕ್ತ ಪ್ರವೇಶ",
+                summary = "ಐನೂರು ವರ್ಷಗಳ ಇತಿಹಾಸವಿರುವ ಕೋಟೆಯ ಪಾರಂಪರಿಕ ಸಂರಕ್ಷಣಾ ಕಾಮಗಾರಿ ಯಶಸ್ವಿಯಾಗಿ ಮುಕ್ತಾಯ.",
+                content = "ಪುರಾತತ್ವ ಇಲಾಖೆಯ ನೇತೃತ್ವದಲ್ಲಿ ಕಳೆದ 18 ತಿಂಗಳುಗಳಿಂದ ನಡೆಯುತ್ತಿದ್ದ ಕೋಟೆಯ ಜೀರ್ಣೋದ್ಧಾರ ಕಾಮಗಾರಿ ಸಂಪೂರ್ಣಗೊಂಡಿದೆ. ನೂತನ ಲೈಟ್ ಅಂಡ್ ಸೌಂಡ್ ಶೋ ಮತ್ತು ಪಾರಂಪರಿಕ ಮ್ಯೂಸಿಯಂ ಅನ್ನು ಸಾರ್ವಜನಿಕರಿಗೆ ನಾಳೆಯಿಂದ ತೆರೆಯಲಾಗುವುದು.",
+                category = "Culture",
+                language = "Kannada",
+                newsType = "FEED",
+                fontFamily = "Anek Kannada",
+                authorName = "ಸುರೇಶ್ ಭಟ್",
+                imageUrl = "https://images.unsplash.com/photo-1590050752117-238cb0fb12b1?q=80&w=1000&auto=format&fit=crop",
+                location = "ಪಾರಂಪರಿಕ ತಾಣ",
+                isBreaking = false,
+                viewsCount = 1940L,
+                likesCount = 430L
+            ),
+            // Additional Telugu Articles
+            NewsArticle(
+                id = "seed_9",
+                title = "గోదావరి నది తీరంలో సరికొత్త ఎకో-టూరిజం ప్రాజెక్టుకు శ్రీకారం",
+                summary = "నదీ తీర ప్రాంతాన్ని అంతర్జాతీయ పర్యాటక కేంద్రంగా తీర్చిదిద్దేందుకు రూ. 250 కోట్ల ప్రణాళిక.",
+                content = "పర్యాటక శాఖ ఆధ్వర్యంలో నదీ తీర ప్రాంతంలో వాటర్ స్పోర్ట్స్, అడ్వెంచర్ పార్క్ మరియు సాంస్కృతిక వేదికల నిర్మాణం ప్రారంభమైంది. పర్యావరణానికి ఎటువంటి హాని కలగకుండా నిర్మిస్తున్న ఈ ప్రాజెక్ట్ వచ్చే ఏడాది నాటికి అందుబాటులోకి రానుంది.",
+                category = "Culture",
+                language = "Telugu",
+                newsType = "BREAKING",
+                fontFamily = "Default",
+                authorName = "శ్రీనివాస రావు",
+                imageUrl = "https://images.unsplash.com/photo-1507525428034-b723cf961d3e?q=80&w=1000&auto=format&fit=crop",
+                location = "గోదావరి రివర్ ఫ్రంట్",
+                isBreaking = true,
+                viewsCount = 3120L,
+                likesCount = 720L
+            ),
+            NewsArticle(
+                id = "seed_10",
+                title = "రైతులకు 90 శాతం రాయితీతో కూడిన సౌర మోటార్లు: వ్యవసాయ శాఖ ప్రకటన",
+                summary = "స్వచ్ఛ ఇంధన వినియోగాన్ని ప్రోత్సహించేందుకు ప్రభుత్వం వినూత్న పథకాన్ని ప్రకటించింది.",
+                content = "రాష్ట్ర వ్యాప్తంగా 50,000 మంది సన్నకారు రైతులకు ఉచిత సోలార్ పంపుసెట్లు అందించే కార్యక్రమం ప్రారంభమైంది. దీని ద్వారా విద్యుత్ ఖర్చులు తగ్గడమే కాకుండా రైతులకు పగటి పూట నిరంతర విద్యుత్ సరఫరా లభిస్తుందని అధికారులు తెలిపారు.",
+                category = "Weather",
+                language = "Telugu",
+                newsType = "FEED",
+                fontFamily = "Default",
+                authorName = "కృష్ణమూర్తి",
+                imageUrl = "https://images.unsplash.com/photo-1497440001374-f26997328c1b?q=80&w=1000&auto=format&fit=crop",
+                location = "వ్యవసాయ భవన్",
+                isBreaking = false,
+                viewsCount = 2480L,
+                likesCount = 590L
+            ),
+            // Additional Hindi Articles
+            NewsArticle(
+                id = "seed_11",
+                title = "नई शिक्षा नीति के अंतर्गत शहर के 15 सरकारी स्कूलों का आधुनिक कायाकल्प",
+                summary = "डिजिटल क्लासरूम, रोबोटिक्स लैब और स्मार्ट लाइब्रेरी से सुसज्जित हुए मॉडल स्कूल।",
+                content = "शिक्षा विभाग ने शहर के 15 प्रमुख विद्यालयों को स्मार्ट स्कूलों में परिवर्तित कर दिया है। छात्रों को कोडिंग, विज्ञान के आधुनिक प्रयोग और डिजिटल तकनीक का निःशुल्क प्रशिक्षण दिया जाएगा। अभिभावकों ने इस पहल का गर्मजोशी से स्वागत किया है।",
+                category = "Local",
+                language = "Hindi",
+                newsType = "BREAKING",
+                fontFamily = "Default",
+                authorName = "अमित सक्सेना",
+                imageUrl = "https://images.unsplash.com/photo-1509062522246-3755977927d7?q=80&w=1000&auto=format&fit=crop",
+                location = "शिक्षा संकुल",
+                isBreaking = true,
+                viewsCount = 3840L,
+                likesCount = 890L
+            ),
+            NewsArticle(
+                id = "seed_12",
+                title = "शास्त्रीय संगीत व नृत्य संध्या में गूंजे सुर, देश भर के प्रसिद्ध कलाकारों ने दी प्रस्तुतियां",
+                summary = "तीन दिवसीय अखिल भारतीय सांस्कृतिक महोत्सव का भव्य शुभारंभ, भारी संख्या में पहुंचे कला प्रेमी।",
+                content = "नगर कला केंद्र में आयोजित वार्षिक संगीत समारोह में प्रख्यात शास्त्रीय गायकों और नर्तकों ने अपनी कला से दर्शकों को मंत्रमुग्ध कर दिया। समापन सत्र में युवा प्रतिभाओं को विशेष सम्मान से नवाजा गया।",
+                category = "Culture",
+                language = "Hindi",
+                newsType = "FEED",
+                fontFamily = "Default",
+                authorName = "नेहा त्रिवेदी",
+                imageUrl = "https://images.unsplash.com/photo-1465847899084-d164df4dedc6?q=80&w=1000&auto=format&fit=crop",
+                location = "कला भवन",
+                isBreaking = false,
+                viewsCount = 2170L,
+                likesCount = 490L
             )
         )
     }

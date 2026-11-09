@@ -30,8 +30,10 @@ import com.example.ui.viewmodel.NewsViewModel
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
@@ -159,15 +161,30 @@ fun AdminAuthScreen(
                                             onAuthSuccess()
                                         } else {
                                             try {
-                                                val dbId = context.getString(R.string.firestore_database_id)
-                                                val firestore = com.google.firebase.firestore.FirebaseFirestore.getInstance(dbId)
+                                                val dbId = try { context.getString(R.string.firestore_database_id) } catch (_: Exception) { "" }
+                                                val app = FirebaseApp.getInstance()
+                                                val firestore = if (dbId.isNotBlank() && dbId != "(default)") {
+                                                    FirebaseFirestore.getInstance(app, dbId)
+                                                } else {
+                                                    FirebaseFirestore.getInstance(app)
+                                                }
+
                                                 val uidDoc = firestore.collection("users").document(user?.uid ?: "").get().await()
                                                 val inviteDocId = "invite_" + email.replace("@", "_at_").replace(".", "_")
                                                 val inviteDoc = if (!uidDoc.exists()) {
-                                                    firestore.collection("users").document(inviteDocId).get().await()
+                                                    try { firestore.collection("users").document(inviteDocId).get().await() } catch (_: Exception) { null }
                                                 } else null
                                                 
-                                                val isWhitelisted = uidDoc.exists() || (inviteDoc != null && inviteDoc.exists())
+                                                val emailQuery = if (!uidDoc.exists() && (inviteDoc == null || !inviteDoc.exists())) {
+                                                    try { firestore.collection("users").whereEqualTo("email", email).get().await() } catch (_: Exception) { null }
+                                                } else null
+
+                                                val incomingIntentUri = (context as? Activity)?.intent?.data
+                                                val hasInviteUrl = incomingIntentUri?.scheme == "cityvoice" &&
+                                                        incomingIntentUri.host == "invite" &&
+                                                        (incomingIntentUri.getQueryParameter("email")?.equals(email, ignoreCase = true) == true || incomingIntentUri.getQueryParameter("token")?.isNotBlank() == true)
+
+                                                val isWhitelisted = uidDoc.exists() || (inviteDoc != null && inviteDoc.exists()) || (emailQuery != null && !emailQuery.isEmpty) || hasInviteUrl
                                                 
                                                 if (isWhitelisted) {
                                                     viewModel.loadUserProfile(user)
@@ -177,18 +194,13 @@ fun AdminAuthScreen(
                                                 } else {
                                                     Firebase.auth.signOut()
                                                     isLoading = false
-                                                    errorMessage = "🚨 Access Denied: Your Google account ($email) has not been invited by the Administrator."
+                                                    errorMessage = "🚫 Access Denied: Your Google account ($email) has not been invited by the Newsroom Administrator. Please contact echo.cloud76@gmail.com for access."
                                                 }
                                             } catch (e: Exception) {
-                                                if (email == "echo.cloud76@gmail.com") {
-                                                    viewModel.loadUserProfile(user)
-                                                    isLoading = false
-                                                    onAuthSuccess()
-                                                } else {
-                                                    Firebase.auth.signOut()
-                                                    isLoading = false
-                                                    errorMessage = "Security Check Failed: ${e.message}"
-                                                }
+                                                Log.w("AdminAuth", "Auth check failed: ${e.message}")
+                                                Firebase.auth.signOut()
+                                                isLoading = false
+                                                errorMessage = "Security verification failed: ${e.localizedMessage ?: "Account not authorized"}"
                                             }
                                         }
                                     }
@@ -221,6 +233,8 @@ fun AdminAuthScreen(
     }
 }
 
+const val FALLBACK_WEB_CLIENT_ID = "852523969663-e8uu23rootk38f2ar7176r2flqcqbci0.apps.googleusercontent.com"
+
 fun performGoogleSignIn(
     context: Context,
     credentialManager: CredentialManager,
@@ -231,12 +245,17 @@ fun performGoogleSignIn(
 ) {
     val clientId = try {
         val resId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
-        if (resId != 0) context.getString(resId) else null
+        if (resId != 0) {
+            val resStr = context.getString(resId)
+            if (resStr.isNotBlank()) resStr else FALLBACK_WEB_CLIENT_ID
+        } else {
+            FALLBACK_WEB_CLIENT_ID
+        }
     } catch (e: Exception) {
-        null
+        FALLBACK_WEB_CLIENT_ID
     }
 
-    if (clientId.isNullOrBlank()) {
+    if (clientId.isBlank()) {
         onAuthError("Google Sign-In configuration missing: default_web_client_id not found")
         return
     }

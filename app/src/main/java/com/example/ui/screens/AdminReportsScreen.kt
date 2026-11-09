@@ -65,9 +65,8 @@ fun AdminReportsScreen(
     val defaultAppLink = "https://drive.usercontent.google.com/download?id=1TMXOx9e-Q7UL82LgOVQLevLIc9VmaIP7&confirm=t&export=download"
     val invitationAppLink = appConfig.updateApkUrl.ifBlank { defaultAppLink }
 
-    // Admin vs Reporter role check
-    val isAdmin = currentUserProfile?.isAdmin == true ||
-            currentUser?.email.equals("echo.cloud76@gmail.com", ignoreCase = true)
+    // Admin vs Reporter role check - ONLY echo.cloud76 is Admin
+    val isAdmin = currentUser?.email.equals("echo.cloud76@gmail.com", ignoreCase = true)
     val isDeactivated = currentUserProfile != null && !currentUserProfile!!.isActive && !isAdmin
     val isExpired = currentUserProfile != null && currentUserProfile!!.isLicenseExpired && !isAdmin
 

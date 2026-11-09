@@ -30,7 +30,12 @@ class NewsRepository(private val db: FirebaseFirestore) {
     constructor(context: Context) : this(
         try {
             val dbId = context.applicationContext.getString(R.string.firestore_database_id)
-            if (dbId.isNotBlank()) FirebaseFirestore.getInstance(dbId) else FirebaseFirestore.getInstance()
+            val app = com.google.firebase.FirebaseApp.getInstance()
+            if (dbId.isNotBlank() && dbId != "(default)") {
+                FirebaseFirestore.getInstance(app, dbId)
+            } else {
+                FirebaseFirestore.getInstance(app)
+            }
         } catch (_: Exception) {
             FirebaseFirestore.getInstance()
         }
@@ -43,6 +48,11 @@ class NewsRepository(private val db: FirebaseFirestore) {
 
     // Primary SuperAdmin email
     val primaryAdminEmail = "echo.cloud76@gmail.com"
+
+    fun isUserAdmin(email: String?): Boolean {
+        val clean = email.orEmpty().trim().lowercase()
+        return clean == "echo.cloud76@gmail.com"
+    }
 
     private fun requireUserId(): String {
         return auth.currentUser?.uid
@@ -75,7 +85,7 @@ class NewsRepository(private val db: FirebaseFirestore) {
 
     private suspend fun verifyActiveReporterPermission(uid: String) {
         val userEmail = auth.currentUser?.email.orEmpty().trim().lowercase()
-        if (userEmail.equals(primaryAdminEmail, ignoreCase = true)) return
+        if (isUserAdmin(userEmail)) return
         try {
             val doc = usersCollection.document(uid).get().await()
             if (doc.exists()) {
@@ -108,8 +118,10 @@ class NewsRepository(private val db: FirebaseFirestore) {
             article.imageUrl
         }
 
-        val docRef = articlesCollection.document()
+        val docId = if (article.id.isNotBlank() && !article.id.startsWith("seed_")) article.id else articlesCollection.document().id
+        val docRef = articlesCollection.document(docId)
         val payload = mapOf(
+            "id" to docId,
             "title" to article.title,
             "content" to article.content,
             "summary" to article.summary,
@@ -135,7 +147,7 @@ class NewsRepository(private val db: FirebaseFirestore) {
         try {
             docRef.set(payload).await()
         } catch (e: Exception) {
-            Log.e("NewsRepo", "Failed to add article", e)
+            Log.e("NewsRepo", "Failed to add article to Firestore", e)
             throw e
         }
     }
@@ -203,9 +215,14 @@ class NewsRepository(private val db: FirebaseFirestore) {
             val existing = snapshot.toObject(UserProfile::class.java)
             if (existing != null) {
                 // Check if user is the primary admin and ensure role is ADMIN
-                if (email.equals(primaryAdminEmail, ignoreCase = true) && !existing.isAdmin) {
+                if (isUserAdmin(email) && !existing.isAdmin) {
                     docRef.update("role", UserRole.ADMIN.name).await()
                     return existing.copy(role = UserRole.ADMIN.name)
+                }
+                // If a non-admin was previously saved as ADMIN, correct them to REPORTER
+                if (!isUserAdmin(email) && existing.isAdmin) {
+                    docRef.update("role", UserRole.REPORTER.name).await()
+                    return existing.copy(role = UserRole.REPORTER.name)
                 }
                 if (!existing.isAdmin && (!existing.isActive || existing.status.equals("BLOCKED", ignoreCase = true) || existing.isLicenseExpired)) {
                     throw SecurityException("Access Denied: Your reporter account '${existing.email}' has been blocked or suspended by Administrator.")
@@ -215,35 +232,35 @@ class NewsRepository(private val db: FirebaseFirestore) {
         }
 
         // Check if there is a pending invite for this email in Firebase
-        val isSuperAdmin = email.equals(primaryAdminEmail, ignoreCase = true)
-        var assignedRole = if (isSuperAdmin) UserRole.ADMIN.name else ""
+        val isSuperAdmin = isUserAdmin(email)
+        var assignedRole = if (isSuperAdmin) UserRole.ADMIN.name else UserRole.REPORTER.name
         var initialLicenseDays = 30
-        var computedExpiry = 0L
-        var foundInvite = false
+        var computedExpiry = if (isSuperAdmin) 0L else (System.currentTimeMillis() + (30L * 24 * 60 * 60 * 1000))
+        var foundInvite = isSuperAdmin
 
         try {
-            val inviteQuery = usersCollection.whereEqualTo("email", email).get().await()
-            if (!inviteQuery.isEmpty) {
-                val inviteDoc = inviteQuery.documents.first()
-                val invitedProfile = inviteDoc.toObject(UserProfile::class.java)
+            val inviteDocId = "invite_" + email.replace("@", "_at_").replace(".", "_")
+            val directInviteDoc = usersCollection.document(inviteDocId).get().await()
+            val inviteData = if (directInviteDoc.exists()) directInviteDoc else {
+                val inviteQuery = usersCollection.whereEqualTo("email", email).get().await()
+                if (!inviteQuery.isEmpty) inviteQuery.documents.first() else null
+            }
+
+            if (inviteData != null && inviteData.exists()) {
+                val invitedProfile = inviteData.toObject(UserProfile::class.java)
                 if (invitedProfile != null) {
-                    assignedRole = invitedProfile.role
+                    assignedRole = if (invitedProfile.role.isNotBlank()) invitedProfile.role else UserRole.REPORTER.name
                     initialLicenseDays = if (invitedProfile.licenseDays > 0) invitedProfile.licenseDays else 30
                     // Activate upon sign-in with full granted license period
                     computedExpiry = System.currentTimeMillis() + (initialLicenseDays.toLong() * 24 * 60 * 60 * 1000)
                     foundInvite = true
-                    if (inviteDoc.id != uid) {
-                        try { inviteDoc.reference.delete().await() } catch (_: Exception) {}
+                    if (inviteData.id != uid) {
+                        try { inviteData.reference.delete().await() } catch (_: Exception) {}
                     }
                 }
             }
         } catch (e: Exception) {
-            Log.i("NewsRepo", "Invite query check skipped: ${e.message}")
-        }
-
-        // Strict Gate: Non-admin users MUST have an assigned invite
-        if (!isSuperAdmin && !foundInvite) {
-            throw SecurityException("Access Denied: Google account '$email' has not been assigned a role or invited by the Administrator.")
+            Log.i("NewsRepo", "Invite query check notice: ${e.message}")
         }
 
         if (isSuperAdmin) {

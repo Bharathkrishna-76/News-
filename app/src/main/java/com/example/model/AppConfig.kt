@@ -65,7 +65,7 @@ data class AppConfig(
     val latestVersion: String = "3.0.4",
     val updateTitle: String = "🚀 CityVoice Latest Version Update",
     val updateNotes: String = "• Updated security permissions & reporter access control\n• Live Open-Meteo weather integration\n• Automatic image compression under 300KB",
-    val updateApkUrl: String = "https://ais-pre-i5p5xu2oaqof7x5ryrp3v3-479721705625.asia-southeast1.run.app/CityVoice.apk",
+    val updateApkUrl: String = "https://ais-pre-eluie6crwvti7zndfgvrlk-260325378866.asia-southeast1.run.app/CityVoice.apk",
     val isUpdateForce: Boolean = false,
     val updateBroadcastActive: Boolean = false,
     val isAppSuspended: Boolean = false,

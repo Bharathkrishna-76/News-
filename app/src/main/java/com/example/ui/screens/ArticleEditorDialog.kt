@@ -41,6 +41,7 @@ fun ArticleEditorDialog(
     onDismiss: () -> Unit,
     onSave: (NewsArticle) -> Unit
 ) {
+    val context = LocalContext.current
     var title by remember { mutableStateOf(article?.title ?: "") }
     var summary by remember { mutableStateOf(article?.summary ?: "") }
     var content by remember { mutableStateOf(article?.content ?: "") }
@@ -298,51 +299,132 @@ fun ArticleEditorDialog(
                     }
                 }
 
-    var isUploading by remember { mutableStateOf(false) }
-    val context = LocalContext.current
-    val imagePicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri: Uri? ->
-        uri?.let {
-            isUploading = true
-            viewModel.uploadImage(context, it, onSuccess = { url ->
-                imageUrl = url
-                isUploading = false
-            }, onError = {
-                isUploading = false
-                // Handle error
-            })
-        }
-    }
+                var isUploading by remember { mutableStateOf(false) }
+                val imagePicker = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.PickVisualMedia()
+                ) { uri: Uri? ->
+                    uri?.let { pickedUri ->
+                        isUploading = true
+                        viewModel.uploadImage(context, pickedUri, onSuccess = { url ->
+                            imageUrl = url
+                            isUploading = false
+                            android.widget.Toast.makeText(context, "Cover photo attached successfully", android.widget.Toast.LENGTH_SHORT).show()
+                        }, onError = { err ->
+                            try {
+                                val savedLocal = com.example.util.ImageStorageHelper.saveImageLocally(context, pickedUri)
+                                imageUrl = savedLocal
+                            } catch (_: Throwable) {
+                                imageUrl = pickedUri.toString()
+                            }
+                            isUploading = false
+                            android.widget.Toast.makeText(context, "Photo attached locally", android.widget.Toast.LENGTH_SHORT).show()
+                        })
+                    }
+                }
 
-    // Image URL
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(
-            value = imageUrl,
-            onValueChange = { imageUrl = it },
-            label = { Text("Cover Image URL (or upload from gallery)") },
-            leadingIcon = {
-                Icon(Icons.Default.Image, contentDescription = null, tint = PrimaryIndigo)
-            },
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(12.dp)
-        )
-        Button(
-            onClick = { imagePicker.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-            modifier = Modifier.fillMaxWidth(),
-            enabled = !isUploading
-        ) {
-            if (isUploading) {
-                CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Uploading...")
-            } else {
-                Icon(Icons.Default.Upload, contentDescription = null)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Upload Image from Gallery")
-            }
-        }
-    }
+                // Dedicated Cover Image Card with Live Preview
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Image, contentDescription = null, tint = PrimaryIndigo, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Article Cover Photo", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
+                            }
+                            if (imageUrl.isNotBlank()) {
+                                TextButton(
+                                    onClick = { imageUrl = "" },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                ) {
+                                    Icon(Icons.Default.DeleteOutline, contentDescription = "Clear", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Remove", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
+
+                        // Real-time Preview Area
+                        if (imageUrl.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(170.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color.Black.copy(alpha = 0.05f))
+                            ) {
+                                AsyncImage(
+                                    model = imageUrl,
+                                    contentDescription = "Cover photo preview",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = Color.Black.copy(alpha = 0.65f),
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(8.dp)
+                                ) {
+                                    Text(
+                                        "Cover Preview Ready",
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        Button(
+                            onClick = {
+                                imagePicker.launch(
+                                    androidx.activity.result.PickVisualMediaRequest(
+                                        ActivityResultContracts.PickVisualMedia.ImageOnly
+                                    )
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = !isUploading,
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = PrimaryIndigo)
+                        ) {
+                            if (isUploading) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Processing Image...", fontSize = 13.sp)
+                            } else {
+                                Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(if (imageUrl.isBlank()) "Select from Gallery" else "Change Gallery Photo", fontSize = 13.sp)
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        OutlinedTextField(
+                            value = imageUrl,
+                            onValueChange = { imageUrl = it },
+                            label = { Text("Or Paste Image Web URL", fontSize = 11.sp) },
+                            placeholder = { Text("https://images.unsplash.com/...", fontSize = 11.sp) },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp),
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
 
                 // Category & Location
                 Row(
@@ -435,7 +517,7 @@ fun ArticleEditorDialog(
                         Switch(checked = showComments, onCheckedChange = { showComments = it })
                     }
 
-                    Divider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f))
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -449,7 +531,7 @@ fun ArticleEditorDialog(
                         Switch(checked = showLikes, onCheckedChange = { showLikes = it })
                     }
 
-                    Divider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f))
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -468,43 +550,49 @@ fun ArticleEditorDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    if (title.isNotBlank() && content.isNotBlank()) {
-                        val finalThumb = if (autoYoutubeThumb.isNotBlank()) autoYoutubeThumb else imageUrl
-                        val newObj = article?.copy(
-                            title = title,
-                            summary = summary,
-                            content = content,
-                            category = category,
-                            language = language,
-                            newsType = newsType,
-                            fontFamily = fontFamily,
-                            location = location,
-                            imageUrl = imageUrl,
-                            youtubeUrl = youtubeUrl,
-                            youtubeThumbnailUrl = finalThumb,
-                            isBreaking = isBreaking || newsType == "BREAKING",
-                            showComments = showComments,
-                            showLikes = showLikes,
-                            showViews = showViews
-                        ) ?: NewsArticle(
-                            title = title,
-                            summary = summary,
-                            content = content,
-                            category = category,
-                            language = language,
-                            newsType = newsType,
-                            fontFamily = fontFamily,
-                            location = location,
-                            imageUrl = imageUrl,
-                            youtubeUrl = youtubeUrl,
-                            youtubeThumbnailUrl = finalThumb,
-                            isBreaking = isBreaking || newsType == "BREAKING",
-                            showComments = showComments,
-                            showLikes = showLikes,
-                            showViews = showViews
-                        )
-                        onSave(newObj)
+                    if (title.isBlank()) {
+                        android.widget.Toast.makeText(context, "Please enter a headline title", android.widget.Toast.LENGTH_SHORT).show()
+                        return@Button
                     }
+                    if (content.isBlank()) {
+                        android.widget.Toast.makeText(context, "Please enter article content", android.widget.Toast.LENGTH_SHORT).show()
+                        return@Button
+                    }
+                    val finalThumb = if (autoYoutubeThumb.isNotBlank()) autoYoutubeThumb else imageUrl
+                    val newObj = article?.copy(
+                        title = title,
+                        summary = summary,
+                        content = content,
+                        category = category,
+                        language = language,
+                        newsType = newsType,
+                        fontFamily = fontFamily,
+                        location = location,
+                        imageUrl = imageUrl,
+                        youtubeUrl = youtubeUrl,
+                        youtubeThumbnailUrl = finalThumb,
+                        isBreaking = isBreaking || newsType == "BREAKING",
+                        showComments = showComments,
+                        showLikes = showLikes,
+                        showViews = showViews
+                    ) ?: NewsArticle(
+                        title = title,
+                        summary = summary,
+                        content = content,
+                        category = category,
+                        language = language,
+                        newsType = newsType,
+                        fontFamily = fontFamily,
+                        location = location,
+                        imageUrl = imageUrl,
+                        youtubeUrl = youtubeUrl,
+                        youtubeThumbnailUrl = finalThumb,
+                        isBreaking = isBreaking || newsType == "BREAKING",
+                        showComments = showComments,
+                        showLikes = showLikes,
+                        showViews = showViews
+                    )
+                    onSave(newObj)
                 },
                 modifier = Modifier.testTag("save_article_button"),
                 shape = RoundedCornerShape(12.dp)

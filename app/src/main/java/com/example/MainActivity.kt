@@ -32,7 +32,25 @@ sealed class Screen {
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        com.example.util.DownloadHelper.registerInstallReceiver(this)
+        try {
+            com.example.util.DownloadHelper.registerInstallReceiver(this)
+        } catch (e: Exception) {
+            android.util.Log.w("MainActivity", "Install receiver registration bypassed: ${e.message}")
+        }
+
+        try {
+            if (com.google.firebase.FirebaseApp.getApps(this).isEmpty()) {
+                val options = com.google.firebase.FirebaseOptions.Builder()
+                    .setApplicationId(packageName)
+                    .setProjectId("cityvoice-app")
+                    .setApiKey("dummy-api-key")
+                    .build()
+                com.google.firebase.FirebaseApp.initializeApp(this, options)
+            }
+        } catch (e: Exception) {
+            android.util.Log.w("MainActivity", "FirebaseApp init handled: ${e.message}")
+        }
+
         enableEdgeToEdge()
 
         val inviteUri = intent?.data

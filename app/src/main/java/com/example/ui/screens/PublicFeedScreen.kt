@@ -3,6 +3,7 @@ package com.example.ui.screens
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.util.Log
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.RepeatMode
@@ -115,6 +116,10 @@ fun PublicFeedScreen(
         if (appConfig.updateBroadcastActive && isNewer && dismissedVersion != latestNormal) {
             showAppUpdateModal = true
         }
+    }
+
+    LaunchedEffect(appConfig) {
+        Log.d("CityVoice", "AppConfig Updated: isSuspended=${appConfig.isAppSuspended}, version=${appConfig.latestVersion}")
     }
 
     // 5-Second Hold State Tracking on Brand Logo
@@ -878,7 +883,7 @@ fun PublicFeedScreen(
     }
 
     // Real-Time Firebase In-App Update Dialog
-    if (showAppUpdateModal && !dismissedUpdateSession) {
+    if (showAppUpdateModal && !dismissedUpdateSession && !appConfig.isAppSuspended) {
         AppUpdateDialog(
             appConfig = appConfig,
             onDismiss = {
@@ -890,7 +895,7 @@ fun PublicFeedScreen(
             }
         )
     }
-}
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -973,6 +978,7 @@ fun GoogleNewsLeadHeroCard(
     onClick: () -> Unit
 ) {
     val thumbnail = article.effectiveThumbnail
+    Log.d("CityVoice", "Rendering Card: ${article.title}, Thumbnail: $thumbnail")
 
     Card(
         modifier = Modifier
@@ -993,10 +999,15 @@ fun GoogleNewsLeadHeroCard(
                         .height(210.dp)
                 ) {
                     AsyncImage(
-                        model = thumbnail,
+                        model = coil.request.ImageRequest.Builder(LocalContext.current)
+                            .data(thumbnail)
+                            .crossfade(true)
+                            .build(),
                         contentDescription = article.title,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier.fillMaxSize(),
+                        placeholder = androidx.compose.ui.res.painterResource(android.R.drawable.ic_menu_gallery),
+                        error = androidx.compose.ui.res.painterResource(android.R.drawable.ic_menu_report_image)
                     )
 
                     // Scrim gradient
@@ -1095,7 +1106,7 @@ fun GoogleNewsLeadHeroCard(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                Divider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f), thickness = 0.8.dp)
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f), thickness = 0.8.dp)
 
                 Spacer(modifier = Modifier.height(8.dp))
 
@@ -1183,6 +1194,7 @@ fun GoogleNewsCompactRowCard(
     onClick: () -> Unit
 ) {
     val thumbnail = article.effectiveThumbnail
+    Log.d("CityVoice", "Rendering Card: ${article.title}, Thumbnail: $thumbnail")
 
     Card(
         modifier = Modifier
@@ -1256,10 +1268,15 @@ fun GoogleNewsCompactRowCard(
                             .clip(RoundedCornerShape(14.dp))
                     ) {
                         AsyncImage(
-                            model = thumbnail,
+                            model = coil.request.ImageRequest.Builder(LocalContext.current)
+                                .data(thumbnail)
+                                .crossfade(true)
+                                .build(),
                             contentDescription = article.title,
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier.fillMaxSize(),
+                            placeholder = androidx.compose.ui.res.painterResource(android.R.drawable.ic_menu_gallery),
+                            error = androidx.compose.ui.res.painterResource(android.R.drawable.ic_menu_report_image)
                         )
 
                         if (article.isVideoArticle) {
@@ -1343,6 +1360,7 @@ fun DailyhuntVideoCard(
     onClick: () -> Unit
 ) {
     val thumbnail = article.effectiveThumbnail
+    Log.d("CityVoice", "Rendering Card: ${article.title}, Thumbnail: $thumbnail")
 
     Card(
         modifier = Modifier
@@ -1362,10 +1380,15 @@ fun DailyhuntVideoCard(
                     .height(180.dp)
             ) {
                 AsyncImage(
-                    model = thumbnail,
+                    model = coil.request.ImageRequest.Builder(LocalContext.current)
+                        .data(thumbnail)
+                        .crossfade(true)
+                        .build(),
                     contentDescription = article.title,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier.fillMaxSize(),
+                    placeholder = androidx.compose.ui.res.painterResource(android.R.drawable.ic_menu_gallery),
+                    error = androidx.compose.ui.res.painterResource(android.R.drawable.ic_menu_report_image)
                 )
 
                 // Dark gradient overlay
@@ -1477,7 +1500,7 @@ fun DailyhuntVideoCard(
                                 contentDescription = null,
                                 tint = if (isBookmarked) AccentAmber else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(16.dp)
-                            )
+                              )
                         }
 
                         IconButton(onClick = onShareClick, modifier = Modifier.size(32.dp)) {

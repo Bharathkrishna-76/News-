@@ -28,7 +28,7 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = NewsRepository(application)
     private var reportersJob: Job? = null
 
-    private val _articles = MutableStateFlow<List<NewsArticle>>(emptyList())
+    private val _articles = MutableStateFlow<List<NewsArticle>>(getCuratedDefaultArticles())
     val articles: StateFlow<List<NewsArticle>> = _articles
 
     private val _searchQuery = MutableStateFlow("")
@@ -46,7 +46,7 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
     private val _likedIds = MutableStateFlow<Set<String>>(emptySet())
     val likedIds: StateFlow<Set<String>> = _likedIds
 
-    private val _isLoading = MutableStateFlow(true)
+    private val _isLoading = MutableStateFlow(false)
     val isLoading: StateFlow<Boolean> = _isLoading
 
     private val _errorMessage = MutableStateFlow<String?>(null)
@@ -82,32 +82,36 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
     private var locationListener: android.location.LocationListener? = null
 
     init {
-        viewModelScope.launch {
+        // Non-blocking background initial seed check
+        viewModelScope.launch(Dispatchers.IO) {
             try {
                 repository.seedInitialDataIfNeeded()
             } catch (e: Exception) {
-                // Ignore initial seeding errors
+                // Ignore seeding errors
             }
+        }
 
-            // Observe Articles
-            launch {
-                repository.observeArticles()
-                    .catch { e ->
-                        _errorMessage.value = e.localizedMessage ?: "Failed to load articles"
-                        _isLoading.value = false
-                        if (_articles.value.isEmpty()) {
-                            _articles.value = getCuratedDefaultArticles()
-                        }
+        // Observe Articles in parallel without blocking UI
+        viewModelScope.launch {
+            repository.observeArticles()
+                .catch { e ->
+                    Log.w("NewsViewModel", "Firestore observe offline or error: ${e.message}")
+                    _isLoading.value = false
+                    if (_articles.value.isEmpty()) {
+                        _articles.value = getCuratedDefaultArticles()
                     }
-                    .collect { list ->
-                        if (list.isEmpty()) {
-                            _articles.value = getCuratedDefaultArticles()
-                        } else {
-                            _articles.value = list
-                        }
-                        _isLoading.value = false
+                }
+                .collect { list ->
+                    if (list.isNotEmpty()) {
+                        _articles.value = list
+                    } else if (_articles.value.isEmpty()) {
+                        _articles.value = getCuratedDefaultArticles()
                     }
-            }
+                    _isLoading.value = false
+                }
+        }
+
+        viewModelScope.launch {
 
             // Observe App Config
             launch {
@@ -516,5 +520,110 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
         cleanupLocationListener()
     }
 
-    private fun getCuratedDefaultArticles(): List<NewsArticle> = emptyList()
+    companion object {
+        fun getCuratedDefaultArticles(): List<NewsArticle> = listOf(
+            NewsArticle(
+                id = "seed_1",
+                title = "City Council Approves New Downtown Green Corridor & Smart Transit",
+                summary = "Central Avenue to be transformed into a sustainable pedestrian plaza and smart transit hub.",
+                content = "In a landmark 8-2 vote last night, the City Council approved the master plan for the Downtown Green Corridor. The project will transform four blocks of Central Avenue into a lush pedestrian plaza featuring native flora, smart LED lighting, solar benches, and dedicated bicycle lanes. Construction is slated to begin next spring with completion expected by late 2027.",
+                category = "Local",
+                language = "English",
+                newsType = "BREAKING",
+                fontFamily = "Default",
+                authorName = "Elena Rostova",
+                imageUrl = "https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?q=80&w=1000&auto=format&fit=crop",
+                youtubeUrl = "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                youtubeThumbnailUrl = "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+                location = "Central District",
+                isBreaking = true,
+                viewsCount = 2840L,
+                likesCount = 612L
+            ),
+            NewsArticle(
+                id = "seed_2",
+                title = "ನಗರದ ನೂತನ ಮೆಟ್ರೋ ಮಾರ್ಗ ವಿಸ್ತರಣೆಗೆ ಚಾಲನೆ: ಸಾರಿಗೆ ದಟ್ಟಣೆಗೆ ಮುಕ್ತಿ",
+                summary = "ನಗರದ ಮೆಟ್ರೋ ಎರಡನೇ ಹಂತದ ಹೊಸ ಮಾರ್ಗ ನಿರ್ಮಾಣಕ್ಕೆ ಇಂದು ಶಂಕುಸ್ಥಾಪನೆ ನೆರವೇರಿತು.",
+                content = "ನಗರದ ಪ್ರಮುಖ ಉಪನಗರಗಳನ್ನು ಸಂಪರ್ಕಿಸುವ 18 ಕಿಲೋಮೀಟರ್ ಉದ್ದದ ನೂತನ ಮೆಟ್ರೋ ಎರಡನೇ ಹಂತದ ಕಾಮಗಾರಿಗೆ ಇಂದು ಮುಖ್ಯಮಂತ್ರಿಗಳು ಚಾಲನೆ ನೀಡಿದರು. ಈ ಯೋಜನೆಯಿಂದಾಗಿ ದೈನಂದಿನ 2 ಲಕ್ಷಕ್ಕೂ ಹೆಚ್ಚು ಪ್ರಯಾಣಿಕರಿಗೆ ಅನುಕೂಲವಾಗಲಿದ್ದು, ನಗರದ ಮುಖ್ಯ ರಸ್ತೆಗಳ ಸಂಚಾರ ದಟ್ಟಣೆ ಶೇ 35 ರಷ್ಟು ಕಡಿಮೆಯಾಗುವ ನಿರೀಕ್ಷೆಯಿದೆ.",
+                category = "Local",
+                language = "Kannada",
+                newsType = "FEED",
+                fontFamily = "Anek Kannada",
+                authorName = "ಆನಂದ್ ಕುಮಾರ್",
+                imageUrl = "https://images.unsplash.com/photo-1544620347-c4fd4a3d5957?q=80&w=1000&auto=format&fit=crop",
+                location = "ಬೆಂಗಳೂರು ಕೇಂದ್ರ",
+                isBreaking = false,
+                viewsCount = 3450L,
+                likesCount = 780L
+            ),
+            NewsArticle(
+                id = "seed_3",
+                title = "Watch Special Video Report: Inside the 25th Annual Spring Arts & River Festival",
+                summary = "Full video coverage of the riverside spring festival with exclusive artist interviews.",
+                content = "Watch our comprehensive video documentary on this year's landmark arts and music extravaganza along the waterfront. Over 60 acclaimed jazz ensembles, folk performers, and interactive digital exhibits attracted thousands of local families this weekend.",
+                category = "Culture",
+                language = "English",
+                newsType = "FEED",
+                fontFamily = "Poppins",
+                authorName = "Sophia Chen",
+                imageUrl = "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?q=80&w=1000&auto=format&fit=crop",
+                youtubeUrl = "https://www.youtube.com/watch?v=kJQP7kiw5Fk",
+                youtubeThumbnailUrl = "https://i.ytimg.com/vi/kJQP7kiw5Fk/hqdefault.jpg",
+                location = "Riverside Waterfront",
+                isBreaking = false,
+                viewsCount = 4120L,
+                likesCount = 950L
+            ),
+            NewsArticle(
+                id = "seed_4",
+                title = "నగరంలో ఆధునిక ఐటీ పార్క్ ప్రారంభం: 10,000 కొత్త ఉద్యోగావకాశాలు",
+                summary = "నగరంలో అత్యాధునిక ఇన్నోవేషన్ పార్క్ ప్రారంభం, వేలాది యువతకు కొత్త కొలువులు.",
+                content = "రాష్ట్ర ఐటీ శాఖ ఆధ్వర్యంలో నగర శివారులో నిర్మించిన హైటెక్ ఇన్నోవేషన్ సెంటర్ ను ఈరోజు ఘనంగా ప్రారంభించారు. ప్రముఖ గ్లోబల్ టెక్ సంస్థలు ఇందులో తమ కార్యాలయాలను ఏర్పాటు చేస్తున్నట్లు ప్రకటించాయి. రానున్న రెండేళ్లలో దాదాపు పదివేల మంది స్థానిక యువతకు ఉపాధి లభించనుంది.",
+                category = "Tech",
+                language = "Telugu",
+                newsType = "FEED",
+                fontFamily = "Default",
+                authorName = "రమేష్ వర్మ",
+                imageUrl = "https://images.unsplash.com/photo-1519389950473-47ba0277781c?q=80&w=1000&auto=format&fit=crop",
+                location = "హైటెక్ డిస్ట్రిక్ట్",
+                isBreaking = false,
+                viewsCount = 1890L,
+                likesCount = 410L
+            ),
+            NewsArticle(
+                id = "seed_5",
+                title = "स्मार्ट सिटी मिशन के तहत शहर के 20 चौराहों पर लगे नए सौर ऊर्जा सिग्नल",
+                summary = "शहर के प्रमुख चौराहों पर सौर ऊर्जा से संचालित हाईटेक ट्रैफिक लाइटें शुरू।",
+                content = "शहर के यातायात को पर्यावरण अनुकूल और सुचारू बनाने के लिए नगर निगम ने 20 प्रमुख चौराहों पर आधुनिक सोलर पावर्ड ट्रैफिक सिग्नल्स स्थापित किए हैं। यह प्रणाली पावर कट के दौरान भी 24 घंटे निरंतर कार्य करेगी और आपातकालीन वाहनों को तुरंत ग्रीन कॉरिडोर प्रदान करेगी।",
+                category = "Weather",
+                language = "Hindi",
+                newsType = "FEED",
+                fontFamily = "Default",
+                authorName = "विकास शर्मा",
+                imageUrl = "https://images.unsplash.com/photo-1517732306149-e8f829eb588a?q=80&w=1000&auto=format&fit=crop",
+                location = "सेंट्रल स्क्वेयर",
+                isBreaking = false,
+                viewsCount = 2310L,
+                likesCount = 520L
+            ),
+            NewsArticle(
+                id = "seed_6",
+                title = "Deep Space Observatory Captures High-Resolution Images of Distant Nebula",
+                summary = "Astronomers release unprecedented imagery of stellar nursery 4,000 light-years away.",
+                content = "The international scientific consortium operating the New Horizon Deep Space Observatory today released breathtaking high-resolution imagery of the Eagle Nebula core. The images reveal brand-new proto-planetary disks forming in cosmic dust clouds.",
+                category = "Tech",
+                language = "English",
+                newsType = "FEED",
+                fontFamily = "Playfair",
+                authorName = "David Marcus",
+                imageUrl = "https://images.unsplash.com/photo-1451187580459-43490279c0fa?q=80&w=1000&auto=format&fit=crop",
+                youtubeUrl = "https://www.youtube.com/watch?v=L_LUpnjgPso",
+                youtubeThumbnailUrl = "https://i.ytimg.com/vi/L_LUpnjgPso/hqdefault.jpg",
+                location = "Space Observatory",
+                isBreaking = false,
+                viewsCount = 5230L,
+                likesCount = 1240L
+            )
+        )
+    }
 }

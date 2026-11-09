@@ -902,6 +902,16 @@ fun PublicFeedScreen(
 // 🌟 Google News & Dailyhunt Premium Components
 // ---------------------------------------------------------------------------
 
+fun buildImageRequest(context: Context, data: Any?): coil.request.ImageRequest {
+    return coil.request.ImageRequest.Builder(context)
+        .data(data)
+        .crossfade(true)
+        .setHeader("User-Agent", "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36")
+        .diskCachePolicy(coil.request.CachePolicy.ENABLED)
+        .memoryCachePolicy(coil.request.CachePolicy.ENABLED)
+        .build()
+}
+
 @Composable
 fun GoogleNewsSearchBar(
     query: String,
@@ -999,15 +1009,10 @@ fun GoogleNewsLeadHeroCard(
                         .height(210.dp)
                 ) {
                     AsyncImage(
-                        model = coil.request.ImageRequest.Builder(LocalContext.current)
-                            .data(thumbnail)
-                            .crossfade(true)
-                            .build(),
+                        model = buildImageRequest(LocalContext.current, thumbnail),
                         contentDescription = article.title,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                        placeholder = androidx.compose.ui.res.painterResource(android.R.drawable.ic_menu_gallery),
-                        error = androidx.compose.ui.res.painterResource(android.R.drawable.ic_menu_report_image)
+                        modifier = Modifier.fillMaxSize()
                     )
 
                     // Scrim gradient
@@ -1268,15 +1273,10 @@ fun GoogleNewsCompactRowCard(
                             .clip(RoundedCornerShape(14.dp))
                     ) {
                         AsyncImage(
-                            model = coil.request.ImageRequest.Builder(LocalContext.current)
-                                .data(thumbnail)
-                                .crossfade(true)
-                                .build(),
+                            model = buildImageRequest(LocalContext.current, thumbnail),
                             contentDescription = article.title,
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                            placeholder = androidx.compose.ui.res.painterResource(android.R.drawable.ic_menu_gallery),
-                            error = androidx.compose.ui.res.painterResource(android.R.drawable.ic_menu_report_image)
+                            modifier = Modifier.fillMaxSize()
                         )
 
                         if (article.isVideoArticle) {
@@ -1380,15 +1380,10 @@ fun DailyhuntVideoCard(
                     .height(180.dp)
             ) {
                 AsyncImage(
-                    model = coil.request.ImageRequest.Builder(LocalContext.current)
-                        .data(thumbnail)
-                        .crossfade(true)
-                        .build(),
+                    model = buildImageRequest(LocalContext.current, thumbnail),
                     contentDescription = article.title,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                    placeholder = androidx.compose.ui.res.painterResource(android.R.drawable.ic_menu_gallery),
-                    error = androidx.compose.ui.res.painterResource(android.R.drawable.ic_menu_report_image)
+                    modifier = Modifier.fillMaxSize()
                 )
 
                 // Dark gradient overlay

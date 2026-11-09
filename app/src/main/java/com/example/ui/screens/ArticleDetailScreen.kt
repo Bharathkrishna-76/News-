@@ -142,7 +142,13 @@ fun ArticleDetailScreen(
                             .clip(RoundedCornerShape(24.dp))
                     ) {
                         AsyncImage(
-                            model = thumbnail,
+                            model = coil.request.ImageRequest.Builder(LocalContext.current)
+                                .data(thumbnail)
+                                .crossfade(true)
+                                .setHeader("User-Agent", "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36")
+                                .diskCachePolicy(coil.request.CachePolicy.ENABLED)
+                                .memoryCachePolicy(coil.request.CachePolicy.ENABLED)
+                                .build(),
                             contentDescription = article.title,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()

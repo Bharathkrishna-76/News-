@@ -33,12 +33,14 @@ data class NewsArticle(
 
     val effectiveThumbnail: String
         get() {
-            if (youtubeThumbnailUrl.isNotBlank()) return youtubeThumbnailUrl
+            if (youtubeThumbnailUrl.isNotBlank()) {
+                return youtubeThumbnailUrl.replace("img.youtube.com", "i.ytimg.com")
+            }
             if (youtubeUrl.isNotBlank()) {
                 val extracted = extractYouTubeThumbnail(youtubeUrl)
                 if (extracted.isNotBlank()) return extracted
             }
-            return imageUrl
+            return if (imageUrl.isNotBlank()) imageUrl else "https://images.unsplash.com/photo-1504711434969-e33886168f5c?q=80&w=1000&auto=format&fit=crop"
         }
 
     val isVideoArticle: Boolean
@@ -54,7 +56,7 @@ data class NewsArticle(
 
         fun extractYouTubeThumbnail(url: String): String {
             val videoId = extractYouTubeId(url)
-            return if (videoId != null) "https://img.youtube.com/vi/$videoId/hqdefault.jpg" else ""
+            return if (videoId != null) "https://i.ytimg.com/vi/$videoId/hqdefault.jpg" else ""
         }
     }
 }

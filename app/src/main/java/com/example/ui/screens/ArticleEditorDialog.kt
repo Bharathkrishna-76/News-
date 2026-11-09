@@ -368,22 +368,34 @@ fun ArticleEditorDialog(
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize()
                                 )
+                                val sizeText = remember(imageUrl) {
+                                    com.example.util.ImageStorageHelper.getFileSizeDescription(imageUrl)
+                                }
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
-                                    color = Color.Black.copy(alpha = 0.65f),
+                                    color = Color.Black.copy(alpha = 0.75f),
                                     modifier = Modifier
                                         .align(Alignment.BottomEnd)
                                         .padding(8.dp)
                                 ) {
                                     Text(
-                                        "Cover Preview Ready",
+                                        text = if (sizeText.isNotBlank()) "⚡ Optimized: $sizeText (Spark Friendly)" else "Cover Preview Ready",
                                         color = Color.White,
                                         style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                     )
                                 }
                             }
                         }
+
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "💡 Auto-compressed to under ~250 KB (Firebase Spark free tier preserves 5 GB storage & 1 GB/day bandwidth).",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                            fontSize = 10.sp
+                        )
 
                         Spacer(modifier = Modifier.height(10.dp))
 

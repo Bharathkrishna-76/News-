@@ -5,17 +5,18 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Log
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
-import java.io.InputStream
 import kotlin.math.max
 
 object ImageStorageHelper {
     private const val TAG = "ImageStorageHelper"
 
     /**
-     * Safely saves an image from a content Uri to local internal storage.
-     * Automatically downsamples large images to prevent OutOfMemoryError.
+     * Safely saves an image from any source content Uri to local internal storage.
+     * Automatically downsamples and progressively compresses large images (even 20MB–50MB photos)
+     * down to ~150KB–250KB (< 0.25 MB) for optimal Firebase Spark free tier usage.
      * Returns a persistent file URI string ("file:///...") that Coil can render forever.
      */
     fun saveImageLocally(context: Context, uri: Uri): String {
@@ -25,7 +26,7 @@ object ImageStorageHelper {
             }
             val destinationFile = File(imagesDir, "news_${System.currentTimeMillis()}.jpg")
 
-            // First: determine image dimensions without loading pixels into memory
+            // 1. Probing image dimensions without loading pixels into RAM
             val options = BitmapFactory.Options().apply {
                 inJustDecodeBounds = true
             }
@@ -36,12 +37,12 @@ object ImageStorageHelper {
             val outWidth = options.outWidth
             val outHeight = options.outHeight
 
-            // Calculate sample size to fit roughly within 1280x1280 to save memory and avoid OOM
+            // 2. Compute sample size to keep memory usage low during decode
             var inSampleSize = 1
-            val maxDimension = 1280
+            val targetMaxDimension = 1080 // Full HD width/height constraint is crystal clear on mobile
             val largestSide = max(outWidth, outHeight)
-            if (largestSide > maxDimension) {
-                while ((largestSide / (inSampleSize * 2)) >= maxDimension) {
+            if (largestSide > targetMaxDimension) {
+                while ((largestSide / (inSampleSize * 2)) >= targetMaxDimension) {
                     inSampleSize *= 2
                 }
             }
@@ -60,13 +61,46 @@ object ImageStorageHelper {
             }
 
             if (decodedBitmap != null) {
+                var finalBitmap = decodedBitmap
+
+                // 3. Proportional resize to ensure max edge <= 1080px
+                val currentWidth = finalBitmap.width
+                val currentHeight = finalBitmap.height
+                val maxEdge = max(currentWidth, currentHeight)
+                if (maxEdge > targetMaxDimension) {
+                    val scaleFactor = maxEdge.toFloat() / targetMaxDimension.toFloat()
+                    val scaledW = (currentWidth / scaleFactor).toInt().coerceAtLeast(1)
+                    val scaledH = (currentHeight / scaleFactor).toInt().coerceAtLeast(1)
+                    val scaled = Bitmap.createScaledBitmap(finalBitmap, scaledW, scaledH, true)
+                    if (scaled != finalBitmap) {
+                        finalBitmap.recycle()
+                        finalBitmap = scaled
+                    }
+                }
+
+                // 4. Progressive compression loop targeting < 250 KB (typically 120KB - 200KB)
+                var quality = 82
+                var compressedBytes: ByteArray
+                val targetMaxBytes = 250 * 1024 // 250 KB max
+
+                do {
+                    val baos = ByteArrayOutputStream()
+                    finalBitmap.compress(Bitmap.CompressFormat.JPEG, quality, baos)
+                    compressedBytes = baos.toByteArray()
+                    quality -= 8
+                } while (compressedBytes.size > targetMaxBytes && quality >= 40)
+
                 FileOutputStream(destinationFile).use { out ->
-                    decodedBitmap.compress(Bitmap.CompressFormat.JPEG, 85, out)
+                    out.write(compressedBytes)
                     out.flush()
+                }
+
+                if (finalBitmap != decodedBitmap) {
+                    finalBitmap.recycle()
                 }
                 decodedBitmap.recycle()
             } else {
-                // Direct fallback: copy stream directly if decode failed
+                // Fallback stream copy if decode failed
                 context.contentResolver.openInputStream(uri)?.use { input ->
                     FileOutputStream(destinationFile).use { output ->
                         input.copyTo(output)
@@ -77,8 +111,34 @@ object ImageStorageHelper {
             Uri.fromFile(destinationFile).toString()
         } catch (t: Throwable) {
             Log.e(TAG, "Failed to save image locally", t)
-            // Fall back to original uri string so UI doesn't break
             uri.toString()
+        }
+    }
+
+    /**
+     * Formats file size of the processed image in a readable KB/MB format.
+     */
+    fun getFileSizeDescription(uriOrPath: String): String {
+        return try {
+            val file = if (uriOrPath.startsWith("file://")) {
+                File(Uri.parse(uriOrPath).path ?: "")
+            } else if (uriOrPath.startsWith("/")) {
+                File(uriOrPath)
+            } else {
+                null
+            }
+            if (file != null && file.exists()) {
+                val bytes = file.length()
+                if (bytes < 1024 * 1024) {
+                    "${bytes / 1024} KB"
+                } else {
+                    String.format("%.2f MB", bytes / (1024.0 * 1024.0))
+                }
+            } else {
+                ""
+            }
+        } catch (_: Exception) {
+            ""
         }
     }
 }

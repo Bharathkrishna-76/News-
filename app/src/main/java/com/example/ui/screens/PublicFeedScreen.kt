@@ -47,8 +47,11 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.model.AppConfig
 import com.example.model.NewsArticle
+import com.example.model.UserProfile
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.NewsViewModel
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -82,9 +85,34 @@ fun PublicFeedScreen(
     val likedIds by viewModel.likedIds.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
     val appConfig by viewModel.appConfig.collectAsState()
-    val themeMode by viewModel.themeMode.collectAsState()
+    
+    val currentUserProfile by viewModel.currentUserProfile.collectAsState()
+    val currentUser = Firebase.auth.currentUser
+    val isProfileIncomplete = currentUser != null && (
+        currentUserProfile == null ||
+        currentUserProfile?.displayName.isNullOrBlank() ||
+        currentUserProfile?.city.isNullOrBlank() ||
+        currentUserProfile?.district.isNullOrBlank() ||
+        currentUserProfile?.phoneNumber.isNullOrBlank()
+    )
 
-    var activeNavTab by remember { mutableStateOf(FeedNavigationTab.HEADLINES) }
+    if (isProfileIncomplete && currentUser != null) {
+        UserProfileSetupDialog(
+            userProfile = currentUserProfile ?: UserProfile(id = currentUser.uid, email = currentUser.email ?: "", displayName = currentUser.displayName ?: ""),
+            onSaveProfile = { updatedProfile ->
+                viewModel.updateUserProfile(
+                    updatedProfile,
+                    onSuccess = {
+                        android.widget.Toast.makeText(context, "Profile saved successfully!", android.widget.Toast.LENGTH_SHORT).show()
+                    },
+                    onError = { err ->
+                        android.widget.Toast.makeText(context, err, android.widget.Toast.LENGTH_LONG).show()
+                    }
+                )
+            }
+        )
+    }
+
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showSecretPinDialog by remember { mutableStateOf(false) }
     var dismissedUpdateSession by remember { mutableStateOf(false) }
@@ -109,6 +137,9 @@ fun PublicFeedScreen(
     val currentAppVersion = com.example.BuildConfig.VERSION_NAME
     val prefs = remember { context.getSharedPreferences("cityvoice_prefs", android.content.Context.MODE_PRIVATE) }
     var dismissedVersion by remember { mutableStateOf(prefs.getString("dismissed_version", "") ?: "") }
+    
+    var activeNavTab by remember { mutableStateOf(FeedNavigationTab.HEADLINES) }
+    val themeMode by viewModel.themeMode.collectAsState()
 
     LaunchedEffect(appConfig.updateBroadcastActive, appConfig.latestVersion, appConfig.isAppSuspended) {
         val latestNormal = normalizeVersion(appConfig.latestVersion)
@@ -600,10 +631,11 @@ fun PublicFeedScreen(
             Column(modifier = Modifier.fillMaxSize()) {
                     // Right-to-Left Live Flash / Scrolling Ticker (Shown across tabs or headlines)
                     val tickerArticles = articles.filter { it.isBreaking || it.newsType == "SCROLLING_TICKER" || it.newsType == "BREAKING" }
-                if (tickerArticles.isNotEmpty() && activeNavTab != FeedNavigationTab.SAVED) {
+                if ((tickerArticles.isNotEmpty() || appConfig.scrollingMarqueeText.isNotBlank()) && activeNavTab != FeedNavigationTab.SAVED) {
                     Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
                         ScrollingNewsMarquee(
                             articles = tickerArticles,
+                            customMarqueeText = appConfig.scrollingMarqueeText,
                             onArticleClick = onArticleClick
                         )
                     }
@@ -1594,7 +1626,9 @@ fun AppSuspendedView(
                         fontWeight = FontWeight.Bold
                     )
                 }
+                }
             }
         }
-    }
+
 }
+

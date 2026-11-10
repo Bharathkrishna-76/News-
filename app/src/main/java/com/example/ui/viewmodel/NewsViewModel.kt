@@ -166,12 +166,18 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
         _bookmarkedIds.value = current
     }
 
-    fun toggleLike(articleId: String) {
+    fun toggleLike(articleId: String, articleTitle: String = "News Article") {
         val current = _likedIds.value.toMutableSet()
         if (current.contains(articleId)) {
             current.remove(articleId)
         } else {
             current.add(articleId)
+            viewModelScope.launch {
+                try {
+                    val userName = _currentUserProfile.value?.displayName.takeIf { !it.isNullOrBlank() } ?: "Local Reader"
+                    repository.addComment(articleId, articleTitle, "❤️ Liked this report", userName)
+                } catch (_: Exception) {}
+            }
         }
         _likedIds.value = current
     }
@@ -307,6 +313,18 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
                         isActive = true
                     )
                 }
+            }
+        }
+    }
+
+    fun updateUserProfile(profile: UserProfile, onSuccess: () -> Unit, onError: (String) -> Unit) {
+        viewModelScope.launch {
+            try {
+                repository.updateUserProfile(profile)
+                _currentUserProfile.value = profile
+                onSuccess()
+            } catch (e: Exception) {
+                onError(e.localizedMessage ?: "Failed to update profile")
             }
         }
     }

@@ -19,6 +19,8 @@ data class UserProfile(
     val status: String = "ACTIVE", // "ACTIVE", "INVITED", "PENDING"
     val invitedBy: String = "",
     val phoneNumber: String = "",
+    val city: String = "",
+    val district: String = "",
     val licenseDays: Int = 30, // Default 30-day license
     val licenseExpiresAtMillis: Long = 0L, // 0 means unexpired / perpetual until set, or computed upon activation
     val inviteToken: String = "", // Unique token generated for each invitation

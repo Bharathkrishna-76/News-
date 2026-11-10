@@ -41,10 +41,11 @@ import java.util.Locale
 @Composable
 fun ScrollingNewsMarquee(
     articles: List<NewsArticle>,
+    customMarqueeText: String = "",
     onArticleClick: (NewsArticle) -> Unit
 ) {
     val tickerItems = articles.filter { it.isBreaking || it.newsType == "SCROLLING_TICKER" || it.newsType == "BREAKING" }
-    if (tickerItems.isEmpty()) return
+    if (tickerItems.isEmpty() && customMarqueeText.isBlank()) return
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -97,6 +98,28 @@ fun ScrollingNewsMarquee(
                 horizontalArrangement = Arrangement.spacedBy(24.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                if (customMarqueeText.isNotBlank()) {
+                    Row(
+                        modifier = Modifier.padding(vertical = 4.dp, horizontal = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Campaign,
+                            contentDescription = null,
+                            tint = PrimaryIndigo,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = customMarqueeText,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+
                 tickerItems.forEach { article ->
                     Row(
                         modifier = Modifier

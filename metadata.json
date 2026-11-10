@@ -1,5 +1,5 @@
 {
-  "name": "CityVoice",
+  "name": "MoodalaKirana",
   "description": "Local news sharing platform",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

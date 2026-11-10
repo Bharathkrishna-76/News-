@@ -2,6 +2,8 @@ package com.example.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -43,6 +45,7 @@ import com.example.ui.theme.*
 import com.example.ui.viewmodel.NewsViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -55,6 +58,7 @@ fun AdminReportsScreen(
     onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val clipboardManager = LocalClipboardManager.current
     val articles by viewModel.articles.collectAsState()
     val reporters by viewModel.reportersList.collectAsState()
@@ -180,7 +184,7 @@ fun AdminReportsScreen(
                         Column {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    text = if (isAdmin) "Administrator Portal" else "Reporter Studio",
+                                    text = if (isAdmin) "${appConfig.appName} Portal" else "${appConfig.appName} Studio",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -443,6 +447,19 @@ fun AdminReportsScreen(
                             )
                             3 -> AdminAppConfigTab(
                                 appConfig = appConfig,
+                                onUploadImage = { uri, onUploaded ->
+                                    viewModel.uploadImage(
+                                        context,
+                                        uri,
+                                        onSuccess = { uploadedUrl ->
+                                            onUploaded(uploadedUrl)
+                                            snackbarMessage = "Logo image uploaded to Firebase!"
+                                        },
+                                        onError = { err ->
+                                            snackbarMessage = "Logo upload error: $err"
+                                        }
+                                    )
+                                },
                                 onSaveConfig = { updatedConfig ->
                                     viewModel.updateAppConfig(
                                         updatedConfig,
@@ -530,7 +547,11 @@ fun AdminReportsScreen(
                     newArticle,
                     onSuccess = {
                         showAddDialog = false
-                        snackbarMessage = "Report published successfully!"
+                        snackbarMessage = "📰 Report Published Successfully! Broadcasted to all readers."
+                        android.widget.Toast.makeText(context, "Report Published Successfully!", android.widget.Toast.LENGTH_LONG).show()
+                        try {
+                            showLoginNotification(context, "News Published", "Your report '${newArticle.title}' is now live on ${appConfig.appName}.")
+                        } catch (_: Exception) {}
                     },
                     onError = { err -> snackbarMessage = err }
                 )
@@ -548,7 +569,11 @@ fun AdminReportsScreen(
                     updated,
                     onSuccess = {
                         editingArticle = null
-                        snackbarMessage = "Report updated successfully!"
+                        snackbarMessage = "📝 Report Updated Successfully!"
+                        android.widget.Toast.makeText(context, "Report Updated Successfully!", android.widget.Toast.LENGTH_LONG).show()
+                        try {
+                            showLoginNotification(context, "News Updated", "Your report '${updated.title}' has been updated.")
+                        } catch (_: Exception) {}
                     },
                     onError = { err -> snackbarMessage = err }
                 )
@@ -1685,36 +1710,91 @@ private fun StatusChip(reporter: UserProfile) {
 @Composable
 fun AdminAppConfigTab(
     appConfig: AppConfig,
+    onUploadImage: ((Uri, (String) -> Unit) -> Unit)? = null,
     onSaveConfig: (AppConfig) -> Unit
 ) {
-    var appName by remember { mutableStateOf(appConfig.appName) }
-    var tagline by remember { mutableStateOf(appConfig.tagline) }
-    var aboutText by remember { mutableStateOf(appConfig.aboutText) }
-    var helpEmail by remember { mutableStateOf(appConfig.helpContactEmail) }
-    var helpPhone by remember { mutableStateOf(appConfig.helpContactPhone) }
-    var helplineAddress by remember { mutableStateOf(appConfig.helplineAddress) }
-    var secretPin by remember { mutableStateOf(appConfig.secretPin) }
-    var appVersion by remember { mutableStateOf(appConfig.appVersion) }
-    var customLogoUrl by remember { mutableStateOf(appConfig.customLogoUrl) }
-    var defaultFontFamily by remember { mutableStateOf(appConfig.defaultFontFamily) }
-    var scrollingMarqueeText by remember { mutableStateOf(appConfig.scrollingMarqueeText) }
-    var latestVersion by remember { mutableStateOf(appConfig.latestVersion) }
-    var updateTitle by remember { mutableStateOf(appConfig.updateTitle) }
-    var updateNotes by remember { mutableStateOf(appConfig.updateNotes) }
-    var updateApkUrl by remember { mutableStateOf(appConfig.updateApkUrl) }
-    var isUpdateForce by remember { mutableStateOf(appConfig.isUpdateForce) }
-    var updateBroadcastActive by remember { mutableStateOf(appConfig.updateBroadcastActive) }
-    var isAppSuspended by remember { mutableStateOf(appConfig.isAppSuspended) }
-    var suspensionMessage by remember { mutableStateOf(appConfig.suspensionMessage) }
+    var appName by remember(appConfig.appName) { mutableStateOf(appConfig.appName) }
+    var tagline by remember(appConfig.tagline) { mutableStateOf(appConfig.tagline) }
+    var aboutText by remember(appConfig.aboutText) { mutableStateOf(appConfig.aboutText) }
+    var helpEmail by remember(appConfig.helpContactEmail) { mutableStateOf(appConfig.helpContactEmail) }
+    var helpPhone by remember(appConfig.helpContactPhone) { mutableStateOf(appConfig.helpContactPhone) }
+    var helplineAddress by remember(appConfig.helplineAddress) { mutableStateOf(appConfig.helplineAddress) }
+    var secretPin by remember(appConfig.secretPin) { mutableStateOf(appConfig.secretPin) }
+    var appVersion by remember(appConfig.appVersion) { mutableStateOf(appConfig.appVersion) }
+    var customLogoUrl by remember(appConfig.customLogoUrl) { mutableStateOf(appConfig.customLogoUrl) }
+    var defaultFontFamily by remember(appConfig.defaultFontFamily) { mutableStateOf(appConfig.defaultFontFamily) }
+    var scrollingMarqueeText by remember(appConfig.scrollingMarqueeText) { mutableStateOf(appConfig.scrollingMarqueeText) }
+    var latestVersion by remember(appConfig.latestVersion) { mutableStateOf(appConfig.latestVersion) }
+    var updateTitle by remember(appConfig.updateTitle) { mutableStateOf(appConfig.updateTitle) }
+    var updateNotes by remember(appConfig.updateNotes) { mutableStateOf(appConfig.updateNotes) }
+    var updateApkUrl by remember(appConfig.updateApkUrl) { mutableStateOf(appConfig.updateApkUrl) }
+    var isUpdateForce by remember(appConfig.isUpdateForce) { mutableStateOf(appConfig.isUpdateForce) }
+    var updateBroadcastActive by remember(appConfig.updateBroadcastActive) { mutableStateOf(appConfig.updateBroadcastActive) }
+    var isAppSuspended by remember(appConfig.isAppSuspended) { mutableStateOf(appConfig.isAppSuspended) }
+    var suspensionMessage by remember(appConfig.suspensionMessage) { mutableStateOf(appConfig.suspensionMessage) }
 
-    LaunchedEffect(appConfig.isAppSuspended) {
-        isAppSuspended = appConfig.isAppSuspended
+    var isUploadingLogo by remember { mutableStateOf(false) }
+
+    val logoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null && onUploadImage != null) {
+            isUploadingLogo = true
+            onUploadImage(uri) { uploadedUrl ->
+                customLogoUrl = uploadedUrl
+                isUploadingLogo = false
+            }
+        }
     }
-    LaunchedEffect(appConfig.suspensionMessage) {
+
+    LaunchedEffect(appConfig) {
+        appName = appConfig.appName
+        tagline = appConfig.tagline
+        aboutText = appConfig.aboutText
+        helpEmail = appConfig.helpContactEmail
+        helpPhone = appConfig.helpContactPhone
+        helplineAddress = appConfig.helplineAddress
+        secretPin = appConfig.secretPin
+        appVersion = appConfig.appVersion
+        customLogoUrl = appConfig.customLogoUrl
+        defaultFontFamily = appConfig.defaultFontFamily
+        scrollingMarqueeText = appConfig.scrollingMarqueeText
+        latestVersion = appConfig.latestVersion
+        updateTitle = appConfig.updateTitle
+        updateNotes = appConfig.updateNotes
+        updateApkUrl = appConfig.updateApkUrl
+        isUpdateForce = appConfig.isUpdateForce
+        updateBroadcastActive = appConfig.updateBroadcastActive
+        isAppSuspended = appConfig.isAppSuspended
         suspensionMessage = appConfig.suspensionMessage
     }
 
     val fontsList = listOf("Default", "Kannada", "Anek Kannada", "Noto Serif Kannada", "Hubballi", "Baloo", "Poppins", "Playfair", "Roboto Mono", "Serif", "Monospace", "Cursive")
+
+    fun triggerSave() {
+        val updated = appConfig.copy(
+            appName = appName,
+            tagline = tagline,
+            aboutText = aboutText,
+            helpContactEmail = helpEmail,
+            helpContactPhone = helpPhone,
+            helplineAddress = helplineAddress,
+            secretPin = secretPin,
+            appVersion = appVersion,
+            customLogoUrl = customLogoUrl,
+            defaultFontFamily = defaultFontFamily,
+            scrollingMarqueeText = scrollingMarqueeText,
+            latestVersion = latestVersion,
+            updateTitle = updateTitle,
+            updateNotes = updateNotes,
+            updateApkUrl = updateApkUrl,
+            isUpdateForce = isUpdateForce,
+            updateBroadcastActive = updateBroadcastActive,
+            isAppSuspended = isAppSuspended,
+            suspensionMessage = suspensionMessage
+        )
+        onSaveConfig(updated)
+    }
 
     Column(
         modifier = Modifier
@@ -1723,79 +1803,141 @@ fun AdminAppConfigTab(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Text(
-            text = "🎨 Brand Kit & Newsroom Configuration",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold
-        )
-        Text(
-            text = "Customize app icon branding, default typography fonts, marquee ticker message, and gateway PIN",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        // Header & Sticky Save Button
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "🎨 Brand Kit & Configuration",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Upload local app logo, set app name, typography, ticker text & maintenance settings",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Spacer(modifier = Modifier.width(8.dp))
+
+            Button(
+                onClick = { triggerSave() },
+                colors = ButtonDefaults.buttonColors(containerColor = PrimaryIndigo),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.height(44.dp)
+            ) {
+                Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Save", fontWeight = FontWeight.Bold)
+            }
+        }
+
+        Spacer(modifier = Modifier.height(4.dp))
 
         OutlinedTextField(
             value = appName,
             onValueChange = { appName = it },
             label = { Text("App Name (Branding)") },
+            placeholder = { Text("Enter app title e.g. MoodalaKirana") },
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(12.dp)
+            shape = RoundedCornerShape(12.dp),
+            singleLine = true
         )
 
-        OutlinedTextField(
-            value = customLogoUrl,
-            onValueChange = { customLogoUrl = it },
-            label = { Text("Custom 10-Second Secret Logo URL (Brand Kit Icon)") },
-            placeholder = { Text("https://...") },
-            supportingText = { Text("This logo is shown in the top header and held for 10 seconds to access the secret gateway.") },
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(12.dp)
-        )
-
-        // Logo Presets and Live Preview
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        // Local Logo Upload & Preview Card
+        Card(
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)),
+            modifier = Modifier.fillMaxWidth()
         ) {
-            Surface(
-                modifier = Modifier.size(54.dp),
-                shape = RoundedCornerShape(14.dp),
-                color = PrimaryIndigo,
-                shadowElevation = 3.dp
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    if (customLogoUrl.isNotBlank()) {
-                        AsyncImage(
-                            model = customLogoUrl,
-                            contentDescription = "Preview",
-                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    } else {
-                        Icon(Icons.Default.Campaign, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("App Header & Gateway Logo Icon", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(
+                        modifier = Modifier.size(60.dp),
+                        shape = RoundedCornerShape(16.dp),
+                        color = PrimaryIndigo,
+                        shadowElevation = 3.dp
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            if (customLogoUrl.isNotBlank()) {
+                                AsyncImage(
+                                    model = customLogoUrl,
+                                    contentDescription = "Logo Preview",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Icon(Icons.Default.Campaign, contentDescription = null, tint = Color.White, modifier = Modifier.size(30.dp))
+                            }
+                        }
+                    }
+
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Button(
+                            onClick = { logoPickerLauncher.launch("image/*") },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = PrimaryIndigo),
+                            enabled = !isUploadingLogo,
+                            modifier = Modifier.fillMaxWidth().height(42.dp)
+                        ) {
+                            if (isUploadingLogo) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Uploading Logo...", fontSize = 12.sp)
+                            } else {
+                                Icon(Icons.Default.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Choose & Upload Local Logo", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            }
+                        }
+
+                        if (customLogoUrl.isNotBlank()) {
+                            OutlinedButton(
+                                onClick = { customLogoUrl = "" },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth().height(36.dp)
+                            ) {
+                                Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(14.dp), tint = Color.Red)
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Reset to Default Icon", fontSize = 11.sp, color = Color.Red)
+                            }
+                        }
                     }
                 }
-            }
 
-            Column(modifier = Modifier.weight(1f)) {
-                Text("Select Quick Icon Preset:", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.padding(top = 4.dp).horizontalScroll(rememberScrollState())
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val presets = listOf(
-                        "News Hub" to "https://images.unsplash.com/photo-1585829365295-ab7cd400c167?w=120&auto=format&fit=crop&q=80",
-                        "Metro Press" to "https://images.unsplash.com/photo-1504711434969-e33886168f5c?w=120&auto=format&fit=crop&q=80",
-                        "Golden Mic" to "https://images.unsplash.com/photo-1590602847861-f357a9332bbc?w=120&auto=format&fit=crop&q=80",
-                        "Clear (Default)" to ""
-                    )
-                    presets.forEach { (name, url) ->
-                        FilterChip(
-                            selected = customLogoUrl == url,
-                            onClick = { customLogoUrl = url },
-                            label = { Text(name, fontSize = 11.sp) }
+                    Text("Or Select Preset:", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.horizontalScroll(rememberScrollState())
+                    ) {
+                        val presets = listOf(
+                            "News Hub" to "https://images.unsplash.com/photo-1585829365295-ab7cd400c167?w=120&auto=format&fit=crop&q=80",
+                            "Metro Press" to "https://images.unsplash.com/photo-1504711434969-e33886168f5c?w=120&auto=format&fit=crop&q=80",
+                            "Golden Mic" to "https://images.unsplash.com/photo-1590602847861-f357a9332bbc?w=120&auto=format&fit=crop&q=80"
                         )
+                        presets.forEach { (name, url) ->
+                            FilterChip(
+                                selected = customLogoUrl == url,
+                                onClick = { customLogoUrl = url },
+                                label = { Text(name, fontSize = 11.sp) }
+                            )
+                        }
                     }
                 }
             }

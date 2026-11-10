@@ -67,7 +67,7 @@ fun AdminReportsScreen(
     val currentUserProfile by viewModel.currentUserProfile.collectAsState()
     val currentUser = Firebase.auth.currentUser
 
-    val defaultAppLink = "https://drive.usercontent.google.com/download?id=1TMXOx9e-Q7UL82LgOVQLevLIc9VmaIP7&confirm=t&export=download"
+    val defaultAppLink = "https://ais-pre-i5p5xu2oaqof7x5ryrp3v3-479721705625.asia-southeast1.run.app/CityVoice.apk"
     val invitationAppLink = appConfig.updateApkUrl.ifBlank { defaultAppLink }
 
     // Admin vs Reporter role check - ONLY echo.cloud76 is Admin
@@ -562,7 +562,8 @@ fun AdminReportsScreen(
                         showAddDialog = false
                         publishedArticleTitle = newArticle.title
                         showPublishSuccessDialog = true
-                        snackbarMessage = "📰 Report Published Successfully! Broadcasted to all readers."
+                        snackbarMessage = "✅ Successfully Done! Report published and live across all devices."
+                        android.widget.Toast.makeText(context, "✅ Successfully Done! News published.", android.widget.Toast.LENGTH_SHORT).show()
                         try {
                             showLoginNotification(context, "News Published", "Your report '${newArticle.title}' is now live on ${appConfig.appName}.")
                         } catch (_: Exception) {}
@@ -610,7 +611,7 @@ fun AdminReportsScreen(
             },
             title = {
                 Text(
-                    text = "Success! News Published",
+                    text = "✅ Successfully Done! News Published",
                     fontWeight = FontWeight.ExtraBold,
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onSurface
@@ -1093,7 +1094,7 @@ fun AdminCommentsModerationTab(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(bottom = 80.dp)
             ) {
-                items(filteredComments, key = { it.id }) { comment ->
+                items(filteredComments.distinctBy { it.id }, key = { it.id }) { comment ->
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(16.dp),
@@ -1223,7 +1224,7 @@ fun AdminReportsListTab(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 contentPadding = PaddingValues(bottom = 90.dp)
             ) {
-                items(articles, key = { it.id }) { article ->
+                items(articles.distinctBy { it.id }, key = { it.id }) { article ->
                     AdminReportItemCard(
                         article = article,
                         onEdit = { onEdit(article) },
@@ -1553,7 +1554,7 @@ fun AdminReportersManagementTab(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 contentPadding = PaddingValues(bottom = 80.dp)
             ) {
-                items(filteredReporters, key = { it.id }) { reporter ->
+                items(filteredReporters.distinctBy { it.id }, key = { it.id }) { reporter ->
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(18.dp),

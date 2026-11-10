@@ -81,10 +81,12 @@ class NewsRepository(
         fun emitMerged() {
             val allArticles = latestArticlesBySource.values.flatten()
             val deduplicated = allArticles
+                .filter { it.id.isNotBlank() }
                 .groupBy { it.id }
                 .map { (_, group) ->
                     group.maxByOrNull { it.updatedAt?.seconds ?: it.createdAt?.seconds ?: 0L } ?: group.first()
                 }
+                .distinctBy { it.id }
                 .sortedByDescending { it.createdAt?.seconds ?: 0L }
 
             trySend(deduplicated)
@@ -101,7 +103,19 @@ class NewsRepository(
                             return@addSnapshotListener
                         }
                         if (snapshot != null) {
-                            val articles = snapshot.toObjects(NewsArticle::class.java)
+                            val articles = try {
+                                snapshot.documents.mapNotNull { doc ->
+                                    try {
+                                        doc.toObject(NewsArticle::class.java)?.copy(id = doc.id)
+                                    } catch (e: Exception) {
+                                        Log.w("NewsRepo", "Failed to deserialize article doc ${doc.id}: ${e.message}")
+                                        null
+                                    }
+                                }
+                            } catch (e: Exception) {
+                                Log.e("NewsRepo", "Error mapping articles from snapshot", e)
+                                emptyList()
+                            }
                             latestArticlesBySource["instance_$index"] = articles
                             emitMerged()
                         }
@@ -178,6 +192,13 @@ class NewsRepository(
             "updatedAt" to FieldValue.serverTimestamp()
         )
         try {
+            db.collection("news_articles").document(docId).set(payload, SetOptions.merge()).await()
+        } catch (e: Exception) {
+            Log.e("NewsRepo", "Primary write failed for article $docId", e)
+            throw e
+        }
+
+        try {
             coroutineScope {
                 val instances = getAllFirestoreInstances()
                 instances.map { f ->
@@ -187,14 +208,13 @@ class NewsRepository(
                                 .set(payload, SetOptions.merge())
                                 .await()
                         } catch (e: Exception) {
-                            Log.w("NewsRepo", "Failed to add article to instance: ${e.message}")
+                            Log.w("NewsRepo", "Failed to add article to secondary instance: ${e.message}")
                         }
                     }
                 }.forEach { it.await() }
             }
         } catch (e: Exception) {
-            Log.e("NewsRepo", "Failed to add article to Firestore", e)
-            throw e
+            Log.w("NewsRepo", "Secondary broadcast warning: ${e.message}")
         }
     }
 
@@ -279,6 +299,9 @@ class NewsRepository(
         val docRef = usersCollection.document(uid)
         val snapshot = docRef.get().await()
 
+        val googlePhoto = user.photoUrl?.toString().orEmpty()
+        val googleName = user.displayName.orEmpty()
+
         if (snapshot.exists()) {
             val existing = snapshot.toObject(UserProfile::class.java)
             if (existing != null) {
@@ -287,13 +310,26 @@ class NewsRepository(
                     docRef.update("role", UserRole.ADMIN.name).await()
                     return existing.copy(role = UserRole.ADMIN.name)
                 }
-                // If a non-admin was previously saved as ADMIN, correct them to REPORTER
+                // If a non-admin was previously saved as ADMIN, correct them to REPORTER or READER
                 if (!isUserAdmin(email) && existing.isAdmin) {
                     docRef.update("role", UserRole.REPORTER.name).await()
                     return existing.copy(role = UserRole.REPORTER.name)
                 }
-                if (!existing.isAdmin && (!existing.isActive || existing.status.equals("BLOCKED", ignoreCase = true) || existing.isLicenseExpired)) {
+                // Only reporters can be blocked by license expiry or admin block; readers never expire
+                if (existing.isReporter && !existing.isAdmin && (!existing.isActive || existing.status.equals("BLOCKED", ignoreCase = true) || existing.isLicenseExpired)) {
                     throw SecurityException("Access Denied: Your reporter account '${existing.email}' has been blocked or suspended by Administrator.")
+                }
+
+                // Sync latest Google displayName / photoUrl if missing
+                if ((existing.photoUrl.isBlank() && googlePhoto.isNotBlank()) || (existing.displayName.isBlank() && googleName.isNotBlank())) {
+                    val updates = mutableMapOf<String, Any>()
+                    if (existing.photoUrl.isBlank() && googlePhoto.isNotBlank()) updates["photoUrl"] = googlePhoto
+                    if (existing.displayName.isBlank() && googleName.isNotBlank()) updates["displayName"] = googleName
+                    try { docRef.update(updates).await() } catch (_: Exception) {}
+                    return existing.copy(
+                        photoUrl = if (googlePhoto.isNotBlank()) googlePhoto else existing.photoUrl,
+                        displayName = if (existing.displayName.isBlank() && googleName.isNotBlank()) googleName else existing.displayName
+                    )
                 }
                 return existing
             }
@@ -301,9 +337,9 @@ class NewsRepository(
 
         // Check if there is a pending invite for this email in Firebase
         val isSuperAdmin = isUserAdmin(email)
-        var assignedRole = if (isSuperAdmin) UserRole.ADMIN.name else UserRole.REPORTER.name
-        var initialLicenseDays = 30
-        var computedExpiry = if (isSuperAdmin) 0L else (System.currentTimeMillis() + (30L * 24 * 60 * 60 * 1000))
+        var assignedRole = if (isSuperAdmin) UserRole.ADMIN.name else UserRole.READER.name
+        var initialLicenseDays = 0
+        var computedExpiry = 0L
         var foundInvite = isSuperAdmin
 
         try {
@@ -336,11 +372,13 @@ class NewsRepository(
             computedExpiry = 0L // Admin never expires
         }
 
+        val defaultName = if (assignedRole == UserRole.ADMIN.name) "Administrator" else if (assignedRole == UserRole.REPORTER.name) "Reporter" else "Citizen Reader"
         val newProfile = UserProfile(
             id = uid,
             email = email,
-            displayName = user.displayName ?: (if (assignedRole == UserRole.ADMIN.name) "Administrator" else "Reporter"),
+            displayName = if (googleName.isNotBlank()) googleName else defaultName,
             role = assignedRole,
+            photoUrl = googlePhoto,
             isActive = true,
             status = "ACTIVE",
             licenseDays = initialLicenseDays,
@@ -351,6 +389,7 @@ class NewsRepository(
             "email" to newProfile.email,
             "displayName" to newProfile.displayName,
             "role" to newProfile.role,
+            "photoUrl" to newProfile.photoUrl,
             "isActive" to newProfile.isActive,
             "status" to "ACTIVE",
             "licenseDays" to newProfile.licenseDays,
@@ -575,12 +614,23 @@ class NewsRepository(
 
     suspend fun addComment(articleId: String, articleTitle: String, commentText: String, userName: String) {
         val docRef = commentsCollection.document()
+        val authUser = auth.currentUser
+        val effectiveEmail = authUser?.email.orEmpty().ifBlank { 
+            getCachedUserProfile()?.email.orEmpty()
+        }
+        val effectiveName = if (userName.isNotBlank() && userName != "Local Resident") {
+            userName
+        } else {
+            authUser?.displayName?.takeIf { it.isNotBlank() }
+                ?: getCachedUserProfile()?.displayName?.takeIf { it.isNotBlank() }
+                ?: "Citizen Reader"
+        }
         val payload = mapOf(
             "articleId" to articleId,
             "articleTitle" to articleTitle,
-            "userName" to userName.ifBlank { "Local Resident" },
-            "userEmail" to (auth.currentUser?.email ?: ""),
-            "userId" to (auth.currentUser?.uid ?: ""),
+            "userName" to effectiveName,
+            "userEmail" to effectiveEmail,
+            "userId" to (authUser?.uid ?: ""),
             "commentText" to commentText,
             "createdAt" to FieldValue.serverTimestamp()
         )
@@ -665,10 +715,10 @@ class NewsRepository(
         val appName = rawAppName?.toString()?.trim() ?: "CityVoice"
 
         val rawAppVersion = findField(data, "appVersion", "app_version")
-        val appVersion = rawAppVersion?.toString()?.trim() ?: "v3.0.5"
+        val appVersion = rawAppVersion?.toString()?.trim() ?: "v3.1.0"
 
         val rawLatestVersion = findField(data, "latestVersion", "latest_version", "version")
-        val latestVersion = rawLatestVersion?.toString()?.trim() ?: "3.0.5"
+        val latestVersion = rawLatestVersion?.toString()?.trim() ?: "3.1.0"
 
         val rawUpdateTitle = findField(data, "updateTitle", "update_title")
         val updateTitle = rawUpdateTitle?.toString() ?: ""
@@ -729,12 +779,12 @@ class NewsRepository(
             helpContactEmail = sp.getString("helpContactEmail", "") ?: "",
             helpContactPhone = sp.getString("helpContactPhone", "") ?: "",
             helplineAddress = sp.getString("helplineAddress", "") ?: "",
-            appVersion = sp.getString("appVersion", "v3.0.5") ?: "v3.0.5",
+            appVersion = sp.getString("appVersion", "v3.1.0") ?: "v3.1.0",
             secretPin = sp.getString("secretPin", "7676") ?: "7676",
             customLogoUrl = sp.getString("customLogoUrl", "") ?: "",
             defaultFontFamily = sp.getString("defaultFontFamily", "Default") ?: "Default",
             scrollingMarqueeText = sp.getString("scrollingMarqueeText", "") ?: "",
-            latestVersion = sp.getString("latestVersion", "3.0.5") ?: "3.0.5",
+            latestVersion = sp.getString("latestVersion", "3.1.0") ?: "3.1.0",
             updateTitle = sp.getString("updateTitle", "🚀 CityVoice Latest Version Update") ?: "",
             updateNotes = sp.getString("updateNotes", "") ?: "",
             updateApkUrl = sp.getString("updateApkUrl", "") ?: "",
@@ -1104,11 +1154,11 @@ class NewsRepository(
                 val updatePayload = mapOf(
                     "appName" to "CityVoice",
                     "tagline" to "Live Local News & Public Voice",
-                    "appVersion" to "v3.0.4",
-                    "latestVersion" to "3.0.4",
+                    "appVersion" to "v3.1.4",
+                    "latestVersion" to "3.1.4",
                     "updateTitle" to "🚀 CityVoice Latest Version Update",
                     "updateNotes" to "• Updated security permissions & reporter access control\n• Live Open-Meteo weather integration\n• Automatic image compression under 300KB",
-                    "updateApkUrl" to "https://ais-pre-eluie6crwvti7zndfgvrlk-260325378866.asia-southeast1.run.app/CityVoice.apk",
+                    "updateApkUrl" to "https://ais-pre-i5p5xu2oaqof7x5ryrp3v3-479721705625.asia-southeast1.run.app/CityVoice.apk",
                     "isUpdateForce" to false,
                     "updateBroadcastActive" to false,
                     "isAppSuspended" to cached.isAppSuspended,

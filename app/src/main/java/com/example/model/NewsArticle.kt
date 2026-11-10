@@ -7,7 +7,7 @@ import java.io.Serializable
 import java.util.regex.Pattern
 
 data class NewsArticle(
-    @DocumentId val id: String = "",
+    @get:DocumentId val id: String = "",
     val title: String = "",
     val content: String = "",
     val summary: String = "",
@@ -27,9 +27,12 @@ data class NewsArticle(
     val showComments: Boolean = true,
     val showLikes: Boolean = true,
     val showViews: Boolean = true,
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    @get:ServerTimestamp val createdAt: Timestamp? = null,
+    @get:ServerTimestamp val updatedAt: Timestamp? = null
 ) : Serializable {
+
+    val createdAtMillis: Long
+        get() = createdAt?.seconds?.times(1000) ?: System.currentTimeMillis()
 
     val effectiveThumbnail: String
         get() {

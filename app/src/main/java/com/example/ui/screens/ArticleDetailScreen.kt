@@ -31,6 +31,8 @@ import coil.compose.AsyncImage
 import com.example.model.NewsArticle
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.NewsViewModel
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -330,7 +332,9 @@ fun ArticleDetailScreen(
                                     .clickable {
                                         isLiked = !isLiked
                                         likesCount = if (isLiked) likesCount + 1 else likesCount - 1
-                                        viewModel?.toggleLike(article.id)
+                                        viewModel?.toggleLike(article.id, article.title)
+                                        val likeMsg = if (isLiked) "❤️ Successfully Done! Liked report." else "Like removed"
+                                        android.widget.Toast.makeText(context, likeMsg, android.widget.Toast.LENGTH_SHORT).show()
                                     }
                                     .padding(horizontal = 12.dp, vertical = 6.dp)
                             ) {
@@ -412,7 +416,29 @@ fun ArticleDetailScreen(
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    val authUser = com.google.firebase.Firebase.auth.currentUser
+                    if (authUser != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(bottom = 6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.AccountCircle,
+                                contentDescription = null,
+                                tint = PrimaryIndigo,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Commenting as ${authUser.displayName ?: authUser.email}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = PrimaryIndigo,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
 
                     // Modern Comment Input
                     Surface(
@@ -451,6 +477,10 @@ fun ArticleDetailScreen(
 
                             FilledIconButton(
                                 onClick = {
+                                    if (Firebase.auth.currentUser == null) {
+                                        android.widget.Toast.makeText(context, "Please sign in with Google to post comments.", android.widget.Toast.LENGTH_SHORT).show()
+                                        return@FilledIconButton
+                                    }
                                     if (userCommentText.isNotBlank()) {
                                         val textToPost = userCommentText.trim()
                                         viewModel?.addComment(
@@ -459,7 +489,7 @@ fun ArticleDetailScreen(
                                             commentText = textToPost,
                                             onSuccess = {
                                                 userCommentText = ""
-                                                android.widget.Toast.makeText(context, "Success! Comment posted.", android.widget.Toast.LENGTH_SHORT).show()
+                                                android.widget.Toast.makeText(context, "✅ Successfully Done! Comment posted.", android.widget.Toast.LENGTH_SHORT).show()
                                             },
                                             onError = { err ->
                                                 android.widget.Toast.makeText(context, "Failed to post comment: $err", android.widget.Toast.LENGTH_LONG).show()

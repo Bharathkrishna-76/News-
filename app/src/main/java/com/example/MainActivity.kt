@@ -52,6 +52,10 @@ class MainActivity : ComponentActivity() {
             android.util.Log.w("MainActivity", "FirebaseApp init handled: ${e.message}")
         }
 
+        try {
+            com.google.firebase.Firebase.auth.signOut()
+        } catch (_: Exception) {}
+
         enableEdgeToEdge()
 
         val inviteUri = intent?.data
@@ -118,7 +122,10 @@ class MainActivity : ComponentActivity() {
                                     viewModel = viewModel,
                                     onNavigateToAdmin = {
                                         val user = Firebase.auth.currentUser
-                                        if (user != null) {
+                                        val profile = viewModel.currentUserProfile.value
+                                        val isSuperAdmin = user?.email?.equals("echo.cloud76@gmail.com", ignoreCase = true) == true
+                                        val isStaff = isSuperAdmin || profile?.isAdmin == true || profile?.isReporter == true
+                                        if (user != null && isStaff) {
                                             viewModel.loadUserProfile(user)
                                             currentScreen = Screen.AdminReports
                                         } else {

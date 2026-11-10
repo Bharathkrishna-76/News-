@@ -106,7 +106,7 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
                     // and combined with the full curated multilingual catalog so all devices match and never show "only 1 news"
                     val publishedCloudIds = list.map { it.id }.toSet()
                     val remainingCurated = getCuratedDefaultArticles().filterNot { it.id in publishedCloudIds }
-                    val fullList = (list + remainingCurated).sortedByDescending { it.createdAt?.seconds ?: 0L }
+                    val fullList = (list + remainingCurated).distinctBy { it.id }.sortedByDescending { it.createdAt?.seconds ?: 0L }
                     _articles.value = fullList
                     _isLoading.value = false
                 }
@@ -174,7 +174,11 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
             current.add(articleId)
             viewModelScope.launch {
                 try {
-                    val userName = _currentUserProfile.value?.displayName.takeIf { !it.isNullOrBlank() } ?: "Local Reader"
+                    val authUser = Firebase.auth.currentUser
+                    val userName = _currentUserProfile.value?.displayName?.takeIf { it.isNotBlank() }
+                        ?: authUser?.displayName?.takeIf { it.isNotBlank() }
+                        ?: authUser?.email?.substringBefore("@")?.takeIf { it.isNotBlank() }
+                        ?: "Citizen Reader"
                     repository.addComment(articleId, articleTitle, "❤️ Liked this report", userName)
                 } catch (_: Exception) {}
             }
@@ -205,7 +209,7 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
             val currentList = _articles.value.toMutableList()
             currentList.removeAll { it.id == articleWithId.id }
             currentList.add(0, articleWithId)
-            _articles.value = currentList
+            _articles.value = currentList.distinctBy { it.id }
 
             try {
                 repository.addArticle(articleWithId)
@@ -302,14 +306,18 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
                     _currentUserProfile.value = UserProfile(
                         id = user.uid,
                         email = user.email ?: "",
+                        displayName = user.displayName ?: "Administrator",
                         role = UserRole.ADMIN.name,
+                        photoUrl = user.photoUrl?.toString().orEmpty(),
                         isActive = true
                     )
                 } else {
                     _currentUserProfile.value = UserProfile(
                         id = user.uid,
                         email = user.email ?: "",
-                        role = UserRole.REPORTER.name,
+                        displayName = user.displayName ?: "Citizen Reader",
+                        role = UserRole.READER.name,
+                        photoUrl = user.photoUrl?.toString().orEmpty(),
                         isActive = true
                     )
                 }
@@ -397,13 +405,23 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
         articleId: String,
         articleTitle: String,
         commentText: String,
-        userName: String = "Local Resident",
+        userName: String = "",
         onSuccess: () -> Unit = {},
         onError: (String) -> Unit = {}
     ) {
         viewModelScope.launch {
             try {
-                repository.addComment(articleId, articleTitle, commentText, userName)
+                val profile = _currentUserProfile.value
+                val authUser = Firebase.auth.currentUser
+                val effectiveName = if (userName.isNotBlank() && userName != "Local Resident") {
+                    userName
+                } else {
+                    profile?.displayName?.takeIf { it.isNotBlank() }
+                        ?: authUser?.displayName?.takeIf { it.isNotBlank() }
+                        ?: authUser?.email?.substringBefore("@")?.takeIf { it.isNotBlank() }
+                        ?: "Citizen Reader"
+                }
+                repository.addComment(articleId, articleTitle, commentText, effectiveName)
                 onSuccess()
             } catch (e: Exception) {
                 onError(e.localizedMessage ?: "Failed to post comment")

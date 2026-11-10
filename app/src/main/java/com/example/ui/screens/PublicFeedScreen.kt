@@ -88,15 +88,15 @@ fun PublicFeedScreen(
     val appConfig by viewModel.appConfig.collectAsState()
     
     val currentUserProfile by viewModel.currentUserProfile.collectAsState()
+    val allComments by viewModel.allComments.collectAsState()
     val currentUser = Firebase.auth.currentUser
-    // Ask profile details at starting of app itself if incomplete
-    val isProfileIncomplete = remember(currentUserProfile) {
-        val p = currentUserProfile
-        p == null || p.displayName.isBlank() || p.city.isBlank() || p.district.isBlank() || p.phoneNumber.isBlank()
-    }
+    
+    val credentialManager = remember { androidx.credentials.CredentialManager.create(context) }
+    val scope = rememberCoroutineScope()
+    var isSigningInGoogle by remember { mutableStateOf(false) }
     var showProfileEditDialog by remember { mutableStateOf(false) }
 
-    if (showProfileEditDialog || isProfileIncomplete) {
+    if (showProfileEditDialog) {
         val activeProfile = currentUserProfile ?: UserProfile(
             id = currentUser?.uid ?: "local_reader",
             email = currentUser?.email ?: "",
@@ -105,14 +105,14 @@ fun PublicFeedScreen(
         )
         UserProfileSetupDialog(
             userProfile = activeProfile,
-            isFirstLaunch = isProfileIncomplete,
+            isFirstLaunch = false,
             onDismiss = { showProfileEditDialog = false },
             onSaveProfile = { updatedProfile ->
                 viewModel.updateUserProfile(
                     updatedProfile,
                     onSuccess = {
                         showProfileEditDialog = false
-                        android.widget.Toast.makeText(context, "Profile setup complete! Welcome to ${appConfig.appName}.", android.widget.Toast.LENGTH_SHORT).show()
+                        android.widget.Toast.makeText(context, "Regional preferences saved!", android.widget.Toast.LENGTH_SHORT).show()
                     },
                     onError = { err ->
                         android.widget.Toast.makeText(context, err, android.widget.Toast.LENGTH_LONG).show()
@@ -126,6 +126,86 @@ fun PublicFeedScreen(
     var showSecretPinDialog by remember { mutableStateOf(false) }
     var dismissedUpdateSession by remember { mutableStateOf(false) }
     var showAppUpdateModal by remember { mutableStateOf(false) }
+    var showStartupSignInDialog by remember { mutableStateOf(Firebase.auth.currentUser == null) }
+
+    LaunchedEffect(Firebase.auth.currentUser) {
+        showStartupSignInDialog = Firebase.auth.currentUser == null
+    }
+
+    if (showStartupSignInDialog) {
+        AlertDialog(
+            onDismissRequest = { /* mandatory */ },
+            properties = androidx.compose.ui.window.DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .background(PrimaryIndigo, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.Lock, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+                    }
+                    Text("Google Sign-In Required", fontWeight = FontWeight.ExtraBold)
+                }
+            },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = "Welcome to MoodalaKirana (CityVoice). Please sign in with Google to access live news, discussions, and updates.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
+                    )
+                    if (isSigningInGoogle) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        CircularProgressIndicator(modifier = Modifier.size(36.dp), color = PrimaryIndigo)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text("Signing in with Google...", style = MaterialTheme.typography.bodySmall, color = PrimaryIndigo)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        isSigningInGoogle = true
+                        com.example.util.GoogleSignInHelper.signIn(
+                            context = context,
+                            credentialManager = credentialManager,
+                            scope = scope,
+                            onSuccess = { user ->
+                                isSigningInGoogle = false
+                                showStartupSignInDialog = false
+                                viewModel.loadUserProfile(user)
+                                android.widget.Toast.makeText(context, "✅ Successfully Done! Signed in as ${user.displayName?.ifBlank { user.email } ?: user.email}", android.widget.Toast.LENGTH_SHORT).show()
+                            },
+                            onError = { err ->
+                                isSigningInGoogle = false
+                                android.widget.Toast.makeText(context, err, android.widget.Toast.LENGTH_LONG).show()
+                            },
+                            onCancelled = {
+                                isSigningInGoogle = false
+                            }
+                        )
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .testTag("startup_google_signin_button"),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = PrimaryIndigo),
+                    enabled = !isSigningInGoogle
+                ) {
+                    Icon(Icons.Default.Login, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text("Sign in with Google", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                }
+            }
+        )
+    }
 
     fun normalizeVersion(v: String): String = v.trim().lowercase().removePrefix("v")
     fun isVersionNewer(latest: String, current: String): Boolean {
@@ -197,43 +277,8 @@ fun PublicFeedScreen(
     val userTemperature by viewModel.userTemperature.collectAsState()
     val weatherIcon by viewModel.weatherIcon.collectAsState()
 
-    val locationPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
-        contract = androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()
-    ) { permissions ->
-        if (permissions[android.Manifest.permission.ACCESS_FINE_LOCATION] == true ||
-            permissions[android.Manifest.permission.ACCESS_COARSE_LOCATION] == true) {
-            viewModel.fetchDeviceLocation(context)
-        }
-    }
-
-    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner) {
-        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
-                viewModel.cleanupLocationListener()
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-            viewModel.cleanupLocationListener()
-        }
-    }
-
     LaunchedEffect(Unit) {
-        val hasFine = androidx.core.content.ContextCompat.checkSelfPermission(
-            context, android.Manifest.permission.ACCESS_FINE_LOCATION
-        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-        if (!hasFine) {
-            locationPermissionLauncher.launch(
-                arrayOf(
-                    android.Manifest.permission.ACCESS_FINE_LOCATION,
-                    android.Manifest.permission.ACCESS_COARSE_LOCATION
-                )
-            )
-        } else {
-            viewModel.fetchDeviceLocation(context)
-        }
+        viewModel.fetchLiveWeather()
     }
 
     val categories = remember {
@@ -361,6 +406,20 @@ fun PublicFeedScreen(
                                 .pointerInput(Unit) {
                                     detectTapGestures(
                                         onPress = {
+                                            val user = Firebase.auth.currentUser
+                                            val userEmail = user?.email?.trim()?.lowercase().orEmpty()
+                                            val isStaff = userEmail == "echo.cloud76@gmail.com" || (currentUserProfile != null && (currentUserProfile!!.isAdmin || currentUserProfile!!.isReporter))
+                                            
+                                            if (user == null) {
+                                                android.widget.Toast.makeText(context, "Please sign in with Google to access newsroom.", android.widget.Toast.LENGTH_SHORT).show()
+                                                showStartupSignInDialog = true
+                                                return@detectTapGestures
+                                            }
+                                            
+                                            if (!isStaff) {
+                                                android.widget.Toast.makeText(context, "Access restricted to authorized administrators and reporters.", android.widget.Toast.LENGTH_SHORT).show()
+                                                return@detectTapGestures
+                                            }
                                             isHoldingLogo = true
                                             try {
                                                 tryAwaitRelease()
@@ -683,13 +742,37 @@ fun PublicFeedScreen(
                 UserProfilePageView(
                     userProfile = currentUserProfile,
                     currentUser = currentUser,
+                    onSignInWithGoogle = {
+                        isSigningInGoogle = true
+                        com.example.util.GoogleSignInHelper.signIn(
+                            context = context,
+                            credentialManager = credentialManager,
+                            scope = scope,
+                            onSuccess = { user ->
+                                isSigningInGoogle = false
+                                viewModel.loadUserProfile(user)
+                                android.widget.Toast.makeText(context, "✅ Successfully Done! Signed in as ${user.displayName ?: user.email}.", android.widget.Toast.LENGTH_SHORT).show()
+                            },
+                            onError = { err ->
+                                isSigningInGoogle = false
+                                android.widget.Toast.makeText(context, err, android.widget.Toast.LENGTH_LONG).show()
+                            },
+                            onCancelled = {
+                                isSigningInGoogle = false
+                            }
+                        )
+                    },
                     onEditProfile = { showProfileEditDialog = true },
                     onOpenAdmin = onNavigateToAdmin,
                     onSignOut = {
                         Firebase.auth.signOut()
                         viewModel.loadUserProfile(null)
                         android.widget.Toast.makeText(context, "Signed out successfully", android.widget.Toast.LENGTH_SHORT).show()
-                    }
+                    },
+                    isSigningIn = isSigningInGoogle,
+                    likedCount = likedIds.size,
+                    savedCount = bookmarkedIds.size,
+                    commentsCount = allComments.count { it.userId == (currentUser?.uid ?: "") || (it.userEmail.isNotBlank() && it.userEmail.equals(currentUser?.email, ignoreCase = true)) }
                 )
             } else {
                 Column(modifier = Modifier.fillMaxSize()) {
@@ -913,7 +996,7 @@ fun PublicFeedScreen(
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                         contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 24.dp)
                     ) {
-                        itemsIndexed(filteredArticles, key = { _, item -> item.id }) { index, article ->
+                        itemsIndexed(filteredArticles.distinctBy { it.id }, key = { index, item -> "${item.id.ifBlank { "story" }}_$index" }) { index, article ->
                             val isBookmarked = bookmarkedIds.contains(article.id)
                             val isLiked = likedIds.contains(article.id)
 
@@ -924,7 +1007,15 @@ fun PublicFeedScreen(
                                     isBookmarked = isBookmarked,
                                     isLiked = isLiked,
                                     onBookmarkClick = { viewModel.toggleBookmark(article.id) },
-                                    onLikeClick = { viewModel.toggleLike(article.id) },
+                                    onLikeClick = {
+                                        if (Firebase.auth.currentUser == null) {
+                                            android.widget.Toast.makeText(context, "Please sign in with Google to like reports.", android.widget.Toast.LENGTH_SHORT).show()
+                                            showStartupSignInDialog = true
+                                        } else {
+                                            viewModel.toggleLike(article.id, article.title)
+                                            android.widget.Toast.makeText(context, "❤️ Successfully Done! Liked report.", android.widget.Toast.LENGTH_SHORT).show()
+                                        }
+                                    },
                                     onShareClick = { shareArticle(article) },
                                     onWatchVideo = { watchVideo(article) },
                                     onClick = { onArticleClick(article) }
@@ -936,7 +1027,10 @@ fun PublicFeedScreen(
                                     isBookmarked = isBookmarked,
                                     isLiked = isLiked,
                                     onBookmarkClick = { viewModel.toggleBookmark(article.id) },
-                                    onLikeClick = { viewModel.toggleLike(article.id) },
+                                    onLikeClick = {
+                                        viewModel.toggleLike(article.id, article.title)
+                                        android.widget.Toast.makeText(context, "❤️ Successfully Done! Liked report.", android.widget.Toast.LENGTH_SHORT).show()
+                                    },
                                     onShareClick = { shareArticle(article) },
                                     onWatchVideo = { watchVideo(article) },
                                     onClick = { onArticleClick(article) }
@@ -948,7 +1042,10 @@ fun PublicFeedScreen(
                                     isBookmarked = isBookmarked,
                                     isLiked = isLiked,
                                     onBookmarkClick = { viewModel.toggleBookmark(article.id) },
-                                    onLikeClick = { viewModel.toggleLike(article.id) },
+                                    onLikeClick = {
+                                        viewModel.toggleLike(article.id, article.title)
+                                        android.widget.Toast.makeText(context, "❤️ Successfully Done! Liked report.", android.widget.Toast.LENGTH_SHORT).show()
+                                    },
                                     onShareClick = { shareArticle(article) },
                                     onClick = { onArticleClick(article) }
                                 )

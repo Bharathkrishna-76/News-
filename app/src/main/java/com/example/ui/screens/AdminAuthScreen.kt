@@ -170,12 +170,15 @@ fun AdminAuthScreen(
                                                 }
 
                                                 val uidDoc = firestore.collection("users").document(user?.uid ?: "").get().await()
+                                                val userRole = uidDoc.getString("role").orEmpty()
+                                                val isStaffInDoc = uidDoc.exists() && (userRole.equals("ADMIN", ignoreCase = true) || userRole.equals("REPORTER", ignoreCase = true))
+
                                                 val inviteDocId = "invite_" + email.replace("@", "_at_").replace(".", "_")
-                                                val inviteDoc = if (!uidDoc.exists()) {
+                                                val inviteDoc = if (!isStaffInDoc) {
                                                     try { firestore.collection("users").document(inviteDocId).get().await() } catch (_: Exception) { null }
                                                 } else null
                                                 
-                                                val emailQuery = if (!uidDoc.exists() && (inviteDoc == null || !inviteDoc.exists())) {
+                                                val emailQuery = if (!isStaffInDoc && (inviteDoc == null || !inviteDoc.exists())) {
                                                     try { firestore.collection("users").whereEqualTo("email", email).get().await() } catch (_: Exception) { null }
                                                 } else null
 
@@ -184,17 +187,23 @@ fun AdminAuthScreen(
                                                         incomingIntentUri.host == "invite" &&
                                                         (incomingIntentUri.getQueryParameter("email")?.equals(email, ignoreCase = true) == true || incomingIntentUri.getQueryParameter("token")?.isNotBlank() == true)
 
-                                                val isWhitelisted = uidDoc.exists() || (inviteDoc != null && inviteDoc.exists()) || (emailQuery != null && !emailQuery.isEmpty) || hasInviteUrl
+                                                val isInvitedInQuery = emailQuery != null && !emailQuery.isEmpty && emailQuery.documents.any { doc ->
+                                                    val r = doc.getString("role").orEmpty()
+                                                    r.equals("REPORTER", ignoreCase = true) || r.equals("ADMIN", ignoreCase = true) || doc.getString("status").equals("INVITED", ignoreCase = true)
+                                                }
+
+                                                val isWhitelisted = isStaffInDoc || (inviteDoc != null && inviteDoc.exists()) || isInvitedInQuery || hasInviteUrl
                                                 
                                                 if (isWhitelisted) {
                                                     viewModel.loadUserProfile(user)
-                                                    showLoginNotification(context, "Reporter Logged In", "Welcome ${user?.displayName ?: "Reporter"} (${email})")
+                                                    showLoginNotification(context, "Newsroom Access Granted", "Welcome ${user?.displayName ?: "Reporter"} (${email})")
+                                                    android.widget.Toast.makeText(context, "✅ Successfully Done! Logged in as ${if (isAdmin) "Administrator" else "Reporter"}.", android.widget.Toast.LENGTH_SHORT).show()
                                                     isLoading = false
                                                     onAuthSuccess()
                                                 } else {
                                                     Firebase.auth.signOut()
                                                     isLoading = false
-                                                    errorMessage = "🚫 Access Denied: Your Google account ($email) has not been invited by the Newsroom Administrator. Please contact echo.cloud76@gmail.com for access."
+                                                    errorMessage = "🚫 Access Denied: Your Google account ($email) has not been invited by the Newsroom Administrator. Only official administrator invites can access the editorial desk. Contact echo.cloud76@gmail.com for access."
                                                 }
                                             } catch (e: Exception) {
                                                 Log.w("AdminAuth", "Auth check failed: ${e.message}")

@@ -7,21 +7,23 @@ import java.io.Serializable
 
 enum class UserRole {
     ADMIN,
-    REPORTER
+    REPORTER,
+    READER
 }
 
 data class UserProfile(
     @DocumentId val id: String = "",
     val email: String = "",
     val displayName: String = "",
-    val role: String = UserRole.REPORTER.name, // "ADMIN" or "REPORTER"
+    val role: String = "READER", // "ADMIN", "REPORTER", or "READER"
     val isActive: Boolean = true, // Can be activated or blocked/deactivated by admin
     val status: String = "ACTIVE", // "ACTIVE", "INVITED", "PENDING"
     val invitedBy: String = "",
     val phoneNumber: String = "",
     val city: String = "",
     val district: String = "",
-    val licenseDays: Int = 30, // Default 30-day license
+    val photoUrl: String = "",
+    val licenseDays: Int = 30, // Default 30-day license for reporters
     val licenseExpiresAtMillis: Long = 0L, // 0 means unexpired / perpetual until set, or computed upon activation
     val inviteToken: String = "", // Unique token generated for each invitation
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -29,17 +31,18 @@ data class UserProfile(
 ) : Serializable {
     val isAdmin: Boolean get() = role.equals(UserRole.ADMIN.name, ignoreCase = true)
     val isReporter: Boolean get() = role.equals(UserRole.REPORTER.name, ignoreCase = true) || isAdmin
+    val isReader: Boolean get() = !isAdmin && !role.equals(UserRole.REPORTER.name, ignoreCase = true)
     val isInvited: Boolean get() = status.equals("INVITED", ignoreCase = true)
     
-    // Check if reporter license is expired (admins never expire)
+    // Check if reporter license is expired (admins and citizen readers never expire)
     val isLicenseExpired: Boolean get() {
-        if (isAdmin) return false
+        if (isAdmin || isReader) return false
         if (licenseExpiresAtMillis <= 0L) return false
         return System.currentTimeMillis() > licenseExpiresAtMillis
     }
 
     val daysRemaining: Int get() {
-        if (isAdmin || licenseExpiresAtMillis <= 0L) return 999
+        if (isAdmin || isReader || licenseExpiresAtMillis <= 0L) return 999
         val diff = licenseExpiresAtMillis - System.currentTimeMillis()
         return if (diff <= 0) 0 else (diff / (1000 * 60 * 60 * 24)).toInt()
     }
@@ -59,15 +62,15 @@ data class AppConfig(
     val helpContactEmail: String = "echo.cloud76@gmail.com",
     val helpContactPhone: String = "+91 98450 12345",
     val helplineAddress: String = "City Media Complex, 4th Floor, Metro Center",
-    val appVersion: String = "v3.0.5",
+    val appVersion: String = "v3.1.4",
     val secretPin: String = "7676",
     val customLogoUrl: String = "",
     val defaultFontFamily: String = "Default",
     val scrollingMarqueeText: String = "Welcome to CityVoice • Real-time verified local news • Live Kannada, English, Telugu & Hindi reports",
-    val latestVersion: String = "3.0.5",
+    val latestVersion: String = "3.1.4",
     val updateTitle: String = "🚀 CityVoice Latest Version Update",
     val updateNotes: String = "• Updated security permissions & reporter access control\n• Live Open-Meteo weather integration\n• Automatic image compression under 300KB",
-    val updateApkUrl: String = "https://ais-pre-eluie6crwvti7zndfgvrlk-260325378866.asia-southeast1.run.app/CityVoice.apk",
+    val updateApkUrl: String = "https://ais-pre-i5p5xu2oaqof7x5ryrp3v3-479721705625.asia-southeast1.run.app/CityVoice.apk",
     val isUpdateForce: Boolean = false,
     val updateBroadcastActive: Boolean = false,
     val isAppSuspended: Boolean = false,

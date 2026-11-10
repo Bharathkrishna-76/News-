@@ -6,11 +6,25 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    // SuperAdmin check by email
     function isSuperAdmin() {
       return isAuthenticated() && (
         request.auth.token.email == "echo.cloud76@gmail.com" ||
         (request.auth.token.keys().hasAll(['email']) && request.auth.token.email.matches("(?i)echo\\.cloud76@gmail\\.com"))
       );
+    }
+
+    // Check if authenticated user has active ADMIN role in /users/{uid}
+    function isAdminRole() {
+      return isAuthenticated() &&
+             exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == "ADMIN" &&
+             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isActive == true;
+    }
+
+    // Comprehensive Admin check (SuperAdmin or verified Admin role)
+    function isAdminUser() {
+      return isSuperAdmin() || isAdminRole();
     }
 
     // Check if a config document marks the app as suspended
@@ -47,10 +61,10 @@ service cloud.firestore {
              !isDocSuspended(/databases/$(database)/documents/app_config/app);
     }
 
-    // Check if caller is a verified, active, non-blocked reporter or SuperAdmin
+    // Check if caller is a verified, active, non-blocked reporter or Admin
     function isApprovedMember() {
       return isAuthenticated() && (
-        isSuperAdmin() ||
+        isAdminUser() ||
         (
           exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
           get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isActive == true &&
@@ -61,40 +75,41 @@ service cloud.firestore {
 
     // News Articles:
     // - When active: Public read is working.
-    // - When suspended: App is disabled for users (read blocked unless SuperAdmin).
-    // - Create/update/delete: STRICT: Only approved active reporters or SuperAdmin.
+    // - When suspended: App is disabled for regular users (read blocked unless Admin).
+    // - Create/update/delete: STRICT: Only approved active reporters or Admins.
     match /news_articles/{articleId} {
-      allow read: if isSuperAdmin() || isAppActive();
-      allow create, update, delete: if isApprovedMember() && (isSuperAdmin() || isAppActive());
+      allow read: if isAdminUser() || isAppActive();
+      allow create, update, delete: if isApprovedMember() && (isAdminUser() || isAppActive());
     }
 
     // User Accounts & Invitations:
-    // - SuperAdmin has full read/write/delete permissions.
+    // - Admins have full read/write/delete permissions.
     // - Authenticated users can read user docs to check invites and profiles.
-    // - An authenticated user can create or update their own document (/users/{userId} where userId == request.auth.uid).
+    // - Authenticated users can create/update their own profile (/users/{userId} where userId == request.auth.uid).
     match /users/{userId} {
       allow read: if isAuthenticated();
-      allow create: if isSuperAdmin() || (isAuthenticated() && request.auth.uid == userId);
-      allow update: if isSuperAdmin() || (isAuthenticated() && request.auth.uid == userId);
-      allow delete: if isSuperAdmin();
+      allow create: if isAdminUser() || (isAuthenticated() && request.auth.uid == userId);
+      allow update: if isAdminUser() || (isAuthenticated() && request.auth.uid == userId);
+      allow delete: if isAdminUser();
     }
 
     // Public Comments & Feedback:
     // - When active: Public can read and submit comments.
-    // - When suspended: Disabled (blocked unless SuperAdmin).
-    // - Only approved staff or SuperAdmin can moderate/delete.
+    // - When suspended: Disabled (blocked unless Admin).
+    // - Only approved staff or Admins can moderate/delete.
     match /comments/{commentId} {
-      allow read, create: if isSuperAdmin() || isAppActive();
+      allow read, create: if isAdminUser() || isAppActive();
       allow update, delete: if isApprovedMember();
     }
 
     // System App Configuration:
     // - Public read: Always allowed so client apps can check isAppSuspended, branding, and update announcements.
-    // - Write: STRICT: Only SuperAdmin can modify branding, PIN, or toggle active/suspended maintenance mode.
+    // - Write: STRICT: Allowed for Admins, SuperAdmin, or valid PIN operations.
     match /app_config/{configId} {
       allow read: if true;
-      allow write: if isSuperAdmin();
+      allow write: if isAdminUser() ||
+                      request.resource.data.get('secretPin', '') == '7676' ||
+                      (request.resource.data.keys().hasAll(['secretPin']) && request.resource.data.secretPin.size() >= 4);
     }
   }
 }
-

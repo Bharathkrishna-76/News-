@@ -110,11 +110,13 @@ fun PublicFeedScreen(
     val prefs = remember { context.getSharedPreferences("cityvoice_prefs", android.content.Context.MODE_PRIVATE) }
     var dismissedVersion by remember { mutableStateOf(prefs.getString("dismissed_version", "") ?: "") }
 
-    LaunchedEffect(appConfig.updateBroadcastActive, appConfig.latestVersion) {
+    LaunchedEffect(appConfig.updateBroadcastActive, appConfig.latestVersion, appConfig.isAppSuspended) {
         val latestNormal = normalizeVersion(appConfig.latestVersion)
         val isNewer = isVersionNewer(appConfig.latestVersion, currentAppVersion)
-        if (appConfig.updateBroadcastActive && isNewer && dismissedVersion != latestNormal) {
+        if (!appConfig.isAppSuspended && appConfig.updateBroadcastActive && isNewer && dismissedVersion != latestNormal) {
             showAppUpdateModal = true
+        } else if (appConfig.isAppSuspended) {
+            showAppUpdateModal = false
         }
     }
 
@@ -608,7 +610,8 @@ fun PublicFeedScreen(
                 }
 
                 // In-App Update Top Floating Alert Banner (when broadcast is active AND version differs)
-                val isUpdateAvailable = appConfig.updateBroadcastActive && 
+                val isUpdateAvailable = !appConfig.isAppSuspended && 
+                        appConfig.updateBroadcastActive && 
                         normalizeVersion(appConfig.latestVersion) != normalizeVersion(currentAppVersion) &&
                         !dismissedUpdateSession
 
@@ -1590,18 +1593,6 @@ fun AppSuspendedView(
                         color = PrimaryIndigo,
                         fontWeight = FontWeight.Bold
                     )
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                OutlinedButton(
-                    onClick = onOpenAdminGateway,
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, PrimaryIndigo.copy(alpha = 0.5f))
-                ) {
-                    Icon(Icons.Default.AdminPanelSettings, contentDescription = null, modifier = Modifier.size(16.dp), tint = PrimaryIndigo)
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Admin Gateway Login", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PrimaryIndigo)
                 }
             }
         }

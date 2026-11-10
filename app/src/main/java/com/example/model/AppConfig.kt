@@ -57,17 +57,18 @@ data class AppConfig(
     val helpContactEmail: String = "echo.cloud76@gmail.com",
     val helpContactPhone: String = "+91 98450 12345",
     val helplineAddress: String = "City Media Complex, 4th Floor, Metro Center",
-    val appVersion: String = "v3.0.4",
+    val appVersion: String = "v3.0.5",
     val secretPin: String = "7676",
     val customLogoUrl: String = "",
     val defaultFontFamily: String = "Default",
     val scrollingMarqueeText: String = "Welcome to CityVoice • Real-time verified local news • Live Kannada, English, Telugu & Hindi reports",
-    val latestVersion: String = "3.0.4",
+    val latestVersion: String = "3.0.5",
     val updateTitle: String = "🚀 CityVoice Latest Version Update",
     val updateNotes: String = "• Updated security permissions & reporter access control\n• Live Open-Meteo weather integration\n• Automatic image compression under 300KB",
     val updateApkUrl: String = "https://ais-pre-eluie6crwvti7zndfgvrlk-260325378866.asia-southeast1.run.app/CityVoice.apk",
     val isUpdateForce: Boolean = false,
     val updateBroadcastActive: Boolean = false,
     val isAppSuspended: Boolean = false,
-    val suspensionMessage: String = "App is temporarily undergoing scheduled maintenance. Please check back later."
+    val suspensionMessage: String = "App is temporarily undergoing scheduled maintenance. Please check back later.",
+    val updatedAtMillis: Long = 0L
 ) : Serializable

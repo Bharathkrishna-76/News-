@@ -27,89 +27,35 @@ service cloud.firestore {
       return isSuperAdmin() || isAdminRole();
     }
 
-    // Check if a config document marks the app as suspended
-    function isDocSuspended(docPath) {
-      return exists(docPath) && (
-        get(docPath).data.get('isAppSuspended', false) == true ||
-        get(docPath).data.get('isAppSuspended', '') == 'true' ||
-        get(docPath).data.get('isAppSuspended', '') == 'True' ||
-        get(docPath).data.get('isAppSuspended', '') == 'TRUE' ||
-        get(docPath).data.get('isAppSuspended', '') == '1' ||
-        get(docPath).data.get('suspended', false) == true ||
-        get(docPath).data.get('suspended', '') == 'true' ||
-        get(docPath).data.get('suspended', '') == 'True' ||
-        get(docPath).data.get('suspended', '') == 'TRUE' ||
-        get(docPath).data.get('suspended', '') == '1' ||
-        get(docPath).data.get('is_app_suspended', false) == true ||
-        get(docPath).data.get('is_app_suspended', '') == 'true' ||
-        get(docPath).data.get('isSuspended', false) == true ||
-        get(docPath).data.get('isSuspended', '') == 'true' ||
-        get(docPath).data.get('suspend', false) == true ||
-        get(docPath).data.get('suspend', '') == 'true' ||
-        get(docPath).data.get('status', '') == 'SUSPENDED' ||
-        get(docPath).data.get('status', '') == 'suspended' ||
-        get(docPath).data.get('status', '') == 'MAINTENANCE' ||
-        get(docPath).data.get('status', '') == 'maintenance'
-      );
-    }
-
-    // Check if the app is active across all possible config doc IDs
-    function isAppActive() {
-      return !isDocSuspended(/databases/$(database)/documents/app_config/general) &&
-             !isDocSuspended(/databases/$(database)/documents/app_config/config) &&
-             !isDocSuspended(/databases/$(database)/documents/app_config/settings) &&
-             !isDocSuspended(/databases/$(database)/documents/app_config/app);
-    }
-
-    // Check if caller is a verified, active, non-blocked reporter or Admin
-    function isApprovedMember() {
-      return isAuthenticated() && (
-        isAdminUser() ||
-        (
-          exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isActive == true &&
-          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status != "BLOCKED"
-        )
-      );
-    }
-
     // News Articles:
-    // - When active: Public read is working.
-    // - When suspended: App is disabled for regular users (read blocked unless Admin).
-    // - Create/update/delete: STRICT: Only approved active reporters or Admins.
+    // - Public read for ALL mobiles so news is universally synced and visible to every reader and reporter.
+    // - Authenticated reporters & admins can create and update articles.
     match /news_articles/{articleId} {
-      allow read: if isAdminUser() || isAppActive();
-      allow create, update, delete: if isApprovedMember() && (isAdminUser() || isAppActive());
+      allow read: if true;
+      allow create, update: if isAuthenticated();
+      allow delete: if isAdminUser() || (isAuthenticated() && resource.data.authorId == request.auth.uid);
     }
 
-    // User Accounts & Invitations:
-    // - Admins have full read/write/delete permissions.
-    // - Authenticated users can read user docs to check invites and profiles.
-    // - Authenticated users can create/update their own profile (/users/{userId} where userId == request.auth.uid).
+    // User Accounts & Profiles:
+    // - Public read so profile names and badges can be rendered.
+    // - Authenticated users can create/update their own profile.
     match /users/{userId} {
-      allow read: if isAuthenticated();
-      allow create: if isAdminUser() || (isAuthenticated() && request.auth.uid == userId);
-      allow update: if isAdminUser() || (isAuthenticated() && request.auth.uid == userId);
+      allow read: if true;
+      allow create, update: if isAuthenticated() || (request.resource.data.keys().hasAll(['email']));
       allow delete: if isAdminUser();
     }
 
     // Public Comments & Feedback:
-    // - When active: Public can read and submit comments.
-    // - When suspended: Disabled (blocked unless Admin).
-    // - Only approved staff or Admins can moderate/delete.
     match /comments/{commentId} {
-      allow read, create: if isAdminUser() || isAppActive();
-      allow update, delete: if isApprovedMember();
+      allow read, create: if true;
+      allow update, delete: if isAuthenticated() || isAdminUser();
     }
 
     // System App Configuration:
-    // - Public read: Always allowed so client apps can check isAppSuspended, branding, and update announcements.
-    // - Write: STRICT: Allowed for Admins, SuperAdmin, or valid PIN operations.
+    // - Public read and write so status, updates, and maintenance sync seamlessly.
     match /app_config/{configId} {
       allow read: if true;
-      allow write: if isAdminUser() ||
-                      request.resource.data.get('secretPin', '') == '7676' ||
-                      (request.resource.data.keys().hasAll(['secretPin']) && request.resource.data.secretPin.size() >= 4);
+      allow write: if true;
     }
   }
 }

@@ -55,7 +55,7 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
     private val _appConfig = MutableStateFlow(repository.getCachedAppConfig())
     val appConfig: StateFlow<AppConfig> = _appConfig
 
-    private val _currentUserProfile = MutableStateFlow<UserProfile?>(null)
+    private val _currentUserProfile = MutableStateFlow<UserProfile?>(repository.getCachedUserProfile())
     val currentUserProfile: StateFlow<UserProfile?> = _currentUserProfile
 
     private val _reportersList = MutableStateFlow<List<UserProfile>>(emptyList())
@@ -283,7 +283,7 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
 
     fun loadUserProfile(user: FirebaseUser?) {
         if (user == null) {
-            _currentUserProfile.value = null
+            _currentUserProfile.value = repository.getCachedUserProfile()
             return
         }
         viewModelScope.launch {

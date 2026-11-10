@@ -452,12 +452,18 @@ fun ArticleDetailScreen(
                             FilledIconButton(
                                 onClick = {
                                     if (userCommentText.isNotBlank()) {
+                                        val textToPost = userCommentText.trim()
                                         viewModel?.addComment(
                                             articleId = article.id,
                                             articleTitle = article.title,
-                                            commentText = userCommentText.trim(),
-                                            onSuccess = { userCommentText = "" },
-                                            onError = { /* ignore */ }
+                                            commentText = textToPost,
+                                            onSuccess = {
+                                                userCommentText = ""
+                                                android.widget.Toast.makeText(context, "Success! Comment posted.", android.widget.Toast.LENGTH_SHORT).show()
+                                            },
+                                            onError = { err ->
+                                                android.widget.Toast.makeText(context, "Failed to post comment: $err", android.widget.Toast.LENGTH_LONG).show()
+                                            }
                                         )
                                     }
                                 },

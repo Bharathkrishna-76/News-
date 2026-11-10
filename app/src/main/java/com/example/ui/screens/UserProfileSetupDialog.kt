@@ -19,10 +19,47 @@ import com.example.model.UserProfile
 import com.example.ui.theme.PrimaryIndigo
 import com.example.ui.theme.SuccessGreen
 
+val KARNATAKA_DISTRICTS = listOf(
+    "Bagalkote",
+    "Ballari (Bellary)",
+    "Belagavi (Belgaum)",
+    "Bengaluru Urban",
+    "Bengaluru Rural",
+    "Bidar",
+    "Chamarajanagara",
+    "Chikkaballapura",
+    "Chikkamagaluru",
+    "Chitradurga",
+    "Dakshina Kannada (Mangaluru)",
+    "Davanagere",
+    "Dharwad (Hubballi)",
+    "Gadag",
+    "Hassan",
+    "Haveri",
+    "Kalaburagi (Gulbarga)",
+    "Kodagu (Madikeri)",
+    "Kolar",
+    "Koppal",
+    "Mandya",
+    "Mysuru (Mysore)",
+    "Raichur",
+    "Ramanagara",
+    "Shivamogga (Shimoga)",
+    "Tumakuru (Tumkur)",
+    "Udupi",
+    "Uttara Kannada (Karwar)",
+    "Vijayapura (Bijapur)",
+    "Vijayanagara (Hosapete)",
+    "Yadgir",
+    "Other / Out of State"
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun UserProfileSetupDialog(
     userProfile: UserProfile,
+    isFirstLaunch: Boolean = false,
+    onDismiss: () -> Unit,
     onSaveProfile: (UserProfile) -> Unit
 ) {
     var displayName by remember { mutableStateOf(userProfile.displayName) }
@@ -30,19 +67,29 @@ fun UserProfileSetupDialog(
     var district by remember { mutableStateOf(userProfile.district) }
     var phoneNumber by remember { mutableStateOf(userProfile.phoneNumber) }
     var email by remember { mutableStateOf(userProfile.email) }
+    var showDistrictMenu by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
-        onDismissRequest = { /* Force completion */ },
-        properties = androidx.compose.ui.window.DialogProperties(
-            dismissOnBackPress = false,
-            dismissOnClickOutside = false
-        ),
+        onDismissRequest = {
+            if (!isFirstLaunch) {
+                onDismiss()
+            }
+        },
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.PersonPin, contentDescription = null, tint = PrimaryIndigo, modifier = Modifier.size(24.dp))
+                Icon(
+                    imageVector = if (isFirstLaunch) Icons.Default.AccountCircle else Icons.Default.PersonPin,
+                    contentDescription = null,
+                    tint = PrimaryIndigo,
+                    modifier = Modifier.size(28.dp)
+                )
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Complete Your Reader Profile", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = if (isFirstLaunch) "Welcome! Set Up Profile" else "Edit User Profile",
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.titleMedium
+                )
             }
         },
         text = {
@@ -53,7 +100,10 @@ fun UserProfileSetupDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
-                    text = "Welcome! Please provide your details to personalize your local news experience and connect with reporters.",
+                    text = if (isFirstLaunch)
+                        "Please select your district and enter your profile details once. Once submitted, your app will be ready to read local news and updates!"
+                    else
+                        "Update your personal details below. Changes are saved and updated immediately.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -78,7 +128,8 @@ fun UserProfileSetupDialog(
                     value = displayName,
                     onValueChange = { displayName = it },
                     label = { Text("Full Name *") },
-                    leadingIcon = { Icon(Icons.Default.Person, contentDescription = null) },
+                    leadingIcon = { Icon(Icons.Default.Person, contentDescription = null, tint = PrimaryIndigo) },
+                    placeholder = { Text("Enter your name") },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
                     singleLine = true
@@ -88,27 +139,76 @@ fun UserProfileSetupDialog(
                     value = city,
                     onValueChange = { city = it },
                     label = { Text("City / Town *") },
-                    leadingIcon = { Icon(Icons.Default.LocationCity, contentDescription = null) },
+                    leadingIcon = { Icon(Icons.Default.LocationCity, contentDescription = null, tint = PrimaryIndigo) },
+                    placeholder = { Text("e.g. Bengaluru, Mysuru, Mandya") },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
                     singleLine = true
                 )
 
-                OutlinedTextField(
-                    value = district,
-                    onValueChange = { district = it },
-                    label = { Text("District *") },
-                    leadingIcon = { Icon(Icons.Default.Map, contentDescription = null) },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    singleLine = true
-                )
+                // Top-down District dropdown selector
+                ExposedDropdownMenuBox(
+                    expanded = showDistrictMenu,
+                    onExpandedChange = { showDistrictMenu = !showDistrictMenu },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedTextField(
+                        value = district,
+                        onValueChange = {
+                            district = it
+                            showDistrictMenu = true
+                        },
+                        label = { Text("District * (Select from list)") },
+                        leadingIcon = { Icon(Icons.Default.Map, contentDescription = null, tint = PrimaryIndigo) },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = showDistrictMenu) },
+                        placeholder = { Text("Select your district") },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .menuAnchor(),
+                        shape = RoundedCornerShape(12.dp),
+                        singleLine = true
+                    )
+
+                    val filteredDistricts = remember(district) {
+                        if (district.isBlank()) KARNATAKA_DISTRICTS
+                        else KARNATAKA_DISTRICTS.filter { it.contains(district, ignoreCase = true) }
+                    }
+
+                    ExposedDropdownMenu(
+                        expanded = showDistrictMenu,
+                        onDismissRequest = { showDistrictMenu = false },
+                        modifier = Modifier.heightIn(max = 240.dp)
+                    ) {
+                        if (filteredDistricts.isEmpty()) {
+                            DropdownMenuItem(
+                                text = { Text("Use custom: '$district'") },
+                                onClick = { showDistrictMenu = false }
+                            )
+                        } else {
+                            filteredDistricts.forEach { dist ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = dist,
+                                            fontWeight = if (dist.equals(district, ignoreCase = true)) FontWeight.Bold else FontWeight.Normal,
+                                            color = if (dist.equals(district, ignoreCase = true)) PrimaryIndigo else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    },
+                                    onClick = {
+                                        district = dist
+                                        showDistrictMenu = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
 
                 OutlinedTextField(
                     value = phoneNumber,
                     onValueChange = { phoneNumber = it },
                     label = { Text("Mobile Number *") },
-                    leadingIcon = { Icon(Icons.Default.Phone, contentDescription = null) },
+                    leadingIcon = { Icon(Icons.Default.Phone, contentDescription = null, tint = PrimaryIndigo) },
                     placeholder = { Text("10-digit mobile number") },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
@@ -119,7 +219,8 @@ fun UserProfileSetupDialog(
                     value = email,
                     onValueChange = { email = it },
                     label = { Text("Email ID *") },
-                    leadingIcon = { Icon(Icons.Default.Email, contentDescription = null) },
+                    leadingIcon = { Icon(Icons.Default.Email, contentDescription = null, tint = PrimaryIndigo) },
+                    placeholder = { Text("your.email@gmail.com") },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
                     singleLine = true
@@ -130,7 +231,7 @@ fun UserProfileSetupDialog(
             Button(
                 onClick = {
                     if (displayName.isBlank() || city.isBlank() || district.isBlank() || phoneNumber.isBlank() || email.isBlank()) {
-                        errorMessage = "Please fill in all required profile fields."
+                        errorMessage = "Please fill in all required fields (including selecting District)."
                         return@Button
                     }
                     val updated = userProfile.copy(
@@ -144,11 +245,25 @@ fun UserProfileSetupDialog(
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = PrimaryIndigo),
                 shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth().height(48.dp)
+                modifier = Modifier.height(44.dp)
             ) {
                 Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Save & Continue", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                Text(
+                    text = if (isFirstLaunch) "Save & Open App" else "Save Profile",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp
+                )
+            }
+        },
+        dismissButton = {
+            if (!isFirstLaunch) {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.height(44.dp)
+                ) {
+                    Text("Cancel")
+                }
             }
         }
     )

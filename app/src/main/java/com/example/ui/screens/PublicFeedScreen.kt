@@ -66,7 +66,8 @@ enum class FeedNavigationTab(val label: String) {
     HEADLINES("Headlines"),
     BREAKING("Breaking"),
     VIDEOS("Video Desk"),
-    SAVED("Saved")
+    SAVED("Saved"),
+    PROFILE("Profile")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -88,22 +89,30 @@ fun PublicFeedScreen(
     
     val currentUserProfile by viewModel.currentUserProfile.collectAsState()
     val currentUser = Firebase.auth.currentUser
-    val isProfileIncomplete = currentUser != null && (
-        currentUserProfile == null ||
-        currentUserProfile?.displayName.isNullOrBlank() ||
-        currentUserProfile?.city.isNullOrBlank() ||
-        currentUserProfile?.district.isNullOrBlank() ||
-        currentUserProfile?.phoneNumber.isNullOrBlank()
-    )
+    // Ask profile details at starting of app itself if incomplete
+    val isProfileIncomplete = remember(currentUserProfile) {
+        val p = currentUserProfile
+        p == null || p.displayName.isBlank() || p.city.isBlank() || p.district.isBlank() || p.phoneNumber.isBlank()
+    }
+    var showProfileEditDialog by remember { mutableStateOf(false) }
 
-    if (isProfileIncomplete && currentUser != null) {
+    if (showProfileEditDialog || isProfileIncomplete) {
+        val activeProfile = currentUserProfile ?: UserProfile(
+            id = currentUser?.uid ?: "local_reader",
+            email = currentUser?.email ?: "",
+            displayName = currentUser?.displayName ?: "",
+            role = "READER"
+        )
         UserProfileSetupDialog(
-            userProfile = currentUserProfile ?: UserProfile(id = currentUser.uid, email = currentUser.email ?: "", displayName = currentUser.displayName ?: ""),
+            userProfile = activeProfile,
+            isFirstLaunch = isProfileIncomplete,
+            onDismiss = { showProfileEditDialog = false },
             onSaveProfile = { updatedProfile ->
                 viewModel.updateUserProfile(
                     updatedProfile,
                     onSuccess = {
-                        android.widget.Toast.makeText(context, "Profile saved successfully!", android.widget.Toast.LENGTH_SHORT).show()
+                        showProfileEditDialog = false
+                        android.widget.Toast.makeText(context, "Profile setup complete! Welcome to ${appConfig.appName}.", android.widget.Toast.LENGTH_SHORT).show()
                     },
                     onError = { err ->
                         android.widget.Toast.makeText(context, err, android.widget.Toast.LENGTH_LONG).show()
@@ -140,6 +149,10 @@ fun PublicFeedScreen(
     
     var activeNavTab by remember { mutableStateOf(FeedNavigationTab.HEADLINES) }
     val themeMode by viewModel.themeMode.collectAsState()
+
+    androidx.activity.compose.BackHandler(enabled = activeNavTab != FeedNavigationTab.HEADLINES) {
+        activeNavTab = FeedNavigationTab.HEADLINES
+    }
 
     LaunchedEffect(appConfig.updateBroadcastActive, appConfig.latestVersion, appConfig.isAppSuspended) {
         val latestNormal = normalizeVersion(appConfig.latestVersion)
@@ -262,6 +275,7 @@ fun PublicFeedScreen(
             FeedNavigationTab.BREAKING -> article.isBreaking || article.newsType == "BREAKING" || article.newsType == "SCROLLING_TICKER"
             FeedNavigationTab.VIDEOS -> article.isVideoArticle
             FeedNavigationTab.SAVED -> bookmarkedIds.contains(article.id)
+            FeedNavigationTab.PROFILE -> false
         }
 
         matchesSearch && matchesCategory && matchesLanguage && matchesTab
@@ -317,7 +331,7 @@ fun PublicFeedScreen(
     if (appConfig.isAppSuspended) {
         AppSuspendedView(
             appConfig = appConfig,
-            onOpenAdminGateway = { showSecretPinDialog = true }
+            onOpenAdminGateway = onNavigateToAdmin
         )
     } else {
         Scaffold(
@@ -483,7 +497,28 @@ fun PublicFeedScreen(
                                 }
                             }
 
-                            Spacer(modifier = Modifier.width(8.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+
+                            // Profile Button
+                            FilledTonalIconButton(
+                                onClick = { activeNavTab = FeedNavigationTab.PROFILE },
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .testTag("profile_top_button"),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = if (activeNavTab == FeedNavigationTab.PROFILE) PrimaryIndigo.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                                )
+                            ) {
+                                Icon(
+                                    imageVector = if (activeNavTab == FeedNavigationTab.PROFILE) Icons.Filled.AccountCircle else Icons.Outlined.AccountCircle,
+                                    contentDescription = "User Profile",
+                                    tint = if (activeNavTab == FeedNavigationTab.PROFILE) PrimaryIndigo else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.width(6.dp))
 
                             // Settings Button
                             FilledTonalIconButton(
@@ -619,6 +654,22 @@ fun PublicFeedScreen(
                         indicatorColor = AccentAmber.copy(alpha = 0.15f)
                     )
                 )
+
+                NavigationBarItem(
+                    selected = activeNavTab == FeedNavigationTab.PROFILE,
+                    onClick = { activeNavTab = FeedNavigationTab.PROFILE },
+                    icon = {
+                        Icon(
+                            imageVector = if (activeNavTab == FeedNavigationTab.PROFILE) Icons.Filled.AccountCircle else Icons.Outlined.AccountCircle,
+                            contentDescription = "Profile"
+                        )
+                    },
+                    label = { Text("Profile", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = PrimaryIndigo,
+                        indicatorColor = PrimaryIndigo.copy(alpha = 0.15f)
+                    )
+                )
             }
         }
     ) { padding ->
@@ -628,7 +679,20 @@ fun PublicFeedScreen(
                 .background(MaterialTheme.colorScheme.background)
                 .padding(padding)
         ) {
-            Column(modifier = Modifier.fillMaxSize()) {
+            if (activeNavTab == FeedNavigationTab.PROFILE) {
+                UserProfilePageView(
+                    userProfile = currentUserProfile,
+                    currentUser = currentUser,
+                    onEditProfile = { showProfileEditDialog = true },
+                    onOpenAdmin = onNavigateToAdmin,
+                    onSignOut = {
+                        Firebase.auth.signOut()
+                        viewModel.loadUserProfile(null)
+                        android.widget.Toast.makeText(context, "Signed out successfully", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                )
+            } else {
+                Column(modifier = Modifier.fillMaxSize()) {
                     // Right-to-Left Live Flash / Scrolling Ticker (Shown across tabs or headlines)
                     val tickerArticles = articles.filter { it.isBreaking || it.newsType == "SCROLLING_TICKER" || it.newsType == "BREAKING" }
                 if ((tickerArticles.isNotEmpty() || appConfig.scrollingMarqueeText.isNotBlank()) && activeNavTab != FeedNavigationTab.SAVED) {
@@ -784,6 +848,7 @@ fun PublicFeedScreen(
                             FeedNavigationTab.BREAKING -> "⚡ Live Breaking Flash"
                             FeedNavigationTab.VIDEOS -> "🎥 Video Desk Reports"
                             FeedNavigationTab.SAVED -> "🔖 Saved Bookmarks"
+                            FeedNavigationTab.PROFILE -> "👤 User Profile"
                         },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.ExtraBold
@@ -894,6 +959,7 @@ fun PublicFeedScreen(
             }
         }
     }
+}
 }
 
     // Settings Dialog
@@ -1558,6 +1624,29 @@ fun AppSuspendedView(
         else "The ${appConfig.appName} service is currently undergoing scheduled maintenance. Please check back soon."
     }
 
+    var isHoldingLogo by remember { mutableStateOf(false) }
+    var holdProgress by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(isHoldingLogo) {
+        if (isHoldingLogo) {
+            val totalDurationMs = 10000L
+            val stepMs = 50L
+            var accumulated = 0L
+            while (accumulated < totalDurationMs && isHoldingLogo) {
+                delay(stepMs)
+                accumulated += stepMs
+                holdProgress = (accumulated.toFloat() / totalDurationMs).coerceIn(0f, 1f)
+            }
+            if (isHoldingLogo && holdProgress >= 1f) {
+                isHoldingLogo = false
+                holdProgress = 0f
+                onOpenAdminGateway()
+            }
+        } else {
+            holdProgress = 0f
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1579,18 +1668,69 @@ fun AppSuspendedView(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
+                // Interactive 10-second hold App Logo / Badge
                 Box(
                     modifier = Modifier
-                        .size(72.dp)
-                        .clip(CircleShape)
-                        .background(Color.Red.copy(alpha = 0.12f)),
+                        .size(96.dp)
+                        .pointerInput(Unit) {
+                            detectTapGestures(
+                                onPress = {
+                                    isHoldingLogo = true
+                                    tryAwaitRelease()
+                                    isHoldingLogo = false
+                                }
+                            )
+                        },
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Block,
-                        contentDescription = "App Suspended",
-                        tint = Color.Red,
-                        modifier = Modifier.size(38.dp)
+                    if (holdProgress > 0f) {
+                        CircularProgressIndicator(
+                            progress = { holdProgress },
+                            modifier = Modifier.size(96.dp),
+                            color = PrimaryIndigo,
+                            strokeWidth = 4.dp
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(76.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (holdProgress > 0f)
+                                    Brush.linearGradient(listOf(PrimaryIndigo, SecondaryTeal))
+                                else
+                                    Brush.linearGradient(listOf(Color.Red.copy(alpha = 0.15f), Color.Red.copy(alpha = 0.05f)))
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (appConfig.customLogoUrl.isNotBlank()) {
+                            AsyncImage(
+                                model = appConfig.customLogoUrl,
+                                contentDescription = "Logo",
+                                modifier = Modifier
+                                    .size(54.dp)
+                                    .clip(CircleShape),
+                                contentScale = ContentScale.Crop
+                            )
+                        } else {
+                            Icon(
+                                imageVector = if (holdProgress > 0f) Icons.Default.LockOpen else Icons.Default.Campaign,
+                                contentDescription = "Hold for Admin",
+                                tint = if (holdProgress > 0f) Color.White else Color.Red,
+                                modifier = Modifier.size(40.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (isHoldingLogo) {
+                    val remainingSec = kotlin.math.ceil((1f - holdProgress) * 10).toInt().coerceAtLeast(1)
+                    Text(
+                        text = "Authenticating... Keep holding for ${remainingSec}s",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = PrimaryIndigo,
+                        fontWeight = FontWeight.Bold
                     )
                 }
 
@@ -1626,9 +1766,8 @@ fun AppSuspendedView(
                         fontWeight = FontWeight.Bold
                     )
                 }
-                }
             }
         }
-
+    }
 }
 

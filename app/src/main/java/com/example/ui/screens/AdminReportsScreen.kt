@@ -81,6 +81,8 @@ fun AdminReportsScreen(
     var activeInviteProfile by remember { mutableStateOf<UserProfile?>(null) }
     var editingArticle by remember { mutableStateOf<NewsArticle?>(null) }
     var renewingReporter by remember { mutableStateOf<UserProfile?>(null) }
+    var showPublishSuccessDialog by remember { mutableStateOf(false) }
+    var publishedArticleTitle by remember { mutableStateOf("") }
     var snackbarMessage by remember { mutableStateOf<String?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -547,8 +549,9 @@ fun AdminReportsScreen(
                     newArticle,
                     onSuccess = {
                         showAddDialog = false
+                        publishedArticleTitle = newArticle.title
+                        showPublishSuccessDialog = true
                         snackbarMessage = "📰 Report Published Successfully! Broadcasted to all readers."
-                        android.widget.Toast.makeText(context, "Report Published Successfully!", android.widget.Toast.LENGTH_LONG).show()
                         try {
                             showLoginNotification(context, "News Published", "Your report '${newArticle.title}' is now live on ${appConfig.appName}.")
                         } catch (_: Exception) {}
@@ -569,14 +572,80 @@ fun AdminReportsScreen(
                     updated,
                     onSuccess = {
                         editingArticle = null
+                        publishedArticleTitle = updated.title
+                        showPublishSuccessDialog = true
                         snackbarMessage = "📝 Report Updated Successfully!"
-                        android.widget.Toast.makeText(context, "Report Updated Successfully!", android.widget.Toast.LENGTH_LONG).show()
                         try {
                             showLoginNotification(context, "News Updated", "Your report '${updated.title}' has been updated.")
                         } catch (_: Exception) {}
                     },
                     onError = { err -> snackbarMessage = err }
                 )
+            }
+        )
+    }
+
+    // Success Published Popup
+    if (showPublishSuccessDialog) {
+        AlertDialog(
+            onDismissRequest = { showPublishSuccessDialog = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.CheckCircle,
+                    contentDescription = null,
+                    tint = SuccessGreen,
+                    modifier = Modifier.size(52.dp)
+                )
+            },
+            title = {
+                Text(
+                    text = "Success! News Published",
+                    fontWeight = FontWeight.ExtraBold,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Your news report has been successfully broadcasted and is now live across all mobile devices!",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                    )
+                    if (publishedArticleTitle.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = PrimaryIndigo.copy(alpha = 0.1f),
+                            border = BorderStroke(1.dp, PrimaryIndigo.copy(alpha = 0.3f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "📰 $publishedArticleTitle",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = PrimaryIndigo,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { showPublishSuccessDialog = false },
+                    colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(46.dp)
+                ) {
+                    Text("OK", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                }
             }
         )
     }

@@ -74,26 +74,47 @@ class NewsRepository(
 
     // --- News Articles ---
 
-    fun observeArticles(): Flow<List<NewsArticle>> = flow {
-        emitAll(
-            articlesCollection.snapshots()
-                .map { snapshot ->
-                    val articles = snapshot.toObjects(NewsArticle::class.java)
-                    // Sort by createdAt descending (newest first)
-                    articles.sortedByDescending { it.createdAt?.seconds ?: 0L }
+    fun observeArticles(): Flow<List<NewsArticle>> = callbackFlow {
+        val instances = getAllFirestoreInstances()
+        val latestArticlesBySource = java.util.concurrent.ConcurrentHashMap<String, List<NewsArticle>>()
+
+        fun emitMerged() {
+            val allArticles = latestArticlesBySource.values.flatten()
+            val deduplicated = allArticles
+                .groupBy { it.id }
+                .map { (_, group) ->
+                    group.maxByOrNull { it.updatedAt?.seconds ?: it.createdAt?.seconds ?: 0L } ?: group.first()
                 }
-                .catch { error ->
-                    val firestoreError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (firestoreError == null && error is CancellationException) throw error
-                    val exceptionToLog = firestoreError ?: (error as? Exception)
-                    if (exceptionToLog != null) {
-                        Log.e("NewsRepo", "Error observing news articles", exceptionToLog)
+                .sortedByDescending { it.createdAt?.seconds ?: 0L }
+
+            trySend(deduplicated)
+        }
+
+        val registrations = mutableListOf<com.google.firebase.firestore.ListenerRegistration>()
+
+        instances.forEachIndexed { index, fs ->
+            try {
+                val reg = fs.collection("news_articles")
+                    .addSnapshotListener { snapshot, error ->
+                        if (error != null) {
+                            Log.w("NewsRepo", "Articles listener note on instance $index: ${error.message}")
+                            return@addSnapshotListener
+                        }
+                        if (snapshot != null) {
+                            val articles = snapshot.toObjects(NewsArticle::class.java)
+                            latestArticlesBySource["instance_$index"] = articles
+                            emitMerged()
+                        }
                     }
-                    throw error
-                }
-        )
+                registrations.add(reg)
+            } catch (e: Exception) {
+                Log.w("NewsRepo", "Failed to register articles listener on instance $index: ${e.message}")
+            }
+        }
+
+        awaitClose {
+            registrations.forEach { it.remove() }
+        }
     }
 
     private suspend fun verifyActiveReporterPermission(uid: String) {
@@ -469,8 +490,46 @@ class NewsRepository(
         }
     }
 
+    fun getCachedUserProfile(): UserProfile {
+        val sp = appContext?.getSharedPreferences("cityvoice_user_profile", Context.MODE_PRIVATE)
+            ?: return UserProfile(role = "READER")
+        val id = sp.getString("id", auth.currentUser?.uid ?: "") ?: ""
+        val email = sp.getString("email", auth.currentUser?.email ?: "") ?: ""
+        val displayName = sp.getString("displayName", auth.currentUser?.displayName ?: "") ?: ""
+        val city = sp.getString("city", "") ?: ""
+        val district = sp.getString("district", "") ?: ""
+        val phoneNumber = sp.getString("phoneNumber", "") ?: ""
+        val role = sp.getString("role", if (isUserAdmin(email)) UserRole.ADMIN.name else "READER") ?: "READER"
+        return UserProfile(
+            id = id,
+            email = email,
+            displayName = displayName,
+            city = city,
+            district = district,
+            phoneNumber = phoneNumber,
+            role = role,
+            isActive = true
+        )
+    }
+
+    fun saveCachedUserProfile(profile: UserProfile) {
+        val sp = appContext?.getSharedPreferences("cityvoice_user_profile", Context.MODE_PRIVATE) ?: return
+        sp.edit()
+            .putString("id", profile.id)
+            .putString("email", profile.email)
+            .putString("displayName", profile.displayName)
+            .putString("city", profile.city)
+            .putString("district", profile.district)
+            .putString("phoneNumber", profile.phoneNumber)
+            .putString("role", profile.role)
+            .apply()
+    }
+
     suspend fun updateUserProfile(profile: UserProfile) {
-        val uid = profile.id.ifBlank { auth.currentUser?.uid ?: return }
+        saveCachedUserProfile(profile)
+        val uid = profile.id.ifBlank { auth.currentUser?.uid ?: "" }
+        if (uid.isBlank()) return // Saved locally for reader
+
         val payload = mapOf(
             "displayName" to profile.displayName,
             "city" to profile.city,
@@ -731,32 +790,21 @@ class NewsRepository(
         val cached = getCachedAppConfig()
         trySend(cached)
 
-        val defaultFs = try { FirebaseFirestore.getInstance() } catch (_: Exception) { null }
-        val namedFs = try {
-            val app = com.google.firebase.FirebaseApp.getInstance()
-            FirebaseFirestore.getInstance(app, "ai-studio-android-cbd4c337-b738-42d2-aa2e-ee2ac467e95b")
-        } catch (_: Exception) { null }
-
-        var latestDefault: AppConfig? = null
-        var latestNamed: AppConfig? = null
+        val instances = getAllFirestoreInstances()
+        val latestConfigs = java.util.concurrent.ConcurrentHashMap<String, AppConfig>()
 
         fun evaluateAndEmit() {
-            // Determine active config based on latest user edits:
-            // 1. If both are available, compare timestamps and suspension flags.
-            // 2. If default DB was edited in Firebase Console, latestDefault updates immediately.
-            val chosen = when {
-                latestDefault != null && latestNamed != null -> {
-                    if (latestDefault!!.updatedAtMillis != latestNamed!!.updatedAtMillis) {
-                        if (latestDefault!!.updatedAtMillis > latestNamed!!.updatedAtMillis) latestDefault!! else latestNamed!!
-                    } else if (latestDefault!!.isAppSuspended != latestNamed!!.isAppSuspended) {
-                        if (latestDefault!!.isAppSuspended) latestDefault!! else latestNamed!!
-                    } else {
-                        latestDefault!!
-                    }
+            val configs = latestConfigs.values.toList()
+            val chosen = if (configs.isEmpty()) {
+                cached
+            } else {
+                val anySuspended = configs.any { it.isAppSuspended }
+                val newest = configs.maxByOrNull { it.updatedAtMillis } ?: configs.first()
+                if (anySuspended) {
+                    newest.copy(isAppSuspended = true)
+                } else {
+                    newest
                 }
-                latestDefault != null -> latestDefault!!
-                latestNamed != null -> latestNamed!!
-                else -> cached
             }
 
             saveCachedAppConfig(chosen)
@@ -765,27 +813,26 @@ class NewsRepository(
 
         val registrations = mutableListOf<com.google.firebase.firestore.ListenerRegistration>()
 
-        defaultFs?.collection("app_config")?.document("general")?.addSnapshotListener { snapshot, error ->
-            if (error != null) {
-                Log.w("NewsRepo", "Default DB config listener note: ${error.message}")
-                return@addSnapshotListener
+        instances.forEachIndexed { index, fs ->
+            listOf("general", "config").forEach { docId ->
+                try {
+                    val reg = fs.collection("app_config").document(docId).addSnapshotListener { snapshot, error ->
+                        if (error != null) {
+                            Log.w("NewsRepo", "Config listener error on $docId: ${error.message}")
+                            return@addSnapshotListener
+                        }
+                        if (snapshot != null && snapshot.exists() && snapshot.data != null) {
+                            val parsed = parseAppConfig(snapshot.data)
+                            latestConfigs["${index}_$docId"] = parsed
+                            evaluateAndEmit()
+                        }
+                    }
+                    registrations.add(reg)
+                } catch (e: Exception) {
+                    Log.w("NewsRepo", "Failed to add config listener: ${e.message}")
+                }
             }
-            if (snapshot != null && snapshot.exists() && snapshot.data != null) {
-                latestDefault = parseAppConfig(snapshot.data)
-                evaluateAndEmit()
-            }
-        }?.let { registrations.add(it) }
-
-        namedFs?.collection("app_config")?.document("general")?.addSnapshotListener { snapshot, error ->
-            if (error != null) {
-                Log.w("NewsRepo", "Named DB config listener note: ${error.message}")
-                return@addSnapshotListener
-            }
-            if (snapshot != null && snapshot.exists() && snapshot.data != null) {
-                latestNamed = parseAppConfig(snapshot.data)
-                evaluateAndEmit()
-            }
-        }?.let { registrations.add(it) }
+        }
 
         awaitClose {
             registrations.forEach { it.remove() }
@@ -830,13 +877,15 @@ class NewsRepository(
             val instances = getAllFirestoreInstances()
             instances.map { f ->
                 async(Dispatchers.IO) {
-                    try {
-                        f.collection("app_config").document("general")
-                            .set(payload, SetOptions.merge())
-                            .await()
-                        Log.d("NewsRepo", "Config successfully saved to instance: ${f.app.name}")
-                    } catch (e: Exception) {
-                        Log.w("NewsRepo", "Failed to write config to firestore instance: ${e.message}")
+                    listOf("general", "config").forEach { docId ->
+                        try {
+                            f.collection("app_config").document(docId)
+                                .set(payload, SetOptions.merge())
+                                .await()
+                            Log.d("NewsRepo", "Config successfully saved to instance: ${f.app.name} on doc $docId")
+                        } catch (e: Exception) {
+                            Log.w("NewsRepo", "Failed to write config to firestore instance: ${e.message}")
+                        }
                     }
                 }
             }.forEach { it.await() }

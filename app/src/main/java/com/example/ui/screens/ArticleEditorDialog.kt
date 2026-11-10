@@ -71,6 +71,7 @@ fun ArticleEditorDialog(
     )
 
     var showCategoryMenu by remember { mutableStateOf(false) }
+    var showLocationMenu by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -465,13 +466,43 @@ fun ArticleEditorDialog(
                         }
                     }
 
-                    OutlinedTextField(
-                        value = location,
-                        onValueChange = { location = it },
-                        label = { Text("Location") },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp)
-                    )
+                    ExposedDropdownMenuBox(
+                        expanded = showLocationMenu,
+                        onExpandedChange = { showLocationMenu = !showLocationMenu },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        OutlinedTextField(
+                            value = location,
+                            onValueChange = {
+                                location = it
+                                showLocationMenu = true
+                            },
+                            label = { Text("District") },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = showLocationMenu) },
+                            modifier = Modifier.fillMaxWidth().menuAnchor(),
+                            shape = RoundedCornerShape(12.dp),
+                            singleLine = true
+                        )
+                        val filteredDistricts = remember(location) {
+                            if (location.isBlank()) KARNATAKA_DISTRICTS
+                            else KARNATAKA_DISTRICTS.filter { it.contains(location, ignoreCase = true) }
+                        }
+                        ExposedDropdownMenu(
+                            expanded = showLocationMenu,
+                            onDismissRequest = { showLocationMenu = false },
+                            modifier = Modifier.heightIn(max = 240.dp)
+                        ) {
+                            filteredDistricts.forEach { dist ->
+                                DropdownMenuItem(
+                                    text = { Text(dist) },
+                                    onClick = {
+                                        location = dist
+                                        showLocationMenu = false
+                                    }
+                                )
+                            }
+                        }
+                    }
                 }
 
                 // Breaking Toggle

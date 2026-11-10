@@ -15,6 +15,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.model.NewsArticle
 import com.example.ui.screens.AdminAuthScreen
 import com.example.ui.screens.AdminReportsScreen
+import com.example.ui.screens.AppSuspendedView
 import com.example.ui.screens.ArticleDetailScreen
 import com.example.ui.screens.PublicFeedScreen
 import com.example.ui.theme.CityVoiceTheme
@@ -40,12 +41,12 @@ class MainActivity : ComponentActivity() {
 
         try {
             if (com.google.firebase.FirebaseApp.getApps(this).isEmpty()) {
-                val options = com.google.firebase.FirebaseOptions.Builder()
-                    .setApplicationId(packageName)
-                    .setProjectId("cityvoice-app")
-                    .setApiKey("dummy-api-key")
-                    .build()
-                com.google.firebase.FirebaseApp.initializeApp(this, options)
+                val options = com.google.firebase.FirebaseOptions.fromResource(this)
+                if (options != null) {
+                    com.google.firebase.FirebaseApp.initializeApp(this, options)
+                } else {
+                    com.google.firebase.FirebaseApp.initializeApp(this)
+                }
             }
         } catch (e: Exception) {
             android.util.Log.w("MainActivity", "FirebaseApp init handled: ${e.message}")
@@ -89,57 +90,69 @@ class MainActivity : ComponentActivity() {
 
                     val appConfig by viewModel.appConfig.collectAsState()
 
-                    LaunchedEffect(appConfig.isAppSuspended) {
-                        if (appConfig.isAppSuspended && currentScreen is Screen.Detail) {
+                    // Universal Root Killswitch:
+                    // When app is suspended, lock out ALL screens (Feed, Detail, etc.) on ALL mobile devices immediately!
+                    // Only AdminAuth and AdminReports are allowed so admin (echo.cloud76@gmail.com) or reporters can enter via the 10-second hold.
+                    if (appConfig.isAppSuspended && currentScreen !is Screen.AdminReports && currentScreen !is Screen.AdminAuth) {
+                        AppSuspendedView(
+                            appConfig = appConfig,
+                            onOpenAdminGateway = {
+                                val user = Firebase.auth.currentUser
+                                if (user != null) {
+                                    viewModel.loadUserProfile(user)
+                                    currentScreen = Screen.AdminReports
+                                } else {
+                                    currentScreen = Screen.AdminAuth
+                                }
+                            }
+                        )
+                    } else {
+                        // Handle back press
+                        BackHandler(enabled = currentScreen !is Screen.Feed) {
                             currentScreen = Screen.Feed
                         }
-                    }
 
-                    // Handle back press
-                    BackHandler(enabled = currentScreen !is Screen.Feed) {
-                        currentScreen = Screen.Feed
-                    }
-
-                    when (val screen = currentScreen) {
-                        is Screen.Feed -> {
-                            PublicFeedScreen(
-                                viewModel = viewModel,
-                                onNavigateToAdmin = {
-                                    val user = Firebase.auth.currentUser
-                                    if (user != null) {
-                                        viewModel.loadUserProfile(user)
-                                        currentScreen = Screen.AdminReports
-                                    } else {
-                                        currentScreen = Screen.AdminAuth
+                        when (val screen = currentScreen) {
+                            is Screen.Feed -> {
+                                PublicFeedScreen(
+                                    viewModel = viewModel,
+                                    onNavigateToAdmin = {
+                                        val user = Firebase.auth.currentUser
+                                        if (user != null) {
+                                            viewModel.loadUserProfile(user)
+                                            currentScreen = Screen.AdminReports
+                                        } else {
+                                            currentScreen = Screen.AdminAuth
+                                        }
+                                    },
+                                    onArticleClick = { article ->
+                                        currentScreen = Screen.Detail(article)
                                     }
-                                },
-                                onArticleClick = { article ->
-                                    currentScreen = Screen.Detail(article)
-                                }
-                            )
-                        }
-                        is Screen.Detail -> {
-                            ArticleDetailScreen(
-                                article = screen.article,
-                                viewModel = viewModel,
-                                onBack = { currentScreen = Screen.Feed }
-                            )
-                        }
-                        is Screen.AdminAuth -> {
-                            AdminAuthScreen(
-                                viewModel = viewModel,
-                                onAuthSuccess = {
-                                    currentScreen = Screen.AdminReports
-                                },
-                                onBack = { currentScreen = Screen.Feed }
-                            )
-                        }
-                        is Screen.AdminReports -> {
-                            AdminReportsScreen(
-                                viewModel = viewModel,
-                                onBack = { currentScreen = Screen.Feed },
-                                onSignOut = { currentScreen = Screen.Feed }
-                            )
+                                )
+                            }
+                            is Screen.Detail -> {
+                                ArticleDetailScreen(
+                                    article = screen.article,
+                                    viewModel = viewModel,
+                                    onBack = { currentScreen = Screen.Feed }
+                                )
+                            }
+                            is Screen.AdminAuth -> {
+                                AdminAuthScreen(
+                                    viewModel = viewModel,
+                                    onAuthSuccess = {
+                                        currentScreen = Screen.AdminReports
+                                    },
+                                    onBack = { currentScreen = Screen.Feed }
+                                )
+                            }
+                            is Screen.AdminReports -> {
+                                AdminReportsScreen(
+                                    viewModel = viewModel,
+                                    onBack = { currentScreen = Screen.Feed },
+                                    onSignOut = { currentScreen = Screen.Feed }
+                                )
+                            }
                         }
                     }
                 }

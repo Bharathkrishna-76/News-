@@ -465,8 +465,19 @@ fun AdminReportsScreen(
                                 onSaveConfig = { updatedConfig ->
                                     viewModel.updateAppConfig(
                                         updatedConfig,
-                                        onSuccess = { snackbarMessage = "App Branding & Settings Saved!" },
-                                        onError = { snackbarMessage = it }
+                                        onSuccess = {
+                                            if (updatedConfig.isAppSuspended) {
+                                                snackbarMessage = "⛔ App Suspended: Killswitch broadcasted to all mobile devices!"
+                                                android.widget.Toast.makeText(context, "⛔ App Suspended: Killswitch broadcasted to all mobile devices!", android.widget.Toast.LENGTH_LONG).show()
+                                            } else {
+                                                snackbarMessage = "✅ App is Active: All mobiles can now access feeds."
+                                                android.widget.Toast.makeText(context, "✅ App is Active: Broadcasted to all mobiles!", android.widget.Toast.LENGTH_SHORT).show()
+                                            }
+                                        },
+                                        onError = {
+                                            snackbarMessage = "❌ Sync Failed: $it"
+                                            android.widget.Toast.makeText(context, "❌ Broadcast failed: $it", android.widget.Toast.LENGTH_LONG).show()
+                                        }
                                     )
                                 }
                             )

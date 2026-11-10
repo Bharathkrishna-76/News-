@@ -774,14 +774,40 @@ class NewsRepository(
 
     fun getAllFirestoreInstances(): List<FirebaseFirestore> {
         val list = mutableListOf<FirebaseFirestore>()
+        val app = try { com.google.firebase.FirebaseApp.getInstance() } catch (_: Exception) { null }
+
+        // 1. Primary named database for this applet
         try {
-            list.add(FirebaseFirestore.getInstance()) // (default) database
+            if (app != null) {
+                val db1 = FirebaseFirestore.getInstance(app, "ai-studio-android-news-f1c9bb78-0604-4e1c-ad59-235c488c6ee3")
+                if (!list.contains(db1)) list.add(db1)
+            }
         } catch (_: Exception) {}
+
+        // 2. Secondary named database
         try {
-            val app = com.google.firebase.FirebaseApp.getInstance()
-            val namedDb = FirebaseFirestore.getInstance(app, "ai-studio-android-cbd4c337-b738-42d2-aa2e-ee2ac467e95b")
-            if (!list.contains(namedDb)) list.add(namedDb)
+            if (app != null) {
+                val db2 = FirebaseFirestore.getInstance(app, "ai-studio-android-cbd4c337-b738-42d2-aa2e-ee2ac467e95b")
+                if (!list.contains(db2)) list.add(db2)
+            }
         } catch (_: Exception) {}
+
+        // 3. String resource database if present
+        try {
+            val dbId = appContext?.getString(R.string.firestore_database_id)?.trim()
+            if (app != null && !dbId.isNullOrBlank() && dbId != "(default)") {
+                val rDb = FirebaseFirestore.getInstance(app, dbId)
+                if (!list.contains(rDb)) list.add(rDb)
+            }
+        } catch (_: Exception) {}
+
+        // 4. Default database instance
+        try {
+            val defaultDb = if (app != null) FirebaseFirestore.getInstance(app) else FirebaseFirestore.getInstance()
+            if (!list.contains(defaultDb)) list.add(defaultDb)
+        } catch (_: Exception) {}
+
+        // 5. Injected instance
         if (!list.contains(db)) list.add(db)
         return list
     }
@@ -814,22 +840,46 @@ class NewsRepository(
         val registrations = mutableListOf<com.google.firebase.firestore.ListenerRegistration>()
 
         instances.forEachIndexed { index, fs ->
-            listOf("general", "config").forEach { docId ->
+            // Listen to entire collection so any updated config document is instantly picked up
+            try {
+                val colReg = fs.collection("app_config").addSnapshotListener { snapshot, error ->
+                    if (error != null) {
+                        Log.w("NewsRepo", "Config collection listener note on inst $index: ${error.message}")
+                        return@addSnapshotListener
+                    }
+                    if (snapshot != null && !snapshot.isEmpty) {
+                        for (doc in snapshot.documents) {
+                            val data = doc.data
+                            if (data != null) {
+                                val parsed = parseAppConfig(data)
+                                latestConfigs["col_${index}_${doc.id}"] = parsed
+                            }
+                        }
+                        evaluateAndEmit()
+                    }
+                }
+                registrations.add(colReg)
+            } catch (e: Exception) {
+                Log.w("NewsRepo", "Failed to add collection listener on inst $index: ${e.message}")
+            }
+
+            // Also listen specifically to individual key documents
+            listOf("general", "config", "settings", "system", "app_status").forEach { docId ->
                 try {
                     val reg = fs.collection("app_config").document(docId).addSnapshotListener { snapshot, error ->
                         if (error != null) {
-                            Log.w("NewsRepo", "Config listener error on $docId: ${error.message}")
+                            Log.w("NewsRepo", "Config doc listener note on $docId: ${error.message}")
                             return@addSnapshotListener
                         }
                         if (snapshot != null && snapshot.exists() && snapshot.data != null) {
                             val parsed = parseAppConfig(snapshot.data)
-                            latestConfigs["${index}_$docId"] = parsed
+                            latestConfigs["doc_${index}_$docId"] = parsed
                             evaluateAndEmit()
                         }
                     }
                     registrations.add(reg)
                 } catch (e: Exception) {
-                    Log.w("NewsRepo", "Failed to add config listener: ${e.message}")
+                    Log.w("NewsRepo", "Failed to add config listener for $docId: ${e.message}")
                 }
             }
         }
@@ -868,27 +918,44 @@ class NewsRepository(
             "is_app_suspended" to config.isAppSuspended,
             "isSuspended" to config.isAppSuspended,
             "suspend" to config.isAppSuspended,
+            "appSuspended" to config.isAppSuspended,
+            "maintenance" to config.isAppSuspended,
+            "maintenanceMode" to config.isAppSuspended,
+            "isMaintenance" to config.isAppSuspended,
             "status" to if (config.isAppSuspended) "SUSPENDED" else "ACTIVE",
+            "appStatus" to if (config.isAppSuspended) "SUSPENDED" else "ACTIVE",
             "suspensionMessage" to config.suspensionMessage,
-            "updatedAtMillis" to now
+            "maintenanceMessage" to config.suspensionMessage,
+            "updatedAtMillis" to now,
+            "updatedAt" to FieldValue.serverTimestamp()
         )
 
+        val targetDocs = listOf("general", "config", "settings", "system", "app_status")
+        val instances = getAllFirestoreInstances()
+        var atLeastOneSuccess = false
+        val errors = mutableListOf<String>()
+
         coroutineScope {
-            val instances = getAllFirestoreInstances()
             instances.map { f ->
                 async(Dispatchers.IO) {
-                    listOf("general", "config").forEach { docId ->
+                    targetDocs.forEach { docId ->
                         try {
                             f.collection("app_config").document(docId)
                                 .set(payload, SetOptions.merge())
                                 .await()
+                            atLeastOneSuccess = true
                             Log.d("NewsRepo", "Config successfully saved to instance: ${f.app.name} on doc $docId")
                         } catch (e: Exception) {
                             Log.w("NewsRepo", "Failed to write config to firestore instance: ${e.message}")
+                            errors.add("$docId: ${e.message}")
                         }
                     }
                 }
             }.forEach { it.await() }
+        }
+
+        if (!atLeastOneSuccess && errors.isNotEmpty()) {
+            throw IllegalStateException("Failed to broadcast to Firestore: ${errors.firstOrNull()}")
         }
     }
 

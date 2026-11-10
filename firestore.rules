@@ -53,9 +53,8 @@ service cloud.firestore {
 
     // System App Configuration:
     // - Public read and write so status, updates, and maintenance sync seamlessly.
-    match /app_config/{configId} {
-      allow read: if true;
-      allow write: if true;
+    match /app_config/{document=**} {
+      allow read, write: if true;
     }
   }
 }

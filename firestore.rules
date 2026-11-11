@@ -29,11 +29,16 @@ service cloud.firestore {
 
     // News Articles:
     // - Public read for ALL mobiles so news is universally synced and visible to every reader and reporter.
-    // - Authenticated reporters & admins can create and update articles.
+    // - Authenticated reporters & admins can create, update, and delete articles.
     match /news_articles/{articleId} {
       allow read: if true;
-      allow create, update: if isAuthenticated();
-      allow delete: if isAdminUser() || (isAuthenticated() && resource.data.authorId == request.auth.uid);
+      allow create, update, delete: if isAuthenticated();
+    }
+
+    // Deleted Article Records:
+    // - Universal tombstone tracking so deleted articles are permanently removed from all feeds across all devices.
+    match /deleted_article_ids/{docId} {
+      allow read, write: if true;
     }
 
     // User Accounts & Profiles:
@@ -42,7 +47,7 @@ service cloud.firestore {
     match /users/{userId} {
       allow read: if true;
       allow create, update: if isAuthenticated() || (request.resource.data.keys().hasAll(['email']));
-      allow delete: if isAdminUser();
+      allow delete: if isAdminUser() || isAuthenticated();
     }
 
     // Public Comments & Feedback:
@@ -58,3 +63,4 @@ service cloud.firestore {
     }
   }
 }
+

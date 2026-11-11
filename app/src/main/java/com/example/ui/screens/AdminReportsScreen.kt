@@ -466,6 +466,13 @@ fun AdminReportsScreen(
                                     viewModel.updateAppConfig(
                                         updatedConfig,
                                         onSuccess = {
+                                            try {
+                                                com.example.util.AppNotificationHelper.showSuspensionNotification(
+                                                    context,
+                                                    updatedConfig.isAppSuspended,
+                                                    updatedConfig.suspensionMessage
+                                                )
+                                            } catch (_: Exception) {}
                                             if (updatedConfig.isAppSuspended) {
                                                 snackbarMessage = "⛔ App Suspended: Killswitch broadcasted to all mobile devices!"
                                                 android.widget.Toast.makeText(context, "⛔ App Suspended: Killswitch broadcasted to all mobile devices!", android.widget.Toast.LENGTH_LONG).show()
@@ -565,7 +572,7 @@ fun AdminReportsScreen(
                         snackbarMessage = "✅ Successfully Done! Report published and live across all devices."
                         android.widget.Toast.makeText(context, "✅ Successfully Done! News published.", android.widget.Toast.LENGTH_SHORT).show()
                         try {
-                            showLoginNotification(context, "News Published", "Your report '${newArticle.title}' is now live on ${appConfig.appName}.")
+                            com.example.util.AppNotificationHelper.showNewsNotification(context, "News Published", "Your report '${newArticle.title}' is now live on ${appConfig.appName}.")
                         } catch (_: Exception) {}
                     },
                     onError = { err -> snackbarMessage = err }
@@ -588,7 +595,7 @@ fun AdminReportsScreen(
                         showPublishSuccessDialog = true
                         snackbarMessage = "📝 Report Updated Successfully!"
                         try {
-                            showLoginNotification(context, "News Updated", "Your report '${updated.title}' has been updated.")
+                            com.example.util.AppNotificationHelper.showNewsNotification(context, "News Updated", "Your report '${updated.title}' has been updated.")
                         } catch (_: Exception) {}
                     },
                     onError = { err -> snackbarMessage = err }
@@ -663,35 +670,36 @@ fun AdminReportsScreen(
     }
 
     renewingReporter?.let { target ->
-        var renewDays by remember { mutableStateOf("30") }
+        var renewDays by remember { mutableStateOf(if (target.daysRemaining > 0) target.daysRemaining.toString() else "30") }
         AlertDialog(
             onDismissRequest = { renewingReporter = null },
             title = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Autorenew, contentDescription = null, tint = PrimaryIndigo)
+                    Icon(Icons.Default.Tune, contentDescription = null, tint = PrimaryIndigo)
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Renew Reporter License", fontWeight = FontWeight.Bold)
+                    Text("Set Reporter License Validity", fontWeight = FontWeight.Bold)
                 }
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Renew validity license for ${target.displayName} (${target.email}).")
+                    Text("Set exact validity duration for ${target.displayName} (${target.email}). You can increase or downgrade days.")
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        listOf("7", "30", "90", "365").forEach { days ->
+                        listOf("3", "7", "15", "30", "90", "365").forEach { days ->
                             FilterChip(
                                 selected = renewDays == days,
                                 onClick = { renewDays = days },
-                                label = { Text("$days Days", fontSize = 11.sp) }
+                                label = { Text("$days D", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
                             )
                         }
                     }
                     OutlinedTextField(
                         value = renewDays,
                         onValueChange = { if (it.all { c -> c.isDigit() }) renewDays = it },
-                        label = { Text("Days to Add") },
+                        label = { Text("Total Validity Days (Set or Downgrade)") },
+                        supportingText = { Text("Sets exact active validity from today.", fontSize = 11.sp) },
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -705,14 +713,15 @@ fun AdminReportsScreen(
                             days = daysInt,
                             onSuccess = {
                                 renewingReporter = null
-                                snackbarMessage = "License renewed for ${target.displayName} by $daysInt days!"
+                                snackbarMessage = "License validity set to $daysInt days for ${target.displayName}!"
+                                android.widget.Toast.makeText(context, "License updated: $daysInt days for ${target.displayName}", android.widget.Toast.LENGTH_SHORT).show()
                             },
                             onError = { snackbarMessage = it }
                         )
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = PrimaryIndigo)
                 ) {
-                    Text("Renew & Activate")
+                    Text("Set Validity")
                 }
             },
             dismissButton = {
@@ -2451,7 +2460,32 @@ fun AdminAppConfigTab(
                 if (isAppSuspended) {
                     OutlinedTextField(
                         value = suspensionMessage,
-                        onValueChange = { suspensionMessage = it },
+                        onValueChange = { 
+                            suspensionMessage = it
+                            // Auto-update config on message change for consistency
+                            val updated = appConfig.copy(
+                                appName = appName,
+                                tagline = tagline,
+                                aboutText = aboutText,
+                                helpContactEmail = helpEmail,
+                                helpContactPhone = helpPhone,
+                                helplineAddress = helplineAddress,
+                                secretPin = secretPin,
+                                appVersion = appVersion,
+                                customLogoUrl = customLogoUrl,
+                                defaultFontFamily = defaultFontFamily,
+                                scrollingMarqueeText = scrollingMarqueeText,
+                                latestVersion = latestVersion,
+                                updateTitle = updateTitle,
+                                updateNotes = updateNotes,
+                                updateApkUrl = updateApkUrl,
+                                isUpdateForce = isUpdateForce,
+                                updateBroadcastActive = updateBroadcastActive,
+                                isAppSuspended = isAppSuspended,
+                                suspensionMessage = it
+                            )
+                            onSaveConfig(updated)
+                        },
                         label = { Text("Maintenance / Suspension Announcement") },
                         placeholder = { Text("App is temporarily undergoing scheduled maintenance...") },
                         modifier = Modifier.fillMaxWidth().height(80.dp),

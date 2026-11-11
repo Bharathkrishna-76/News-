@@ -28,8 +28,25 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = NewsRepository(application)
     private var reportersJob: Job? = null
 
-    private val _articles = MutableStateFlow<List<NewsArticle>>(getCuratedDefaultArticles())
+    private val _deletedArticleIds = MutableStateFlow<Set<String>>(repository.getLocalDeletedArticleIds())
+    val deletedArticleIds: StateFlow<Set<String>> = _deletedArticleIds
+
+    private var latestFirestoreArticles = listOf<NewsArticle>()
+
+    private val _articles = MutableStateFlow<List<NewsArticle>>(
+        getCuratedDefaultArticles().filterNot { it.id in repository.getLocalDeletedArticleIds() }
+    )
     val articles: StateFlow<List<NewsArticle>> = _articles
+
+    private fun rebuildArticlesList() {
+        val deleted = _deletedArticleIds.value
+        val filteredFirestore = latestFirestoreArticles.filterNot { it.id in deleted }
+        val publishedCloudIds = filteredFirestore.map { it.id }.toSet()
+        val remainingCurated = getCuratedDefaultArticles().filterNot { it.id in publishedCloudIds || it.id in deleted }
+        val fullList = (filteredFirestore + remainingCurated).distinctBy { it.id }.sortedByDescending { it.createdAt?.seconds ?: 0L }
+        _articles.value = fullList
+        _isLoading.value = false
+    }
 
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery
@@ -91,34 +108,54 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        // Observe Articles in parallel without blocking UI
+        // 1. Observe Deleted Article IDs across all devices
+        viewModelScope.launch {
+            repository.observeDeletedArticleIds()
+                .collect { deletedSet ->
+                    _deletedArticleIds.value = deletedSet
+                    rebuildArticlesList()
+                }
+        }
+
+        // 2. Observe Articles from Firestore in parallel without blocking UI
         viewModelScope.launch {
             repository.observeArticles()
                 .catch { e ->
                     Log.w("NewsViewModel", "Firestore observe offline or error: ${e.message}")
                     _isLoading.value = false
-                    if (_articles.value.isEmpty()) {
-                        _articles.value = getCuratedDefaultArticles()
-                    }
+                    rebuildArticlesList()
                 }
                 .collect { list ->
-                    // Published articles from Firestore are prioritised at the top,
-                    // and combined with the full curated multilingual catalog so all devices match and never show "only 1 news"
-                    val publishedCloudIds = list.map { it.id }.toSet()
-                    val remainingCurated = getCuratedDefaultArticles().filterNot { it.id in publishedCloudIds }
-                    val fullList = (list + remainingCurated).distinctBy { it.id }.sortedByDescending { it.createdAt?.seconds ?: 0L }
-                    _articles.value = fullList
-                    _isLoading.value = false
+                    latestFirestoreArticles = list
+                    rebuildArticlesList()
                 }
         }
 
         viewModelScope.launch {
 
-            // Observe App Config
+            // 3. Observe App Config across all mobile devices
             launch {
+                var prevSuspended: Boolean? = null
                 repository.observeAppConfig()
                     .collect { config ->
+                        val wasSuspended = prevSuspended
                         _appConfig.value = config
+                        prevSuspended = config.isAppSuspended
+
+                        // Notify device if status transitioned to suspended or active
+                        if (wasSuspended != null && !wasSuspended && config.isAppSuspended) {
+                            com.example.util.AppNotificationHelper.showSuspensionNotification(
+                                getApplication(),
+                                true,
+                                config.suspensionMessage
+                            )
+                        } else if (wasSuspended != null && wasSuspended && !config.isAppSuspended) {
+                            com.example.util.AppNotificationHelper.showSuspensionNotification(
+                                getApplication(),
+                                false,
+                                ""
+                            )
+                        }
                     }
             }
 
@@ -213,6 +250,13 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
 
             try {
                 repository.addArticle(articleWithId)
+                try {
+                    com.example.util.AppNotificationHelper.showNewsNotification(
+                        getApplication(),
+                        "📰 News Published: ${articleWithId.title}",
+                        articleWithId.summary.ifBlank { articleWithId.content.take(120) }
+                    )
+                } catch (_: Exception) {}
                 onSuccess()
             } catch (e: Exception) {
                 Log.e("NewsViewModel", "Remote Firestore sync error", e)
@@ -241,14 +285,21 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deleteArticle(articleId: String, onSuccess: () -> Unit, onError: (String) -> Unit) {
         viewModelScope.launch {
+            val updated = _deletedArticleIds.value.toMutableSet()
+            updated.add(articleId)
+            _deletedArticleIds.value = updated
+
             val currentList = _articles.value.toMutableList()
             currentList.removeAll { it.id == articleId }
             _articles.value = currentList
+
             try {
                 repository.deleteArticle(articleId)
+                rebuildArticlesList()
                 onSuccess()
             } catch (e: Exception) {
                 Log.w("NewsViewModel", "Remote delete notice: ${e.message}; local state updated")
+                rebuildArticlesList()
                 onSuccess()
             }
         }

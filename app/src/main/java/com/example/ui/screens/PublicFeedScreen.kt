@@ -41,6 +41,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -398,72 +399,47 @@ fun PublicFeedScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // Brand Logo + Secret 5s Hold Gateway
+                        // Brand Logo - only staff can trigger portal gateway
+                        val user = Firebase.auth.currentUser
+                        val userEmail = user?.email?.trim()?.lowercase().orEmpty()
+                        val isSuperAdmin = userEmail == "echo.cloud76@gmail.com"
+                        val isStaff = isSuperAdmin || (currentUserProfile != null && (currentUserProfile!!.isAdmin || currentUserProfile!!.isReporter))
+
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(16.dp))
-                                .pointerInput(Unit) {
-                                    detectTapGestures(
-                                        onPress = {
-                                            val user = Firebase.auth.currentUser
-                                            val userEmail = user?.email?.trim()?.lowercase().orEmpty()
-                                            val isStaff = userEmail == "echo.cloud76@gmail.com" || (currentUserProfile != null && (currentUserProfile!!.isAdmin || currentUserProfile!!.isReporter))
-                                            
-                                            if (user == null) {
-                                                android.widget.Toast.makeText(context, "Please sign in with Google to access newsroom.", android.widget.Toast.LENGTH_SHORT).show()
-                                                showStartupSignInDialog = true
-                                                return@detectTapGestures
-                                            }
-                                            
-                                            if (!isStaff) {
-                                                android.widget.Toast.makeText(context, "Access restricted to authorized administrators and reporters.", android.widget.Toast.LENGTH_SHORT).show()
-                                                return@detectTapGestures
-                                            }
-                                            isHoldingLogo = true
-                                            try {
-                                                tryAwaitRelease()
-                                            } finally {
-                                                isHoldingLogo = false
-                                            }
-                                        }
-                                    )
-                                }
+                                .then(
+                                    if (isStaff) {
+                                        Modifier.clickable { onNavigateToAdmin() }
+                                    } else {
+                                        Modifier
+                                    }
+                                )
                                 .padding(2.dp)
                                 .testTag("app_branding_logo")
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                if (isHoldingLogo && holdProgress > 0f) {
-                                    CircularProgressIndicator(
-                                        progress = { holdProgress },
-                                        modifier = Modifier.size(46.dp),
-                                        color = PrimaryIndigo,
-                                        strokeWidth = 3.dp
-                                    )
-                                }
-
-                                Surface(
-                                    modifier = Modifier.size(38.dp),
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = PrimaryIndigo,
-                                    shadowElevation = 3.dp
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        if (appConfig.customLogoUrl.isNotBlank()) {
-                                            AsyncImage(
-                                                model = appConfig.customLogoUrl,
-                                                contentDescription = "Logo",
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier.fillMaxSize()
-                                            )
-                                        } else {
-                                            Icon(
-                                                imageVector = Icons.Default.Campaign,
-                                                contentDescription = null,
-                                                tint = Color.White,
-                                                modifier = Modifier.size(22.dp)
-                                            )
-                                        }
+                            Surface(
+                                modifier = Modifier.size(38.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                color = PrimaryIndigo,
+                                shadowElevation = 3.dp
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    if (appConfig.customLogoUrl.isNotBlank()) {
+                                        AsyncImage(
+                                            model = appConfig.customLogoUrl,
+                                            contentDescription = "Logo",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Default.Campaign,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(22.dp)
+                                        )
                                     }
                                 }
                             }
@@ -493,12 +469,24 @@ fun PublicFeedScreen(
                                         fontWeight = FontWeight.Bold,
                                         color = LiveBroadcastRed
                                     )
+                                    if (isStaff) {
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Badge(containerColor = PrimaryIndigo.copy(alpha = 0.2f)) {
+                                            Text(
+                                                text = if (isSuperAdmin) "ADMIN" else "REPORTER",
+                                                color = PrimaryIndigo,
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(horizontal = 4.dp)
+                                            )
+                                        }
+                                    }
                                 }
                                 Text(
-                                    text = if (isHoldingLogo) "Hold ${(10 - (holdProgress * 10)).toInt()}s for Gateway..." else "$todayFormatted • Daily Edition",
+                                    text = if (isStaff) "Tap logo for Studio Portal • $todayFormatted" else "$todayFormatted • Daily Edition",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (isHoldingLogo) PrimaryIndigo else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    fontWeight = if (isHoldingLogo) FontWeight.Bold else FontWeight.Normal
+                                    color = if (isStaff) PrimaryIndigo else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = if (isStaff) FontWeight.SemiBold else FontWeight.Normal
                                 )
                             }
                         }
@@ -1716,32 +1704,16 @@ fun AppSuspendedView(
     appConfig: AppConfig,
     onOpenAdminGateway: () -> Unit
 ) {
+    val currentUser = Firebase.auth.currentUser
+    val isSuperAdmin = currentUser?.email?.equals("echo.cloud76@gmail.com", ignoreCase = true) == true
+
+    var showPinDialog by remember { mutableStateOf(false) }
+    var enteredPin by remember { mutableStateOf("") }
+    var pinError by remember { mutableStateOf(false) }
+
     val displayMessage = remember(appConfig.suspensionMessage, appConfig.appName) {
         if (appConfig.suspensionMessage.isNotBlank()) appConfig.suspensionMessage
-        else "The ${appConfig.appName} service is currently undergoing scheduled maintenance. Please check back soon."
-    }
-
-    var isHoldingLogo by remember { mutableStateOf(false) }
-    var holdProgress by remember { mutableFloatStateOf(0f) }
-
-    LaunchedEffect(isHoldingLogo) {
-        if (isHoldingLogo) {
-            val totalDurationMs = 10000L
-            val stepMs = 50L
-            var accumulated = 0L
-            while (accumulated < totalDurationMs && isHoldingLogo) {
-                delay(stepMs)
-                accumulated += stepMs
-                holdProgress = (accumulated.toFloat() / totalDurationMs).coerceIn(0f, 1f)
-            }
-            if (isHoldingLogo && holdProgress >= 1f) {
-                isHoldingLogo = false
-                holdProgress = 0f
-                onOpenAdminGateway()
-            }
-        } else {
-            holdProgress = 0f
-        }
+        else "The ${appConfig.appName} service is currently undergoing scheduled maintenance. Regular news feeds and app services are temporarily unavailable. Please check back later."
     }
 
     Box(
@@ -1765,69 +1737,19 @@ fun AppSuspendedView(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                // Interactive 10-second hold App Logo / Badge
+                // Suspended Shield / Maintenance Icon (Non-interactive for general public)
                 Box(
                     modifier = Modifier
-                        .size(96.dp)
-                        .pointerInput(Unit) {
-                            detectTapGestures(
-                                onPress = {
-                                    isHoldingLogo = true
-                                    tryAwaitRelease()
-                                    isHoldingLogo = false
-                                }
-                            )
-                        },
+                        .size(80.dp)
+                        .clip(CircleShape)
+                        .background(Color.Red.copy(alpha = 0.12f)),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (holdProgress > 0f) {
-                        CircularProgressIndicator(
-                            progress = { holdProgress },
-                            modifier = Modifier.size(96.dp),
-                            color = PrimaryIndigo,
-                            strokeWidth = 4.dp
-                        )
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .size(76.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (holdProgress > 0f)
-                                    Brush.linearGradient(listOf(PrimaryIndigo, SecondaryTeal))
-                                else
-                                    Brush.linearGradient(listOf(Color.Red.copy(alpha = 0.15f), Color.Red.copy(alpha = 0.05f)))
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (appConfig.customLogoUrl.isNotBlank()) {
-                            AsyncImage(
-                                model = appConfig.customLogoUrl,
-                                contentDescription = "Logo",
-                                modifier = Modifier
-                                    .size(54.dp)
-                                    .clip(CircleShape),
-                                contentScale = ContentScale.Crop
-                            )
-                        } else {
-                            Icon(
-                                imageVector = if (holdProgress > 0f) Icons.Default.LockOpen else Icons.Default.Campaign,
-                                contentDescription = "Hold for Admin",
-                                tint = if (holdProgress > 0f) Color.White else Color.Red,
-                                modifier = Modifier.size(40.dp)
-                            )
-                        }
-                    }
-                }
-
-                if (isHoldingLogo) {
-                    val remainingSec = kotlin.math.ceil((1f - holdProgress) * 10).toInt().coerceAtLeast(1)
-                    Text(
-                        text = "Authenticating... Keep holding for ${remainingSec}s",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = PrimaryIndigo,
-                        fontWeight = FontWeight.Bold
+                    Icon(
+                        imageVector = Icons.Default.Block,
+                        contentDescription = "App Suspended",
+                        tint = Color.Red,
+                        modifier = Modifier.size(46.dp)
                     )
                 }
 
@@ -1836,7 +1758,7 @@ fun AppSuspendedView(
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.ExtraBold,
                     color = MaterialTheme.colorScheme.onSurface,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                    textAlign = TextAlign.Center
                 )
 
                 Surface(
@@ -1850,7 +1772,7 @@ fun AppSuspendedView(
                         style = MaterialTheme.typography.bodyMedium,
                         lineHeight = 22.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        textAlign = TextAlign.Center,
                         modifier = Modifier.padding(16.dp)
                     )
                 }
@@ -1863,8 +1785,90 @@ fun AppSuspendedView(
                         fontWeight = FontWeight.Bold
                     )
                 }
+
+                // If user is already logged in as Admin, show direct Staff Gateway button
+                if (isSuperAdmin) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Button(
+                        onClick = onOpenAdminGateway,
+                        colors = ButtonDefaults.buttonColors(containerColor = PrimaryIndigo),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                    ) {
+                        Icon(Icons.Default.AdminPanelSettings, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Staff Portal (Admin Access)", fontWeight = FontWeight.Bold)
+                    }
+                } else {
+                    // Discreet emergency admin unlock for echo.cloud76@gmail.com via PIN
+                    TextButton(
+                        onClick = { showPinDialog = true },
+                        modifier = Modifier.padding(top = 4.dp)
+                    ) {
+                        Text(
+                            "Administrator Unlock",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                        )
+                    }
+                }
             }
         }
+    }
+
+    if (showPinDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                showPinDialog = false
+                enteredPin = ""
+                pinError = false
+            },
+            title = {
+                Text("Administrator Verification", fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Enter the 4-digit administrator security PIN to open the management portal.")
+                    OutlinedTextField(
+                        value = enteredPin,
+                        onValueChange = {
+                            if (it.length <= 6) {
+                                enteredPin = it
+                                pinError = false
+                            }
+                        },
+                        label = { Text("Admin PIN") },
+                        isError = pinError,
+                        supportingText = if (pinError) { { Text("Invalid PIN", color = MaterialTheme.colorScheme.error) } } else null,
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val correctPin = appConfig.secretPin.ifBlank { "7676" }
+                        if (enteredPin.trim() == correctPin.trim()) {
+                            showPinDialog = false
+                            enteredPin = ""
+                            onOpenAdminGateway()
+                        } else {
+                            pinError = true
+                        }
+                    }
+                ) {
+                    Text("Unlock")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPinDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }
 

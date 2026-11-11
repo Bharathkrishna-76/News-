@@ -267,7 +267,58 @@ class NewsRepository(
         }
     }
 
+    fun getLocalDeletedArticleIds(): Set<String> {
+        val sp = appContext?.getSharedPreferences("cityvoice_deleted_articles", Context.MODE_PRIVATE) ?: return emptySet()
+        return sp.getStringSet("deleted_ids", emptySet())?.toSet() ?: emptySet()
+    }
+
+    fun recordArticleDeletedLocally(id: String) {
+        val sp = appContext?.getSharedPreferences("cityvoice_deleted_articles", Context.MODE_PRIVATE) ?: return
+        val current = sp.getStringSet("deleted_ids", emptySet())?.toMutableSet() ?: mutableSetOf()
+        current.add(id)
+        sp.edit().putStringSet("deleted_ids", current).apply()
+    }
+
+    fun observeDeletedArticleIds(): Flow<Set<String>> = callbackFlow {
+        val localDeleted = getLocalDeletedArticleIds()
+        val deletedSet = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+        deletedSet.addAll(localDeleted)
+        trySend(deletedSet.toSet())
+
+        val instances = getAllFirestoreInstances()
+        val registrations = mutableListOf<com.google.firebase.firestore.ListenerRegistration>()
+
+        instances.forEachIndexed { index, fs ->
+            try {
+                val reg = fs.collection("deleted_article_ids").addSnapshotListener { snapshot, error ->
+                    if (error != null) {
+                        Log.w("NewsRepo", "Deleted IDs listener note on instance $index: ${error.message}")
+                        return@addSnapshotListener
+                    }
+                    if (snapshot != null) {
+                        val ids = snapshot.documents.map { it.id }.filter { it.isNotBlank() }
+                        deletedSet.addAll(ids)
+                        ids.forEach { recordArticleDeletedLocally(it) }
+                        trySend(deletedSet.toSet())
+                    }
+                }
+                registrations.add(reg)
+            } catch (e: Exception) {
+                Log.w("NewsRepo", "Failed to register deleted IDs listener: ${e.message}")
+            }
+        }
+
+        awaitClose {
+            registrations.forEach { it.remove() }
+        }
+    }
+
     suspend fun deleteArticle(articleId: String) {
+        recordArticleDeletedLocally(articleId)
+        val tombstone = mapOf(
+            "id" to articleId,
+            "deletedAt" to FieldValue.serverTimestamp()
+        )
         try {
             coroutineScope {
                 val instances = getAllFirestoreInstances()
@@ -279,6 +330,13 @@ class NewsRepository(
                                 .await()
                         } catch (e: Exception) {
                             Log.w("NewsRepo", "Failed to delete article on instance: ${e.message}")
+                        }
+                        try {
+                            f.collection("deleted_article_ids").document(articleId)
+                                .set(tombstone, SetOptions.merge())
+                                .await()
+                        } catch (e: Exception) {
+                            Log.w("NewsRepo", "Failed to write deleted tombstone: ${e.message}")
                         }
                     }
                 }.forEach { it.await() }
@@ -494,20 +552,13 @@ class NewsRepository(
         }
     }
 
-    suspend fun renewReporterLicense(userId: String, additionalDays: Int) {
+    suspend fun renewReporterLicense(userId: String, days: Int) {
         requireUserId()
         try {
-            val doc = usersCollection.document(userId).get().await()
-            val existing = doc.toObject(UserProfile::class.java)
-            val baseTime = if (existing != null && existing.licenseExpiresAtMillis > System.currentTimeMillis()) {
-                existing.licenseExpiresAtMillis
-            } else {
-                System.currentTimeMillis()
-            }
-            val newExpiry = baseTime + (additionalDays.toLong() * 24 * 60 * 60 * 1000)
+            val newExpiry = System.currentTimeMillis() + (days.toLong() * 24 * 60 * 60 * 1000L)
             usersCollection.document(userId).update(
                 mapOf(
-                    "licenseDays" to additionalDays,
+                    "licenseDays" to days,
                     "licenseExpiresAtMillis" to newExpiry,
                     "isActive" to true,
                     "status" to "ACTIVE"
@@ -827,37 +878,30 @@ class NewsRepository(
         val app = try { com.google.firebase.FirebaseApp.getInstance() } catch (_: Exception) { null }
 
         // 1. Primary named database for this applet
+        val appletDbId = "ai-studio-android-cbd4c337-b738-42d2-aa2e-ee2ac467e95b"
         try {
             if (app != null) {
-                val db1 = FirebaseFirestore.getInstance(app, "ai-studio-android-news-f1c9bb78-0604-4e1c-ad59-235c488c6ee3")
+                val db1 = FirebaseFirestore.getInstance(app, appletDbId)
                 if (!list.contains(db1)) list.add(db1)
             }
         } catch (_: Exception) {}
 
-        // 2. Secondary named database
-        try {
-            if (app != null) {
-                val db2 = FirebaseFirestore.getInstance(app, "ai-studio-android-cbd4c337-b738-42d2-aa2e-ee2ac467e95b")
-                if (!list.contains(db2)) list.add(db2)
-            }
-        } catch (_: Exception) {}
-
-        // 3. String resource database if present
+        // 2. String resource database if present
         try {
             val dbId = appContext?.getString(R.string.firestore_database_id)?.trim()
-            if (app != null && !dbId.isNullOrBlank() && dbId != "(default)") {
+            if (app != null && !dbId.isNullOrBlank() && dbId != "(default)" && dbId != appletDbId) {
                 val rDb = FirebaseFirestore.getInstance(app, dbId)
                 if (!list.contains(rDb)) list.add(rDb)
             }
         } catch (_: Exception) {}
 
-        // 4. Default database instance
+        // 3. Default database instance
         try {
             val defaultDb = if (app != null) FirebaseFirestore.getInstance(app) else FirebaseFirestore.getInstance()
             if (!list.contains(defaultDb)) list.add(defaultDb)
         } catch (_: Exception) {}
 
-        // 5. Injected instance
+        // 4. Injected instance
         if (!list.contains(db)) list.add(db)
         return list
     }

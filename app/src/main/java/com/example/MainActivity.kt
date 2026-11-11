@@ -40,6 +40,10 @@ class MainActivity : ComponentActivity() {
         }
 
         try {
+            com.example.util.AppNotificationHelper.initChannels(this)
+        } catch (_: Exception) {}
+
+        try {
             if (com.google.firebase.FirebaseApp.getApps(this).isEmpty()) {
                 val options = com.google.firebase.FirebaseOptions.fromResource(this)
                 if (options != null) {
@@ -52,10 +56,6 @@ class MainActivity : ComponentActivity() {
             android.util.Log.w("MainActivity", "FirebaseApp init handled: ${e.message}")
         }
 
-        try {
-            com.google.firebase.Firebase.auth.signOut()
-        } catch (_: Exception) {}
-
         enableEdgeToEdge()
 
         val inviteUri = intent?.data
@@ -63,6 +63,32 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val viewModel: NewsViewModel = viewModel()
+
+            // Request Notification permission on Android 13+ (API 33)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                val permissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                    androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+                ) { /* permission result handled */ }
+                
+                LaunchedEffect(Unit) {
+                    val hasNotif = androidx.core.content.ContextCompat.checkSelfPermission(
+                        this@MainActivity,
+                        android.Manifest.permission.POST_NOTIFICATIONS
+                    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                    if (!hasNotif) {
+                        permissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                }
+            }
+
+            // Keep user persistent login session across app relaunches until explicit logout
+            LaunchedEffect(Unit) {
+                val existingAuthUser = Firebase.auth.currentUser
+                if (existingAuthUser != null) {
+                    viewModel.loadUserProfile(existingAuthUser)
+                }
+            }
+
             val themeMode by viewModel.themeMode.collectAsState()
             val systemDark = isSystemInDarkTheme()
             val isDark = when (themeMode) {

@@ -298,28 +298,7 @@ const val TYPE_GOOGLE_ID_TOKEN_CREDENTIAL = "com.google.android.libraries.identi
 
 fun showLoginNotification(context: Context, title: String, message: String) {
     try {
-        val channelId = "cityvoice_auth_alerts"
-        val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-            val channel = android.app.NotificationChannel(
-                channelId,
-                "Authentication Alerts",
-                android.app.NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = "Notifies when reporters or admins log in"
-            }
-            notificationManager?.createNotificationChannel(channel)
-        }
-
-        val notification = androidx.core.app.NotificationCompat.Builder(context, channelId)
-            .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle(title)
-            .setContentText(message)
-            .setPriority(androidx.core.app.NotificationCompat.PRIORITY_HIGH)
-            .setAutoCancel(true)
-            .build()
-
-        notificationManager?.notify(1001, notification)
+        com.example.util.AppNotificationHelper.showAuthNotification(context, title, message)
     } catch (e: Exception) {
         Log.i("Auth", "Notification skipped: ${e.message}")
     }

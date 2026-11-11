@@ -42,9 +42,12 @@ data class UserProfile(
     }
 
     val daysRemaining: Int get() {
-        if (isAdmin || isReader || licenseExpiresAtMillis <= 0L) return 999
-        val diff = licenseExpiresAtMillis - System.currentTimeMillis()
-        return if (diff <= 0) 0 else (diff / (1000 * 60 * 60 * 24)).toInt()
+        if (isAdmin || isReader) return 0
+        if (licenseExpiresAtMillis > 0L) {
+            val diff = licenseExpiresAtMillis - System.currentTimeMillis()
+            return if (diff <= 0L) 0 else ((diff + 86399999L) / (1000L * 60 * 60 * 24L)).toInt()
+        }
+        return if (licenseDays > 0) licenseDays else 0
     }
 
     fun buildDirectLink(downloadBaseUrl: String): String {
@@ -62,14 +65,14 @@ data class AppConfig(
     val helpContactEmail: String = "echo.cloud76@gmail.com",
     val helpContactPhone: String = "+91 98450 12345",
     val helplineAddress: String = "City Media Complex, 4th Floor, Metro Center",
-    val appVersion: String = "v3.1.4",
+    val appVersion: String = "v3.1.6",
     val secretPin: String = "7676",
     val customLogoUrl: String = "",
     val defaultFontFamily: String = "Default",
     val scrollingMarqueeText: String = "Welcome to CityVoice • Real-time verified local news • Live Kannada, English, Telugu & Hindi reports",
-    val latestVersion: String = "3.1.4",
+    val latestVersion: String = "3.1.6",
     val updateTitle: String = "🚀 CityVoice Latest Version Update",
-    val updateNotes: String = "• Updated security permissions & reporter access control\n• Live Open-Meteo weather integration\n• Automatic image compression under 300KB",
+    val updateNotes: String = "• Real-time news sync across all devices\n• Instant remote killswitch maintenance broadcast\n• Flexible reporter license validity management\n• Permanent article deletion & persistent session sign-in",
     val updateApkUrl: String = "https://ais-pre-i5p5xu2oaqof7x5ryrp3v3-479721705625.asia-southeast1.run.app/CityVoice.apk",
     val isUpdateForce: Boolean = false,
     val updateBroadcastActive: Boolean = false,

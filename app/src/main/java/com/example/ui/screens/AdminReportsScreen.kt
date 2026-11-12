@@ -670,59 +670,65 @@ fun AdminReportsScreen(
     }
 
     renewingReporter?.let { target ->
-        var renewDays by remember { mutableStateOf(if (target.daysRemaining > 0) target.daysRemaining.toString() else "30") }
+        var renewDays by remember { mutableStateOf(target.daysRemaining.toString()) }
+        var selectedMode by remember { mutableStateOf("SET") } // "INCREASE", "DECREASE", "SET"
+        
+        val newDaysPreview = remember(renewDays, selectedMode, target.daysRemaining) {
+            val d = renewDays.toIntOrNull() ?: 0
+            when (selectedMode) {
+                "INCREASE" -> target.daysRemaining + d
+                "DECREASE" -> (target.daysRemaining - d).coerceAtLeast(0)
+                else -> d
+            }
+        }
+
         AlertDialog(
             onDismissRequest = { renewingReporter = null },
             title = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Default.Tune, contentDescription = null, tint = PrimaryIndigo)
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Set Reporter License Validity", fontWeight = FontWeight.Bold)
+                    Text("Manage License: ${target.displayName}")
                 }
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Set exact validity duration for ${target.displayName} (${target.email}). You can increase or downgrade days.")
+                    Text("Select mode and set days.")
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        listOf("3", "7", "15", "30", "90", "365").forEach { days ->
+                        listOf("SET", "INCREASE", "DECREASE").forEach { mode ->
                             FilterChip(
-                                selected = renewDays == days,
-                                onClick = { renewDays = days },
-                                label = { Text("$days D", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                                selected = selectedMode == mode,
+                                onClick = { selectedMode = mode },
+                                label = { Text(mode, fontSize = 10.sp) }
                             )
                         }
                     }
+                    
                     OutlinedTextField(
                         value = renewDays,
                         onValueChange = { if (it.all { c -> c.isDigit() }) renewDays = it },
-                        label = { Text("Total Validity Days (Set or Downgrade)") },
-                        supportingText = { Text("Sets exact active validity from today.", fontSize = 11.sp) },
+                        label = { Text("Days ($selectedMode)") },
                         modifier = Modifier.fillMaxWidth()
                     )
+                    
+                    Text("Preview: ${target.daysRemaining} -> $newDaysPreview days", fontWeight = FontWeight.Bold, color = PrimaryIndigo)
                 }
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        val daysInt = renewDays.toIntOrNull() ?: 30
+                        val d = renewDays.toIntOrNull() ?: 0
                         viewModel.renewReporterLicense(
                             userId = target.id,
-                            days = daysInt,
-                            onSuccess = {
-                                renewingReporter = null
-                                snackbarMessage = "License validity set to $daysInt days for ${target.displayName}!"
-                                android.widget.Toast.makeText(context, "License updated: $daysInt days for ${target.displayName}", android.widget.Toast.LENGTH_SHORT).show()
-                            },
+                            days = d,
+                            onSuccess = { renewingReporter = null },
                             onError = { snackbarMessage = it }
                         )
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = PrimaryIndigo)
-                ) {
-                    Text("Set Validity")
-                }
+                    }
+                ) { Text("Apply") }
             },
             dismissButton = {
                 TextButton(onClick = { renewingReporter = null }) {

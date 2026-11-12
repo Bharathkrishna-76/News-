@@ -197,25 +197,6 @@ class NewsRepository(
             Log.e("NewsRepo", "Primary write failed for article $docId", e)
             throw e
         }
-
-        try {
-            coroutineScope {
-                val instances = getAllFirestoreInstances()
-                instances.map { f ->
-                    async(Dispatchers.IO) {
-                        try {
-                            f.collection("news_articles").document(docId)
-                                .set(payload, SetOptions.merge())
-                                .await()
-                        } catch (e: Exception) {
-                            Log.w("NewsRepo", "Failed to add article to secondary instance: ${e.message}")
-                        }
-                    }
-                }.forEach { it.await() }
-            }
-        } catch (e: Exception) {
-            Log.w("NewsRepo", "Secondary broadcast warning: ${e.message}")
-        }
     }
 
     suspend fun updateArticle(article: NewsArticle) {
@@ -411,11 +392,23 @@ class NewsRepository(
             if (inviteData != null && inviteData.exists()) {
                 val invitedProfile = inviteData.toObject(UserProfile::class.java)
                 if (invitedProfile != null) {
+                    val updates = mutableMapOf<String, Any>()
+                    
+                    // Always merge newer license days/expiry from invite if present
+                    val existingDays = snapshot.toObject(UserProfile::class.java)?.licenseDays ?: 0
+                    if (invitedProfile.licenseDays > existingDays) {
+                        updates["licenseDays"] = invitedProfile.licenseDays
+                        updates["licenseExpiresAtMillis"] = System.currentTimeMillis() + (invitedProfile.licenseDays.toLong() * 24 * 60 * 60 * 1000)
+                    }
+
                     assignedRole = if (invitedProfile.role.isNotBlank()) invitedProfile.role else UserRole.REPORTER.name
                     initialLicenseDays = if (invitedProfile.licenseDays > 0) invitedProfile.licenseDays else 30
-                    // Activate upon sign-in with full granted license period
                     computedExpiry = System.currentTimeMillis() + (initialLicenseDays.toLong() * 24 * 60 * 60 * 1000)
                     foundInvite = true
+                    
+                    if (updates.isNotEmpty()) {
+                        docRef.update(updates).await()
+                    }
                     if (inviteData.id != uid) {
                         try { inviteData.reference.delete().await() } catch (_: Exception) {}
                     }

@@ -56,6 +56,7 @@ fun ArticleEditorDialog(
     var showComments by remember { mutableStateOf(article?.showComments ?: true) }
     var showLikes by remember { mutableStateOf(article?.showLikes ?: true) }
     var showViews by remember { mutableStateOf(article?.showViews ?: true) }
+    var isPublishing by remember { mutableStateOf(false) }
 
     // Auto-extract thumbnail as user types or pastes YouTube URL
     val autoYoutubeThumb = remember(youtubeUrl) {
@@ -593,6 +594,7 @@ fun ArticleEditorDialog(
                         android.widget.Toast.makeText(context, "Please enter article content", android.widget.Toast.LENGTH_SHORT).show()
                         return@Button
                     }
+                    isPublishing = true
                     val finalThumb = if (autoYoutubeThumb.isNotBlank()) autoYoutubeThumb else imageUrl
                     val newObj = article?.copy(
                         title = title,
@@ -630,11 +632,16 @@ fun ArticleEditorDialog(
                     onSave(newObj)
                 },
                 modifier = Modifier.testTag("save_article_button"),
-                shape = RoundedCornerShape(12.dp)
+                shape = RoundedCornerShape(12.dp),
+                enabled = !isPublishing
             ) {
-                Icon(Icons.Default.Publish, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(if (article == null) "Publish Report" else "Save Changes")
+                if (isPublishing) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 2.dp)
+                } else {
+                    Icon(Icons.Default.Publish, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(if (article == null) "Publish Report" else "Save Changes")
+                }
             }
         },
         dismissButton = {

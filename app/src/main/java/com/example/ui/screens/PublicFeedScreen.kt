@@ -1716,6 +1716,33 @@ fun AppSuspendedView(
         else "The ${appConfig.appName} service is currently undergoing scheduled maintenance. Regular news feeds and app services are temporarily unavailable. Please check back later."
     }
 
+    var isHoldingLogo by remember { mutableStateOf(false) }
+    var holdProgress by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(isHoldingLogo) {
+        if (isHoldingLogo) {
+            val totalDurationMs = 10000L
+            val stepMs = 50L
+            var accumulated = 0L
+            while (accumulated < totalDurationMs && isHoldingLogo) {
+                kotlinx.coroutines.delay(stepMs)
+                accumulated += stepMs
+                holdProgress = (accumulated.toFloat() / totalDurationMs).coerceIn(0f, 1f)
+            }
+            if (isHoldingLogo && holdProgress >= 1f) {
+                isHoldingLogo = false
+                holdProgress = 0f
+                if (isSuperAdmin) {
+                    onOpenAdminGateway()
+                } else {
+                    showPinDialog = true
+                }
+            }
+        } else {
+            holdProgress = 0f
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1737,19 +1764,56 @@ fun AppSuspendedView(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                // Suspended Shield / Maintenance Icon (Non-interactive for general public)
+                // Secret 10-second hold on Maintenance Logo
                 Box(
                     modifier = Modifier
-                        .size(80.dp)
-                        .clip(CircleShape)
-                        .background(Color.Red.copy(alpha = 0.12f)),
+                        .size(96.dp)
+                        .pointerInput(Unit) {
+                            detectTapGestures(
+                                onPress = {
+                                    isHoldingLogo = true
+                                    try {
+                                        tryAwaitRelease()
+                                    } finally {
+                                        isHoldingLogo = false
+                                    }
+                                }
+                            )
+                        },
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Block,
-                        contentDescription = "App Suspended",
-                        tint = Color.Red,
-                        modifier = Modifier.size(46.dp)
+                    if (holdProgress > 0f) {
+                        CircularProgressIndicator(
+                            progress = { holdProgress },
+                            modifier = Modifier.size(96.dp),
+                            color = PrimaryIndigo,
+                            strokeWidth = 4.dp
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(80.dp)
+                            .clip(CircleShape)
+                            .background(if (holdProgress > 0f) PrimaryIndigo.copy(alpha = 0.2f) else Color.Red.copy(alpha = 0.12f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (holdProgress > 0f) Icons.Default.LockOpen else Icons.Default.Block,
+                            contentDescription = "Maintenance Icon",
+                            tint = if (holdProgress > 0f) PrimaryIndigo else Color.Red,
+                            modifier = Modifier.size(46.dp)
+                        )
+                    }
+                }
+
+                if (isHoldingLogo && holdProgress > 0f) {
+                    val remainingSec = kotlin.math.ceil((1f - holdProgress) * 10).toInt().coerceAtLeast(1)
+                    Text(
+                        text = "Authenticating... Hold for ${remainingSec}s",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = PrimaryIndigo,
+                        fontWeight = FontWeight.Bold
                     )
                 }
 
@@ -1784,35 +1848,6 @@ fun AppSuspendedView(
                         color = PrimaryIndigo,
                         fontWeight = FontWeight.Bold
                     )
-                }
-
-                // If user is already logged in as Admin, show direct Staff Gateway button
-                if (isSuperAdmin) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Button(
-                        onClick = onOpenAdminGateway,
-                        colors = ButtonDefaults.buttonColors(containerColor = PrimaryIndigo),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                    ) {
-                        Icon(Icons.Default.AdminPanelSettings, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Staff Portal (Admin Access)", fontWeight = FontWeight.Bold)
-                    }
-                } else {
-                    // Discreet emergency admin unlock for echo.cloud76@gmail.com via PIN
-                    TextButton(
-                        onClick = { showPinDialog = true },
-                        modifier = Modifier.padding(top = 4.dp)
-                    ) {
-                        Text(
-                            "Administrator Unlock",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                        )
-                    }
                 }
             }
         }

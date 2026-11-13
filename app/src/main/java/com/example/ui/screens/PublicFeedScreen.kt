@@ -90,12 +90,22 @@ fun PublicFeedScreen(
     
     val currentUserProfile by viewModel.currentUserProfile.collectAsState()
     val allComments by viewModel.allComments.collectAsState()
+    val currentUserStreak by viewModel.currentUserStreak.collectAsState()
+    val streakBanner by viewModel.streakMilestoneBanner.collectAsState()
     val currentUser = Firebase.auth.currentUser
     
     val credentialManager = remember { androidx.credentials.CredentialManager.create(context) }
     val scope = rememberCoroutineScope()
     var isSigningInGoogle by remember { mutableStateOf(false) }
     var showProfileEditDialog by remember { mutableStateOf(false) }
+    var showStreakDialog by remember { mutableStateOf(false) }
+
+    if (showStreakDialog) {
+        UserStreakDetailsDialog(
+            streak = currentUserStreak,
+            onDismiss = { showStreakDialog = false }
+        )
+    }
 
     if (showProfileEditDialog) {
         val activeProfile = currentUserProfile ?: UserProfile(
@@ -157,7 +167,7 @@ fun PublicFeedScreen(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
-                        text = "Welcome to MoodalaKirana (CityVoice). Please sign in with Google to access live news, discussions, and updates.",
+                        text = "Welcome to CityVoice. Please sign in with Google to access live news, discussions, and updates.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
                     )
@@ -546,6 +556,13 @@ fun PublicFeedScreen(
 
                             Spacer(modifier = Modifier.width(6.dp))
 
+                            UserStreakPill(
+                                streak = currentUserStreak,
+                                onClick = { showStreakDialog = true }
+                            )
+
+                            Spacer(modifier = Modifier.width(6.dp))
+
                             // Profile Button
                             FilledTonalIconButton(
                                 onClick = { activeNavTab = FeedNavigationTab.PROFILE },
@@ -760,7 +777,9 @@ fun PublicFeedScreen(
                     isSigningIn = isSigningInGoogle,
                     likedCount = likedIds.size,
                     savedCount = bookmarkedIds.size,
-                    commentsCount = allComments.count { it.userId == (currentUser?.uid ?: "") || (it.userEmail.isNotBlank() && it.userEmail.equals(currentUser?.email, ignoreCase = true)) }
+                    commentsCount = allComments.count { it.userId == (currentUser?.uid ?: "") || (it.userEmail.isNotBlank() && it.userEmail.equals(currentUser?.email, ignoreCase = true)) },
+                    userStreak = currentUserStreak,
+                    onOpenStreakDetails = { showStreakDialog = true }
                 )
             } else {
                 Column(modifier = Modifier.fillMaxSize()) {
@@ -773,6 +792,45 @@ fun PublicFeedScreen(
                             customMarqueeText = appConfig.scrollingMarqueeText,
                             onArticleClick = onArticleClick
                         )
+                    }
+                }
+
+                // Daily Active Streak Celebration Banner
+                if (!streakBanner.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color(0xFFFF6B35).copy(alpha = 0.13f),
+                        border = BorderStroke(1.dp, Color(0xFFFF6B35).copy(alpha = 0.35f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 4.dp)
+                            .clickable { showStreakDialog = true }
+                            .testTag("streak_milestone_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = streakBanner.orEmpty(),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFD84315),
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(
+                                onClick = { viewModel.dismissStreakBanner() },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Dismiss streak banner",
+                                    tint = Color(0xFFD84315),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
                     }
                 }
 

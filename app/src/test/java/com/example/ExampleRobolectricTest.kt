@@ -69,4 +69,65 @@ class NewsModelUnitTest {
     assertEquals("2m 5s", com.example.ui.screens.formatWatchDuration(125L))
     assertEquals("1h 1m", com.example.ui.screens.formatWatchDuration(3665L))
   }
+
+  @Test
+  fun testStreakCalculatorProgressionAndReset() {
+    val day1 = com.example.model.StreakCalculator.computeNextStreak(
+      existing = null,
+      userId = "u1",
+      userName = "Reader One",
+      userEmail = "r1@example.com",
+      role = "READER",
+      todayDate = "2026-11-10",
+      yesterdayDate = "2026-11-09"
+    )
+    assertEquals(1, day1.streak.currentStreakDays)
+    assertEquals(1, day1.streak.totalActiveDays)
+    assertTrue(day1.unlockedNewDay)
+
+    // Same day open should NOT inflate streak days, only story count
+    val sameDayStory = com.example.model.StreakCalculator.computeNextStreak(
+      existing = day1.streak,
+      userId = "u1",
+      userName = "Reader One",
+      userEmail = "r1@example.com",
+      role = "READER",
+      todayDate = "2026-11-10",
+      yesterdayDate = "2026-11-09",
+      incrementStoryRead = true
+    )
+    assertEquals(1, sameDayStory.streak.currentStreakDays)
+    assertEquals(1, sameDayStory.streak.todayReadStoriesCount)
+    assertEquals(false, sameDayStory.unlockedNewDay)
+
+    // Next consecutive day increments streak
+    val day2 = com.example.model.StreakCalculator.computeNextStreak(
+      existing = sameDayStory.streak,
+      userId = "u1",
+      userName = "Reader One",
+      userEmail = "r1@example.com",
+      role = "READER",
+      todayDate = "2026-11-11",
+      yesterdayDate = "2026-11-10"
+    )
+    assertEquals(2, day2.streak.currentStreakDays)
+    assertEquals(2, day2.streak.longestStreakDays)
+    assertEquals(2, day2.streak.totalActiveDays)
+    assertTrue(day2.unlockedNewDay)
+
+    // Gap resets current streak to 1 while preserving longestStreakDays & totalActiveDays
+    val afterGap = com.example.model.StreakCalculator.computeNextStreak(
+      existing = day2.streak,
+      userId = "u1",
+      userName = "Reader One",
+      userEmail = "r1@example.com",
+      role = "READER",
+      todayDate = "2026-11-15",
+      yesterdayDate = "2026-11-14"
+    )
+    assertEquals(1, afterGap.streak.currentStreakDays)
+    assertEquals(2, afterGap.streak.longestStreakDays)
+    assertEquals(3, afterGap.streak.totalActiveDays)
+    assertTrue(afterGap.unlockedNewDay)
+  }
 }

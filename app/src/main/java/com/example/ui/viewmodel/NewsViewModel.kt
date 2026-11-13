@@ -108,6 +108,25 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
     private val _watchTimeLogs = MutableStateFlow<List<com.example.model.WatchTimeEntry>>(emptyList())
     val watchTimeLogs: StateFlow<List<com.example.model.WatchTimeEntry>> = _watchTimeLogs
 
+    private fun getCurrentStreakUserKey(): String {
+        return Firebase.auth.currentUser?.uid?.takeIf { it.isNotBlank() }
+            ?: repository.getOrCreateDeviceStreakId()
+    }
+
+    private val _currentUserStreak = MutableStateFlow<com.example.model.UserStreak?>(
+        repository.getCachedUserStreak(
+            Firebase.auth.currentUser?.uid?.takeIf { it.isNotBlank() }
+                ?: repository.getOrCreateDeviceStreakId()
+        )
+    )
+    val currentUserStreak: StateFlow<com.example.model.UserStreak?> = _currentUserStreak
+
+    private val _allUserStreaks = MutableStateFlow<List<com.example.model.UserStreak>>(emptyList())
+    val allUserStreaks: StateFlow<List<com.example.model.UserStreak>> = _allUserStreaks
+
+    private val _streakMilestoneBanner = MutableStateFlow<String?>(null)
+    val streakMilestoneBanner: StateFlow<String?> = _streakMilestoneBanner
+
     // Theme mode: "SYSTEM", "DARK", "LIGHT"
     private val _themeMode = MutableStateFlow("SYSTEM")
     val themeMode: StateFlow<String> = _themeMode
@@ -210,6 +229,25 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
 
             refreshWatchTimeLogs()
 
+            // Observe All User Active Streaks for Admin Dashboard
+            launch {
+                repository.observeAllUserStreaks()
+                    .collect { streaks ->
+                        _allUserStreaks.value = streaks
+                        val myKey = getCurrentStreakUserKey()
+                        streaks.find { it.id == myKey || it.userId == myKey }?.let { cloudMine ->
+                            val localMine = _currentUserStreak.value
+                            if (localMine == null || cloudMine.lastActiveMillis >= localMine.lastActiveMillis) {
+                                _currentUserStreak.value = cloudMine
+                                repository.saveCachedUserStreak(myKey, cloudMine)
+                            }
+                        }
+                    }
+            }
+
+            refreshUserStreaks()
+            recordDailyActivity(incrementStoryRead = false)
+
             // Check current auth user on start
             Firebase.auth.currentUser?.let { user ->
                 loadUserProfile(user)
@@ -261,6 +299,66 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch {
             repository.recordArticleView(articleId, existing)
+        }
+        recordDailyActivity(incrementStoryRead = true)
+    }
+
+    fun dismissStreakBanner() {
+        _streakMilestoneBanner.value = null
+    }
+
+    fun refreshUserStreaks() {
+        viewModelScope.launch {
+            try {
+                val fresh = repository.getAllUserStreaksOnce()
+                if (fresh.isNotEmpty()) {
+                    _allUserStreaks.value = (fresh + _allUserStreaks.value)
+                        .distinctBy { it.id }
+                }
+            } catch (_: Exception) {}
+        }
+    }
+
+    fun recordDailyActivity(incrementStoryRead: Boolean = false) {
+        viewModelScope.launch {
+            try {
+                val authUser = Firebase.auth.currentUser
+                val profile = _currentUserProfile.value
+                val key = getCurrentStreakUserKey()
+                val resolvedName = profile?.displayName?.takeIf { it.isNotBlank() }
+                    ?: authUser?.displayName?.takeIf { it.isNotBlank() }
+                    ?: authUser?.email?.substringBefore("@")?.takeIf { it.isNotBlank() }
+                    ?: "Citizen Reader"
+                val resolvedEmail = authUser?.email.orEmpty().ifBlank { profile?.email.orEmpty() }
+                val resolvedRole = when {
+                    repository.isUserAdmin(resolvedEmail) -> UserRole.ADMIN.name
+                    profile != null && profile.role.isNotBlank() -> profile.role
+                    else -> UserRole.READER.name
+                }
+                val result = repository.recordDailyStreakCheckIn(
+                    userKey = key,
+                    userName = resolvedName,
+                    userEmail = resolvedEmail,
+                    role = resolvedRole,
+                    incrementStoryRead = incrementStoryRead
+                )
+                _currentUserStreak.value = result.streak
+                val currentList = _allUserStreaks.value.toMutableList()
+                currentList.removeAll { it.id == result.streak.id }
+                currentList.add(0, result.streak)
+                _allUserStreaks.value = currentList
+
+                if (result.unlockedNewDay) {
+                    val days = result.streak.currentStreakDays
+                    _streakMilestoneBanner.value = if (days <= 1) {
+                        "🔥 Day 1 Active Streak Started! Open CityVoice daily to build your streak."
+                    } else {
+                        "🔥 $days-Day Active Streak! Keep opening CityVoice daily to climb the leaderboard."
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w("NewsViewModel", "Streak check-in note: ${e.message}")
+            }
         }
     }
 
@@ -541,6 +639,7 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
             }
+            recordDailyActivity(incrementStoryRead = false)
         }
     }
 

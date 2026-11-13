@@ -29,6 +29,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.BuildConfig
 import com.example.model.UserProfile
+import com.example.model.UserStreak
 import com.example.ui.theme.*
 import com.google.firebase.auth.FirebaseUser
 
@@ -44,6 +45,8 @@ fun UserProfilePageView(
     likedCount: Int = 0,
     savedCount: Int = 0,
     commentsCount: Int = 0,
+    userStreak: UserStreak? = null,
+    onOpenStreakDetails: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val scrollState = rememberScrollState()
@@ -133,7 +136,7 @@ fun UserProfilePageView(
                         Spacer(modifier = Modifier.height(14.dp))
 
                         Text(
-                            text = "Welcome to MoodalaKirana",
+                            text = "Welcome to CityVoice",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.ExtraBold,
                             color = MaterialTheme.colorScheme.onSurface,
@@ -213,6 +216,11 @@ fun UserProfilePageView(
                     }
                 }
             }
+
+            UserStreakProfileCard(
+                streak = userStreak,
+                onOpenDetails = onOpenStreakDetails
+            )
 
             // Reader Benefits Card
             Surface(
@@ -384,6 +392,11 @@ fun UserProfilePageView(
                 }
             }
 
+            UserStreakProfileCard(
+                streak = userStreak,
+                onOpenDetails = onOpenStreakDetails
+            )
+
             // Reader Engagement Statistics
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -518,7 +531,7 @@ fun UserProfilePageView(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "MoodalaKirana News",
+                        text = "CityVoice News",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface

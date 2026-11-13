@@ -64,6 +64,7 @@ fun AdminReportsScreen(
     val reporters by viewModel.reportersList.collectAsState()
     val allComments by viewModel.allComments.collectAsState()
     val watchTimeLogs by viewModel.watchTimeLogs.collectAsState()
+    val allUserStreaks by viewModel.allUserStreaks.collectAsState()
     val appConfig by viewModel.appConfig.collectAsState()
     val currentUserProfile by viewModel.currentUserProfile.collectAsState()
     val currentUser = Firebase.auth.currentUser
@@ -338,7 +339,7 @@ fun AdminReportsScreen(
                     // Navigation Tabs
                     if (isAdmin) {
                         ScrollableTabRow(
-                            selectedTabIndex = selectedAdminTab.coerceAtMost(4),
+                            selectedTabIndex = selectedAdminTab.coerceAtMost(5),
                             edgePadding = 8.dp,
                             containerColor = MaterialTheme.colorScheme.surface,
                             contentColor = PrimaryIndigo
@@ -370,6 +371,12 @@ fun AdminReportsScreen(
                             Tab(
                                 selected = selectedAdminTab == 4,
                                 onClick = { selectedAdminTab = 4 },
+                                text = { Text("Streaks (${allUserStreaks.size})", fontWeight = FontWeight.SemiBold, fontSize = 12.sp) },
+                                icon = { Icon(Icons.Default.LocalFireDepartment, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                            )
+                            Tab(
+                                selected = selectedAdminTab == 5,
+                                onClick = { selectedAdminTab = 5 },
                                 text = { Text("Branding", fontWeight = FontWeight.SemiBold, fontSize = 12.sp) },
                                 icon = { Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(16.dp)) }
                             )
@@ -497,7 +504,11 @@ fun AdminReportsScreen(
                                 currentUserDisplayName = currentUserProfile?.displayName ?: "",
                                 onRefresh = { viewModel.refreshWatchTimeLogs() }
                             )
-                            4 -> AdminAppConfigTab(
+                            4 -> AdminStreaksDashboardTab(
+                                streaks = allUserStreaks,
+                                onRefresh = { viewModel.refreshUserStreaks() }
+                            )
+                            5 -> AdminAppConfigTab(
                                 appConfig = appConfig,
                                 onUploadImage = { uri, onUploaded ->
                                     viewModel.uploadImage(
@@ -2350,7 +2361,7 @@ fun AdminAppConfigTab(
             value = appName,
             onValueChange = { appName = it },
             label = { Text("App Name (Branding)") },
-            placeholder = { Text("Enter app title e.g. MoodalaKirana") },
+            placeholder = { Text("Enter app title e.g. CityVoice") },
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(12.dp),
             singleLine = true

@@ -675,6 +675,230 @@ class NewsRepository(
         }
     }
 
+    // --- User Active Daily Streaks ---
+
+    fun getOrCreateDeviceStreakId(): String {
+        val sp = appContext?.getSharedPreferences("cityvoice_streaks", Context.MODE_PRIVATE)
+            ?: return "device_reader"
+        val existing = sp.getString("device_streak_id", null)
+        if (!existing.isNullOrBlank()) return existing
+        val created = "device_" + java.util.UUID.randomUUID().toString().replace("-", "").take(12)
+        sp.edit().putString("device_streak_id", created).apply()
+        return created
+    }
+
+    fun getCachedUserStreak(userKey: String): com.example.model.UserStreak? {
+        val sp = appContext?.getSharedPreferences("cityvoice_streaks", Context.MODE_PRIVATE) ?: return null
+        val prefix = "streak_${userKey.replace(Regex("[^a-zA-Z0-9_-]"), "_")}_"
+        val lastActiveDate = sp.getString("${prefix}lastDate", null) ?: return null
+        val activeDatesStr = sp.getString("${prefix}dates", "") ?: ""
+        return com.example.model.UserStreak(
+            id = userKey,
+            userId = userKey,
+            userName = sp.getString("${prefix}name", "Citizen Reader") ?: "Citizen Reader",
+            userEmail = sp.getString("${prefix}email", "") ?: "",
+            role = sp.getString("${prefix}role", "READER") ?: "READER",
+            currentStreakDays = sp.getInt("${prefix}current", 0),
+            longestStreakDays = sp.getInt("${prefix}longest", 0),
+            totalActiveDays = sp.getInt("${prefix}total", 0),
+            todayReadStoriesCount = sp.getInt("${prefix}todayStories", 0),
+            lastActiveDate = lastActiveDate,
+            activeDates = activeDatesStr.split(",").filter { it.isNotBlank() },
+            lastActiveMillis = sp.getLong("${prefix}lastMillis", 0L)
+        )
+    }
+
+    fun saveCachedUserStreak(userKey: String, streak: com.example.model.UserStreak) {
+        val sp = appContext?.getSharedPreferences("cityvoice_streaks", Context.MODE_PRIVATE) ?: return
+        val prefix = "streak_${userKey.replace(Regex("[^a-zA-Z0-9_-]"), "_")}_"
+        sp.edit()
+            .putString("${prefix}name", streak.userName)
+            .putString("${prefix}email", streak.userEmail)
+            .putString("${prefix}role", streak.role)
+            .putInt("${prefix}current", streak.currentStreakDays)
+            .putInt("${prefix}longest", streak.longestStreakDays)
+            .putInt("${prefix}total", streak.totalActiveDays)
+            .putInt("${prefix}todayStories", streak.todayReadStoriesCount)
+            .putString("${prefix}lastDate", streak.lastActiveDate)
+            .putString("${prefix}dates", streak.activeDates.joinToString(","))
+            .putLong("${prefix}lastMillis", streak.lastActiveMillis)
+            .apply()
+    }
+
+    private fun parseUserStreakDoc(doc: com.google.firebase.firestore.DocumentSnapshot): com.example.model.UserStreak? {
+        return try {
+            val data = doc.data ?: return null
+            val activeDates = (data["activeDates"] as? List<*>)
+                ?.mapNotNull { it?.toString()?.takeIf { s -> s.isNotBlank() } }
+                ?: emptyList()
+            val lastMillis = (data["lastActiveMillis"] as? Number)?.toLong()
+                ?: doc.getTimestamp("updatedAt")?.toDate()?.time
+                ?: 0L
+            com.example.model.UserStreak(
+                id = doc.id,
+                userId = (data["userId"] as? String)?.ifBlank { doc.id } ?: doc.id,
+                userName = (data["userName"] as? String)?.ifBlank { "Citizen Reader" } ?: "Citizen Reader",
+                userEmail = (data["userEmail"] as? String).orEmpty(),
+                role = (data["role"] as? String)?.ifBlank { "READER" } ?: "READER",
+                currentStreakDays = ((data["currentStreakDays"] as? Number)?.toInt() ?: 0).coerceAtLeast(0),
+                longestStreakDays = ((data["longestStreakDays"] as? Number)?.toInt() ?: 0).coerceAtLeast(0),
+                totalActiveDays = ((data["totalActiveDays"] as? Number)?.toInt() ?: activeDates.size).coerceAtLeast(0),
+                todayReadStoriesCount = ((data["todayReadStoriesCount"] as? Number)?.toInt() ?: 0).coerceAtLeast(0),
+                lastActiveDate = (data["lastActiveDate"] as? String).orEmpty(),
+                activeDates = activeDates,
+                lastActiveMillis = lastMillis,
+                updatedAt = doc.getTimestamp("updatedAt")
+            )
+        } catch (e: Exception) {
+            Log.w("NewsRepo", "Fallback parse for streak ${doc.id}: ${e.message}")
+            null
+        }
+    }
+
+    fun observeAllUserStreaks(): Flow<List<com.example.model.UserStreak>> = callbackFlow {
+        val instances = getAllFirestoreInstances()
+        val bySource = java.util.concurrent.ConcurrentHashMap<String, List<com.example.model.UserStreak>>()
+
+        fun emitMerged() {
+            val today = com.example.model.StreakCalculator.todayDateString()
+            val yesterday = com.example.model.StreakCalculator.yesterdayDateString()
+            val merged = bySource.values.flatten()
+                .filter { it.id.isNotBlank() }
+                .groupBy { it.id }
+                .map { (_, grp) ->
+                    grp.maxByOrNull { maxOf(it.lastActiveMillis, it.totalActiveDays.toLong()) } ?: grp.first()
+                }
+                .sortedWith(
+                    compareByDescending<com.example.model.UserStreak> { it.effectiveCurrentStreak(today, yesterday) }
+                        .thenByDescending { it.longestStreakDays }
+                        .thenByDescending { it.totalActiveDays }
+                        .thenByDescending { it.lastActiveMillis }
+                )
+            trySend(merged)
+        }
+
+        val regs = mutableListOf<com.google.firebase.firestore.ListenerRegistration>()
+        for ((idx, fs) in instances.withIndex()) {
+            val key = "fs_${idx}"
+            val reg = fs.collection("user_streaks")
+                .addSnapshotListener { snap, err ->
+                    if (err != null) {
+                        Log.w("NewsRepo", "Observe streaks err on $key: ${err.message}")
+                        return@addSnapshotListener
+                    }
+                    if (snap != null) {
+                        bySource[key] = snap.documents.mapNotNull { parseUserStreakDoc(it) }
+                        emitMerged()
+                    }
+                }
+            regs.add(reg)
+        }
+        awaitClose {
+            regs.forEach { try { it.remove() } catch (_: Exception) {} }
+        }
+    }
+
+    suspend fun getAllUserStreaksOnce(): List<com.example.model.UserStreak> {
+        val collected = mutableListOf<com.example.model.UserStreak>()
+        val today = com.example.model.StreakCalculator.todayDateString()
+        val yesterday = com.example.model.StreakCalculator.yesterdayDateString()
+        for (fs in getAllFirestoreInstances()) {
+            try {
+                val snap = fs.collection("user_streaks").get().await()
+                collected.addAll(snap.documents.mapNotNull { parseUserStreakDoc(it) })
+            } catch (_: Exception) {}
+        }
+        return collected
+            .filter { it.id.isNotBlank() }
+            .groupBy { it.id }
+            .map { (_, grp) ->
+                grp.maxByOrNull { maxOf(it.lastActiveMillis, it.totalActiveDays.toLong()) } ?: grp.first()
+            }
+            .sortedWith(
+                compareByDescending<com.example.model.UserStreak> { it.effectiveCurrentStreak(today, yesterday) }
+                    .thenByDescending { it.longestStreakDays }
+                    .thenByDescending { it.totalActiveDays }
+                    .thenByDescending { it.lastActiveMillis }
+            )
+    }
+
+    suspend fun recordDailyStreakCheckIn(
+        userKey: String,
+        userName: String,
+        userEmail: String,
+        role: String,
+        incrementStoryRead: Boolean = false
+    ): com.example.model.StreakComputeResult {
+        val safeDocId = userKey.replace(Regex("[^a-zA-Z0-9_@.-]"), "_").ifBlank { getOrCreateDeviceStreakId() }
+        val localCached = getCachedUserStreak(safeDocId)
+
+        var cloudBest: com.example.model.UserStreak? = localCached
+        for (fs in getAllFirestoreInstances()) {
+            try {
+                val snap = fs.collection("user_streaks").document(safeDocId).get().await()
+                if (snap.exists()) {
+                    val parsed = parseUserStreakDoc(snap)
+                    if (parsed != null && (cloudBest == null || parsed.lastActiveMillis >= cloudBest.lastActiveMillis || parsed.totalActiveDays > cloudBest.totalActiveDays)) {
+                        cloudBest = parsed
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+
+        // If user just signed in with Google for the first time, merge any prior device-local streak days
+        val deviceId = getOrCreateDeviceStreakId()
+        if (cloudBest == null && safeDocId != deviceId) {
+            val deviceCached = getCachedUserStreak(deviceId)
+            if (deviceCached != null) {
+                cloudBest = deviceCached.copy(id = safeDocId, userId = safeDocId)
+            }
+        }
+
+        val computed = com.example.model.StreakCalculator.computeNextStreak(
+            existing = cloudBest,
+            userId = safeDocId,
+            userName = userName,
+            userEmail = userEmail,
+            role = role,
+            incrementStoryRead = incrementStoryRead
+        )
+        val updated = computed.streak
+        saveCachedUserStreak(safeDocId, updated)
+
+        val payload = mapOf(
+            "userId" to updated.userId,
+            "userName" to updated.userName,
+            "userEmail" to updated.userEmail,
+            "role" to updated.role,
+            "currentStreakDays" to updated.currentStreakDays,
+            "longestStreakDays" to updated.longestStreakDays,
+            "totalActiveDays" to updated.totalActiveDays,
+            "todayReadStoriesCount" to updated.todayReadStoriesCount,
+            "lastActiveDate" to updated.lastActiveDate,
+            "activeDates" to updated.activeDates,
+            "lastActiveMillis" to updated.lastActiveMillis,
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        try {
+            coroutineScope {
+                getAllFirestoreInstances().map { fs ->
+                    async(Dispatchers.IO) {
+                        try {
+                            fs.collection("user_streaks").document(safeDocId)
+                                .set(payload, SetOptions.merge())
+                                .await()
+                        } catch (e: Exception) {
+                            Log.w("NewsRepo", "Sync streak err: ${e.message}")
+                        }
+                    }
+                }.forEach { it.await() }
+            }
+        } catch (e: Exception) {
+            Log.w("NewsRepo", "Failed saving streak: ${e.message}")
+        }
+        return computed
+    }
+
     // --- User & Reporter Management ---
 
     private val commentsCollection = db.collection("comments")
@@ -1315,10 +1539,15 @@ class NewsRepository(
         val msg = rawMsg?.toString() ?: ""
 
         val rawAppName = findField(data, "appName", "app_name", "name")
-        val appName = rawAppName?.toString()?.trim() ?: "CityVoice"
+        val rawNameStr = rawAppName?.toString()?.trim().orEmpty()
+        val appName = if (rawNameStr.isBlank() || rawNameStr.contains("moodala", ignoreCase = true)) {
+            "CityVoice"
+        } else {
+            rawNameStr
+        }
 
         val rawAppVersion = findField(data, "appVersion", "app_version")
-        val appVersion = rawAppVersion?.toString()?.trim() ?: "v3.1.0"
+        val appVersion = rawAppVersion?.toString()?.trim() ?: "v3.2.2"
 
         val rawLatestVersion = findField(data, "latestVersion", "latest_version", "version")
         val latestVersion = rawLatestVersion?.toString()?.trim() ?: "3.1.0"
@@ -1348,10 +1577,14 @@ class NewsRepository(
             ?: (data["updatedAt"] as? com.google.firebase.Timestamp)?.toDate()?.time
             ?: 0L
 
+        fun cleanBrand(v: String): String =
+            v.replace("MoodalaKirana", "CityVoice", ignoreCase = true)
+                .replace("Moodala Kirana", "CityVoice", ignoreCase = true)
+
         return AppConfig(
-            appName = appName,
-            tagline = findField(data, "tagline")?.toString() ?: "Live Local News & Public Voice",
-            aboutText = findField(data, "aboutText", "about_text")?.toString() ?: "",
+            appName = cleanBrand(appName),
+            tagline = cleanBrand(findField(data, "tagline")?.toString() ?: "Live Local News & Public Voice"),
+            aboutText = cleanBrand(findField(data, "aboutText", "about_text")?.toString() ?: ""),
             helpContactEmail = findField(data, "helpContactEmail", "help_contact_email", "email")?.toString() ?: "",
             helpContactPhone = findField(data, "helpContactPhone", "help_contact_phone", "phone")?.toString() ?: "",
             helplineAddress = findField(data, "helplineAddress", "helpline_address", "address")?.toString() ?: "",
@@ -1359,15 +1592,15 @@ class NewsRepository(
             secretPin = secretPin,
             customLogoUrl = customLogoUrl,
             defaultFontFamily = defaultFontFamily,
-            scrollingMarqueeText = scrollingMarqueeText,
+            scrollingMarqueeText = cleanBrand(scrollingMarqueeText),
             latestVersion = latestVersion,
-            updateTitle = updateTitle,
-            updateNotes = updateNotes,
+            updateTitle = cleanBrand(updateTitle),
+            updateNotes = cleanBrand(updateNotes),
             updateApkUrl = updateApkUrl,
             isUpdateForce = isUpdateForce,
             updateBroadcastActive = updateBroadcastActive,
             isAppSuspended = isSuspended,
-            suspensionMessage = msg,
+            suspensionMessage = cleanBrand(msg),
             updatedAtMillis = updatedAtMillis
         )
     }
@@ -1375,21 +1608,27 @@ class NewsRepository(
     fun getCachedAppConfig(): AppConfig {
         val sp = appContext?.getSharedPreferences("cityvoice_config", Context.MODE_PRIVATE) ?: return AppConfig()
         if (!sp.contains("isAppSuspended") && !sp.contains("appName")) return AppConfig()
+        fun cleanBrand(v: String): String =
+            v.replace("MoodalaKirana", "CityVoice", ignoreCase = true)
+                .replace("Moodala Kirana", "CityVoice", ignoreCase = true)
+        val cachedName = (sp.getString("appName", "CityVoice") ?: "CityVoice").let {
+            if (it.isBlank() || it.contains("moodala", ignoreCase = true)) "CityVoice" else cleanBrand(it)
+        }
         return AppConfig(
-            appName = sp.getString("appName", "CityVoice") ?: "CityVoice",
-            tagline = sp.getString("tagline", "Live Local News & Public Voice") ?: "Live Local News & Public Voice",
-            aboutText = sp.getString("aboutText", "") ?: "",
+            appName = cachedName,
+            tagline = cleanBrand(sp.getString("tagline", "Live Local News & Public Voice") ?: "Live Local News & Public Voice"),
+            aboutText = cleanBrand(sp.getString("aboutText", "") ?: ""),
             helpContactEmail = sp.getString("helpContactEmail", "") ?: "",
             helpContactPhone = sp.getString("helpContactPhone", "") ?: "",
             helplineAddress = sp.getString("helplineAddress", "") ?: "",
-            appVersion = sp.getString("appVersion", "v3.1.0") ?: "v3.1.0",
+            appVersion = sp.getString("appVersion", "v3.2.2") ?: "v3.2.2",
             secretPin = sp.getString("secretPin", "7676") ?: "7676",
             customLogoUrl = sp.getString("customLogoUrl", "") ?: "",
             defaultFontFamily = sp.getString("defaultFontFamily", "Default") ?: "Default",
-            scrollingMarqueeText = sp.getString("scrollingMarqueeText", "") ?: "",
-            latestVersion = sp.getString("latestVersion", "3.1.0") ?: "3.1.0",
-            updateTitle = sp.getString("updateTitle", "🚀 CityVoice Latest Version Update") ?: "",
-            updateNotes = sp.getString("updateNotes", "") ?: "",
+            scrollingMarqueeText = cleanBrand(sp.getString("scrollingMarqueeText", "") ?: ""),
+            latestVersion = sp.getString("latestVersion", "3.2.2") ?: "3.2.2",
+            updateTitle = cleanBrand(sp.getString("updateTitle", "🚀 CityVoice Latest Version Update") ?: ""),
+            updateNotes = cleanBrand(sp.getString("updateNotes", "") ?: ""),
             updateApkUrl = sp.getString("updateApkUrl", "") ?: "",
             isUpdateForce = sp.getBoolean("isUpdateForce", false),
             updateBroadcastActive = sp.getBoolean("updateBroadcastActive", false),
@@ -1809,6 +2048,11 @@ class NewsRepository(
                     "suspended" to cached.isAppSuspended
                 )
                 configCollection.document("general").set(updatePayload).await()
+            } else {
+                val existingAppName = configDoc.getString("appName").orEmpty()
+                if (existingAppName.contains("moodala", ignoreCase = true)) {
+                    configCollection.document("general").update("appName", "CityVoice").await()
+                }
             }
         } catch (e: Exception) {
             Log.i("NewsRepo", "Skipped initial seeding: ${e.message}")

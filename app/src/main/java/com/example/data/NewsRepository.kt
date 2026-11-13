@@ -1066,22 +1066,59 @@ class NewsRepository(
         val cleanEmail = email.trim().lowercase()
         require(cleanEmail.contains("@")) { "Invalid email address format." }
 
-        // Generate unique token for this invitation cycle
         val uniqueToken = "inv_" + java.util.UUID.randomUUID().toString().take(8)
-        val docId = "invite_" + cleanEmail.replace("@", "_at_").replace(".", "_")
-        val docRef = usersCollection.document(docId)
+        val inviteDocId = "invite_" + cleanEmail.replace("@", "_at_").replace(".", "_")
         val adminEmail = auth.currentUser?.email ?: primaryAdminEmail
+        val safeDays = validityDays.coerceAtLeast(1)
+        val safeName = displayName.trim().ifBlank { "Reporter" }
 
+        // If this user already exists with a real Google UID doc, update that doc instead of creating a duplicate!
+        val existingRealDoc = try {
+            usersCollection.whereEqualTo("email", cleanEmail).get().await()
+                .documents.firstOrNull { !it.id.startsWith("invite_") }
+        } catch (_: Exception) { null }
+
+        if (existingRealDoc != null) {
+            val newExpiry = System.currentTimeMillis() + (safeDays.toLong() * 24L * 60L * 60L * 1000L)
+            val updatePayload = mapOf(
+                "email" to cleanEmail,
+                "displayName" to safeName,
+                "role" to role,
+                "isActive" to true,
+                "status" to "ACTIVE",
+                "invitedBy" to adminEmail,
+                "licenseDays" to safeDays,
+                "licenseExpiresAtMillis" to newExpiry,
+                "inviteToken" to uniqueToken,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            existingRealDoc.reference.set(updatePayload, SetOptions.merge()).await()
+            try { usersCollection.document(inviteDocId).delete().await() } catch (_: Exception) {}
+            return UserProfile(
+                id = existingRealDoc.id,
+                email = cleanEmail,
+                displayName = safeName,
+                role = role,
+                isActive = true,
+                status = "ACTIVE",
+                invitedBy = adminEmail,
+                licenseDays = safeDays,
+                licenseExpiresAtMillis = newExpiry,
+                inviteToken = uniqueToken
+            )
+        }
+
+        val docRef = usersCollection.document(inviteDocId)
         val invitedProfile = UserProfile(
-            id = docId,
+            id = inviteDocId,
             email = cleanEmail,
-            displayName = displayName.ifBlank { "Reporter" },
+            displayName = safeName,
             role = role,
             isActive = true,
             status = "INVITED",
             invitedBy = adminEmail,
-            licenseDays = validityDays,
-            licenseExpiresAtMillis = 0L, // computed on activation
+            licenseDays = safeDays,
+            licenseExpiresAtMillis = 0L, // computed on first Google activation
             inviteToken = uniqueToken
         )
 
@@ -1092,22 +1129,33 @@ class NewsRepository(
             "isActive" to true,
             "status" to "INVITED",
             "invitedBy" to adminEmail,
-            "licenseDays" to validityDays,
+            "licenseDays" to safeDays,
             "licenseExpiresAtMillis" to 0L,
             "inviteToken" to uniqueToken,
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()
         )
-        docRef.set(payload).await()
+        docRef.set(payload, SetOptions.merge()).await()
         return invitedProfile
     }
 
     private fun sanitizeReportersList(rawList: List<UserProfile>): List<UserProfile> {
         if (rawList.isEmpty()) return emptyList()
-        val valid = rawList.filter { it.id.isNotBlank() || it.email.isNotBlank() }
 
-        // Group profiles by email (lowercased) or by id if email is blank
-        val grouped = valid.groupBy { profile ->
+        // Filter out corrupted ghost docs (no email AND no displayName) and regular public READER accounts
+        val staffOnly = rawList.filter { profile ->
+            val hasEmail = profile.email.isNotBlank()
+            val hasName = profile.displayName.isNotBlank()
+            if (!hasEmail && !hasName) return@filter false
+            val isStaffRole = profile.role.equals(UserRole.REPORTER.name, ignoreCase = true) ||
+                profile.role.equals(UserRole.ADMIN.name, ignoreCase = true) ||
+                isUserAdmin(profile.email) ||
+                profile.id.startsWith("invite_")
+            isStaffRole
+        }
+
+        // Group strictly by lowercased email (or id if email is somehow empty)
+        val grouped = staffOnly.groupBy { profile ->
             if (profile.email.isNotBlank()) profile.email.trim().lowercase() else profile.id
         }
 
@@ -1116,25 +1164,21 @@ class NewsRepository(
             if (profiles.size == 1) {
                 result.add(profiles.first())
             } else {
-                // Deduplicate multiple docs for the same reporter email (e.g. real Google UID vs invite_ doc)
-                val realUser = profiles.firstOrNull { !it.id.startsWith("invite_") }
-                val primary = realUser ?: profiles.first()
-
-                val bestDays = profiles.maxOfOrNull { it.licenseDays } ?: primary.licenseDays
-                val bestExpiry = profiles.maxOfOrNull { it.licenseExpiresAtMillis } ?: primary.licenseExpiresAtMillis
-                val bestIsActive = profiles.any { it.isActive }
-                val bestRole = profiles.firstOrNull { it.role == "ADMIN" }?.role ?: primary.role
-
-                val merged = primary.copy(
-                    licenseDays = bestDays,
-                    licenseExpiresAtMillis = bestExpiry,
-                    isActive = bestIsActive,
-                    role = bestRole
+                // Prefer real Google UID doc over invite_ doc, and pick latest updatedAt (NEVER maxOf, so decreases work!)
+                val realUsers = profiles.filter { !it.id.startsWith("invite_") }
+                val candidates = if (realUsers.isNotEmpty()) realUsers else profiles
+                val newest = candidates.maxByOrNull { it.updatedAt?.toDate()?.time ?: 0L } ?: candidates.first()
+                val adminRole = profiles.firstOrNull { isUserAdmin(it.email) || it.role.equals("ADMIN", ignoreCase = true) }?.role
+                result.add(
+                    if (adminRole != null && newest.role != adminRole) newest.copy(role = adminRole) else newest
                 )
-                result.add(merged)
             }
         }
-        return result
+        return result.sortedWith(
+            compareByDescending<UserProfile> { it.isSuperAdmin }
+                .thenByDescending { it.isAdmin }
+                .thenBy { it.displayName.ifBlank { it.email }.lowercase() }
+        )
     }
 
     fun observeReporters(): Flow<List<UserProfile>> = flow {
@@ -1165,6 +1209,15 @@ class NewsRepository(
         return try {
             val snapshot = usersCollection.get().await()
             val raw = snapshot.toObjects(UserProfile::class.java)
+            // Quietly clean up corrupted ghost documents (no email AND no displayName AND role == READER)
+            for (doc in snapshot.documents) {
+                val em = doc.getString("email").orEmpty().trim()
+                val dn = doc.getString("displayName").orEmpty().trim()
+                val rl = doc.getString("role").orEmpty().trim()
+                if (em.isBlank() && dn.isBlank() && rl.isBlank()) {
+                    try { doc.reference.delete().await() } catch (_: Exception) {}
+                }
+            }
             sanitizeReportersList(raw)
         } catch (e: Exception) {
             Log.w("NewsRepo", "Reporter fetch notice: ${e.message}")
@@ -1175,7 +1228,22 @@ class NewsRepository(
     suspend fun updateReporterStatus(userId: String, isActive: Boolean) {
         requireUserId()
         try {
-            usersCollection.document(userId).update("isActive", isActive).await()
+            val snap = usersCollection.document(userId).get().await()
+            if (snap.exists()) {
+                val currentStatus = snap.getString("status").orEmpty()
+                val nextStatus = when {
+                    !isActive -> "BLOCKED"
+                    currentStatus.equals("INVITED", ignoreCase = true) -> "INVITED"
+                    else -> "ACTIVE"
+                }
+                snap.reference.update(
+                    mapOf(
+                        "isActive" to isActive,
+                        "status" to nextStatus,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
         } catch (e: Exception) {
             Log.e("NewsRepo", "Failed to update reporter status", e)
             throw e
@@ -1194,9 +1262,13 @@ class NewsRepository(
                 val inviteDocId = "invite_" + cleanEmail.replace("@", "_at_").replace(".", "_")
                 try { usersCollection.document(inviteDocId).delete().await() } catch (_: Exception) {}
                 try {
-                    val matches = usersCollection.whereEqualTo("email", cleanEmail).get().await()
-                    for (m in matches.documents) {
-                        try { m.reference.delete().await() } catch (_: Exception) {}
+                    val allDocs = usersCollection.get().await()
+                    for (m in allDocs.documents) {
+                        val docEmail = m.getString("email").orEmpty().trim().lowercase()
+                        val docName = m.getString("displayName").orEmpty().trim()
+                        if (docEmail == cleanEmail || (docEmail.isBlank() && docName.isBlank() && m.getString("role").isNullOrBlank())) {
+                            try { m.reference.delete().await() } catch (_: Exception) {}
+                        }
                     }
                 } catch (_: Exception) {}
             }
@@ -1209,68 +1281,84 @@ class NewsRepository(
     suspend fun renewReporterLicense(userId: String, days: Int, reporterEmail: String = "") {
         requireUserId()
         try {
-            val isExpired = days <= 0
-            val newExpiry = if (isExpired) {
-                System.currentTimeMillis() - 1000L
-            } else {
-                System.currentTimeMillis() + (days.toLong() * 24 * 60 * 60 * 1000L)
+            val safeDays = days.coerceAtLeast(0)
+            val isExpired = safeDays <= 0
+
+            // Inspect existing target doc so we preserve INVITED status & never create an empty ghost document
+            val targetDocSnap = try { usersCollection.document(userId).get().await() } catch (_: Exception) { null }
+            val existingStatus = targetDocSnap?.getString("status").orEmpty()
+            val wasInvited = userId.startsWith("invite_") || existingStatus.equals("INVITED", ignoreCase = true)
+
+            val newExpiry = when {
+                isExpired -> System.currentTimeMillis() - 1000L
+                wasInvited -> 0L // Invited reporters start their countdown upon Google activation, unless already active
+                else -> System.currentTimeMillis() + (safeDays.toLong() * 24L * 60L * 60L * 1000L)
             }
-            val payload = mapOf<String, Any>(
-                "licenseDays" to days.coerceAtLeast(0),
+            val nextStatus = when {
+                isExpired -> "EXPIRED"
+                wasInvited -> "INVITED"
+                else -> "ACTIVE"
+            }
+
+            val payload = mutableMapOf<String, Any>(
+                "licenseDays" to safeDays,
                 "licenseExpiresAtMillis" to newExpiry,
                 "isActive" to !isExpired,
-                "status" to (if (isExpired) "EXPIRED" else "ACTIVE"),
+                "status" to nextStatus,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-
-            // 1. Update direct doc
-            try {
-                usersCollection.document(userId).set(payload, SetOptions.merge()).await()
-            } catch (e: Exception) {
-                Log.w("NewsRepo", "Direct doc update notice: ${e.message}")
+            // Ensure role is never lost on partial updates
+            val existingRole = targetDocSnap?.getString("role").orEmpty()
+            if (existingRole.isBlank()) {
+                payload["role"] = UserRole.REPORTER.name
             }
 
-            // 2. Fetch email if not passed
-            val cleanEmail = if (reporterEmail.isNotBlank()) reporterEmail.trim().lowercase() else {
-                try {
-                    val d = usersCollection.document(userId).get().await()
-                    d.getString("email").orEmpty().trim().lowercase()
-                } catch (_: Exception) { "" }
+            // 1. Update ONLY if direct doc already exists (NEVER blindly set() a new blank ghost doc!)
+            if (targetDocSnap != null && targetDocSnap.exists()) {
+                usersCollection.document(userId).update(payload).await()
+            }
+
+            // 2. Fetch email if not passed, and update all real docs matching that email (case-insensitive safe)
+            val cleanEmail = reporterEmail.trim().lowercase().ifBlank {
+                targetDocSnap?.getString("email").orEmpty().trim().lowercase()
             }
 
             if (cleanEmail.isNotBlank()) {
                 val inviteDocId = "invite_" + cleanEmail.replace("@", "_at_").replace(".", "_")
-                
-                // If userId is a real UID (not inviteDocId), clean up duplicate invite doc if it exists
-                if (userId != inviteDocId) {
-                    try {
-                        val inviteSnap = usersCollection.document(inviteDocId).get().await()
-                        if (inviteSnap.exists()) {
-                            usersCollection.document(inviteDocId).delete().await()
-                        }
-                    } catch (_: Exception) {}
+                val allUsers = try { usersCollection.get().await().documents } catch (_: Exception) { emptyList() }
+                val emailMatches = allUsers.filter {
+                    it.getString("email").orEmpty().trim().lowercase() == cleanEmail
                 }
+                val hasRealUidDoc = emailMatches.any { !it.id.startsWith("invite_") }
 
-                try {
-                    val matchingDocs = usersCollection.whereEqualTo("email", cleanEmail).get().await()
-                    for (doc in matchingDocs.documents) {
-                        if (doc.id != inviteDocId || userId == inviteDocId) {
-                            try {
-                                doc.reference.set(payload, SetOptions.merge()).await()
-                            } catch (_: Exception) {}
+                for (doc in emailMatches) {
+                    if (hasRealUidDoc && doc.id == inviteDocId) {
+                        // Clean up redundant invite doc once real user doc exists
+                        try { doc.reference.delete().await() } catch (_: Exception) {}
+                    } else {
+                        val docWasInvited = doc.id.startsWith("invite_") ||
+                            doc.getString("status").orEmpty().equals("INVITED", ignoreCase = true)
+                        val docExpiry = when {
+                            isExpired -> System.currentTimeMillis() - 1000L
+                            docWasInvited -> 0L
+                            else -> System.currentTimeMillis() + (safeDays.toLong() * 24L * 60L * 60L * 1000L)
                         }
+                        val docStatus = when {
+                            isExpired -> "EXPIRED"
+                            docWasInvited -> "INVITED"
+                            else -> "ACTIVE"
+                        }
+                        val docPayload = mapOf<String, Any>(
+                            "licenseDays" to safeDays,
+                            "licenseExpiresAtMillis" to docExpiry,
+                            "isActive" to !isExpired,
+                            "status" to docStatus,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                        try { doc.reference.update(docPayload).await() } catch (_: Exception) {}
                     }
-                } catch (_: Exception) {}
-            }
-
-            // 3. Sync to all Firestore instances
-            try {
-                for (instance in getAllFirestoreInstances()) {
-                    try {
-                        instance.collection("users").document(userId).set(payload, SetOptions.merge()).await()
-                    } catch (_: Exception) {}
                 }
-            } catch (_: Exception) {}
+            }
         } catch (e: Exception) {
             Log.e("NewsRepo", "Failed to renew reporter license", e)
             throw e
@@ -1280,7 +1368,15 @@ class NewsRepository(
     suspend fun updateReporterRole(userId: String, newRole: String) {
         requireUserId()
         try {
-            usersCollection.document(userId).update("role", newRole).await()
+            val snap = usersCollection.document(userId).get().await()
+            if (snap.exists()) {
+                snap.reference.update(
+                    mapOf(
+                        "role" to newRole,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
         } catch (e: Exception) {
             Log.e("NewsRepo", "Failed to update reporter role", e)
             throw e

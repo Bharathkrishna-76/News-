@@ -614,7 +614,7 @@ fun AdminReportsScreen(
                                             Spacer(modifier = Modifier.height(6.dp))
                                             Text(
                                                 text = if (prof.isLicenseExpired) "⛔ License expired: Login & publishing are restricted. Contact administrator to renew."
-                                                       else if (prof.daysRemaining <= 7) "⚠️ Renival Notice: Only ${prof.daysRemaining} days left! Please contact Administrator (echo.cloud76@gmail.com) to renew."
+                                                       else if (prof.daysRemaining <= 7) "⚠️ Renewal Notice: Only ${prof.daysRemaining} days left! Please contact Administrator (echo.cloud76@gmail.com) to renew."
                                                        else "✅ Active Reporter License: You have full permission to author & publish stories on ${appConfig.appName}.",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = if (prof.isLicenseExpired) Color.Red else MaterialTheme.colorScheme.onSurface
@@ -833,22 +833,24 @@ fun AdminReportsScreen(
     }
 
     renewingReporter?.let { target ->
-        var selectedMode by remember { mutableStateOf("SET") } // "INCREASE", "DECREASE", "SET"
-        var renewDays by remember { 
-            mutableStateOf(if (target.daysRemaining > 0) target.daysRemaining.toString() else "30") 
+        var selectedMode by remember(target.id) { mutableStateOf("SET") } // "INCREASE", "DECREASE", "SET"
+        var renewDays by remember(target.id) {
+            mutableStateOf(if (target.daysRemaining > 0) target.daysRemaining.toString() else "30")
         }
-        
-        val newDaysPreview = remember(renewDays, selectedMode, target.daysRemaining) {
+        var isSavingLicense by remember(target.id) { mutableStateOf(false) }
+
+        val currentRemaining = if (target.isLicenseExpired) 0 else target.daysRemaining
+        val newDaysPreview = remember(renewDays, selectedMode, currentRemaining) {
             val d = renewDays.toIntOrNull() ?: 0
             when (selectedMode) {
-                "INCREASE" -> target.daysRemaining + d
-                "DECREASE" -> (target.daysRemaining - d).coerceAtLeast(0)
-                else -> d
+                "INCREASE" -> currentRemaining + d
+                "DECREASE" -> (currentRemaining - d).coerceAtLeast(0)
+                else -> d.coerceAtLeast(0)
             }
         }
 
         AlertDialog(
-            onDismissRequest = { renewingReporter = null },
+            onDismissRequest = { if (!isSavingLicense) renewingReporter = null },
             icon = {
                 Icon(
                     imageVector = Icons.Default.Tune,
@@ -865,15 +867,25 @@ fun AdminReportsScreen(
                         style = MaterialTheme.typography.titleLarge
                     )
                     Text(
-                        text = "${target.displayName.ifBlank { "Reporter" }} (${target.email})",
+                        text = target.displayName.ifBlank { "Reporter" },
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
                     )
+                    if (target.email.isNotBlank()) {
+                        Text(
+                            text = target.email,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             },
             text = {
                 Column(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     // Current Status Pill
@@ -888,9 +900,9 @@ fun AdminReportsScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Current License:", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                            Text("Current Balance:", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
                             Text(
-                                text = if (target.isLicenseExpired) "EXPIRED (0 DAYS)" else "${target.daysRemaining} DAYS REMAINING",
+                                text = if (target.isLicenseExpired) "EXPIRED (0 DAYS)" else "$currentRemaining DAYS",
                                 color = if (target.isLicenseExpired) Color.Red else SuccessGreen,
                                 fontWeight = FontWeight.ExtraBold,
                                 style = MaterialTheme.typography.labelMedium
@@ -898,25 +910,32 @@ fun AdminReportsScreen(
                         }
                     }
 
-                    // Mode Selection Tabs (Set / Increase / Decrease)
-                    Text("Select Action Mode", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                    // Mode Selection Tabs (Set / Add / Reduce)
+                    Text("Action Mode", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         listOf(
-                            Triple("SET", "🎯 Set Exact", "30"),
-                            Triple("INCREASE", "➕ Add (+)", "15"),
-                            Triple("DECREASE", "➖ Reduce (-)", "7")
+                            Triple("SET", "Set Exact", currentRemaining.coerceAtLeast(1).toString()),
+                            Triple("INCREASE", "Add (+)", "15"),
+                            Triple("DECREASE", "Reduce (-)", "7")
                         ).forEach { (mode, label, defaultVal) ->
                             val isSelected = selectedMode == mode
                             FilterChip(
                                 selected = isSelected,
-                                onClick = { 
+                                onClick = {
                                     selectedMode = mode
                                     renewDays = defaultVal
                                 },
-                                label = { Text(label, fontSize = 11.sp, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal) },
+                                label = {
+                                    Text(
+                                        text = label,
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = PrimaryIndigo,
                                     selectedLabelColor = Color.White
@@ -927,27 +946,29 @@ fun AdminReportsScreen(
                         }
                     }
 
-                    // Quick Preset Chips based on mode
+                    // Scrollable Quick Preset Chips based on mode
                     val presets = when (selectedMode) {
                         "INCREASE" -> listOf("7", "15", "30", "60", "90")
                         "DECREASE" -> listOf("3", "7", "15", "30")
                         else -> listOf("7", "15", "30", "60", "90", "365")
                     }
-                    Text("Quick Presets (Days)", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                    Text("Quick Presets", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        presets.take(5).forEach { preset ->
+                        presets.forEach { preset ->
                             val isChosen = renewDays == preset
                             SuggestionChip(
                                 onClick = { renewDays = preset },
-                                label = { 
+                                label = {
                                     Text(
                                         when (selectedMode) {
-                                            "INCREASE" -> "+$preset"
-                                            "DECREASE" -> "-$preset"
-                                            else -> "$preset D"
+                                            "INCREASE" -> "+$preset d"
+                                            "DECREASE" -> "-$preset d"
+                                            else -> "$preset d"
                                         },
                                         fontSize = 11.sp,
                                         fontWeight = if (isChosen) FontWeight.Bold else FontWeight.Normal
@@ -961,38 +982,69 @@ fun AdminReportsScreen(
                         }
                     }
 
-                    // Numeric Input Field
-                    OutlinedTextField(
-                        value = renewDays,
-                        onValueChange = { if (it.all { c -> c.isDigit() } && it.length <= 4) renewDays = it },
-                        label = { 
-                            Text(
-                                when (selectedMode) {
-                                    "INCREASE" -> "Days to Add (+)"
-                                    "DECREASE" -> "Days to Subtract (-)"
-                                    else -> "Exact Validity Days from Today"
-                                }
-                            )
-                        },
-                        supportingText = {
-                            Text(
-                                when (selectedMode) {
-                                    "INCREASE" -> "Adds these days onto their current active balance."
-                                    "DECREASE" -> "Reduces validity days from current balance."
-                                    else -> "Replaces validity with this exact number of days."
-                                },
-                                fontSize = 11.sp
-                            )
-                        },
+                    // Numeric Input Field with -1 / +1 Day Steppers
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilledTonalIconButton(
+                            onClick = {
+                                val curr = renewDays.toIntOrNull() ?: 0
+                                renewDays = (curr - 1).coerceAtLeast(0).toString()
+                            },
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(Icons.Default.Remove, contentDescription = "Decrease by 1 day")
+                        }
+
+                        OutlinedTextField(
+                            value = renewDays,
+                            onValueChange = { if (it.all { c -> c.isDigit() } && it.length <= 4) renewDays = it },
+                            label = {
+                                Text(
+                                    when (selectedMode) {
+                                        "INCREASE" -> "Days to Add"
+                                        "DECREASE" -> "Days to Reduce"
+                                        else -> "Exact Days"
+                                    },
+                                    maxLines = 1
+                                )
+                            },
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                                keyboardType = androidx.compose.ui.text.input.KeyboardType.Number
+                            ),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp)
+                        )
+
+                        FilledTonalIconButton(
+                            onClick = {
+                                val curr = renewDays.toIntOrNull() ?: 0
+                                renewDays = (curr + 1).coerceAtMost(9999).toString()
+                            },
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = "Increase by 1 day")
+                        }
+                    }
+
+                    Text(
+                        text = when (selectedMode) {
+                            "INCREASE" -> "Adds these days onto current balance ($currentRemaining days)."
+                            "DECREASE" -> "Subtracts these days from current balance ($currentRemaining days)."
+                            else -> "Sets exact license validity starting today (0 days = expired)."
+                        },
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
                     // Live Result Preview
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = PrimaryIndigo.copy(alpha = 0.12f),
-                        border = BorderStroke(1.5.dp, PrimaryIndigo.copy(alpha = 0.4f)),
+                        color = (if (newDaysPreview <= 0) Color.Red else PrimaryIndigo).copy(alpha = 0.1f),
+                        border = BorderStroke(1.5.dp, (if (newDaysPreview <= 0) Color.Red else PrimaryIndigo).copy(alpha = 0.4f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -1000,9 +1052,9 @@ fun AdminReportsScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("New Validity Preview:", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
+                            Text("New Validity:", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
                             Text(
-                                text = "➡️ $newDaysPreview Days",
+                                text = if (newDaysPreview <= 0) "EXPIRED (0 Days)" else "$newDaysPreview Days",
                                 fontWeight = FontWeight.Black,
                                 fontSize = 16.sp,
                                 color = if (newDaysPreview <= 0) Color.Red else PrimaryIndigo
@@ -1013,32 +1065,48 @@ fun AdminReportsScreen(
             },
             confirmButton = {
                 Button(
+                    enabled = !isSavingLicense,
                     onClick = {
+                        isSavingLicense = true
                         val finalDays = newDaysPreview
                         viewModel.renewReporterLicense(
                             userId = target.id,
                             days = finalDays,
                             reporterEmail = target.email,
                             onSuccess = {
+                                isSavingLicense = false
                                 renewingReporter = null
-                                val msg = "✅ License modified as requested: $finalDays days validity for ${target.displayName.ifBlank { "Reporter" }}"
+                                val msg = "✅ License updated: $finalDays days validity for ${target.displayName.ifBlank { "Reporter" }}"
                                 snackbarMessage = msg
                                 android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
                             },
-                            onError = { 
+                            onError = {
+                                isSavingLicense = false
                                 snackbarMessage = it
                                 android.widget.Toast.makeText(context, "Error updating license: $it", android.widget.Toast.LENGTH_SHORT).show()
                             }
                         )
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = PrimaryIndigo),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.testTag("license_apply_button")
                 ) {
-                    Text("Apply & Save License", fontWeight = FontWeight.Bold)
+                    if (isSavingLicense) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            color = Color.White,
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+                    Text(if (isSavingLicense) "Saving..." else "Apply & Save", fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { renewingReporter = null }) {
+                TextButton(
+                    enabled = !isSavingLicense,
+                    onClick = { renewingReporter = null }
+                ) {
                     Text("Cancel")
                 }
             }
@@ -1730,242 +1798,274 @@ fun AdminReportersManagementTab(
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf("ALL") }
+    var reporterPendingDelete by remember { mutableStateOf<UserProfile?>(null) }
 
     LaunchedEffect(Unit) {
         onRefresh()
     }
 
-    val totalCount = reporters.size
-    val activeCount = reporters.count { it.isActive && !it.isLicenseExpired && !it.isInvited }
-    val invitedCount = reporters.count { it.isInvited }
-    val expiredCount = reporters.count { it.isLicenseExpired }
-
-    val filteredReporters = reporters.filter { reporter ->
-        val matchesSearch = searchQuery.isBlank() ||
-                reporter.displayName.contains(searchQuery, ignoreCase = true) ||
-                reporter.email.contains(searchQuery, ignoreCase = true) ||
-                reporter.role.contains(searchQuery, ignoreCase = true)
-
-        val matchesFilter = when (selectedFilter) {
-            "ACTIVE" -> reporter.isActive && !reporter.isLicenseExpired && !reporter.isInvited
-            "INVITED" -> reporter.isInvited
-            "EXPIRED" -> reporter.isLicenseExpired
-            "BLOCKED" -> !reporter.isActive && !reporter.isInvited
-            else -> true
-        }
-
-        matchesSearch && matchesFilter
+    val uniqueReporters = remember(reporters) {
+        reporters.distinctBy { it.email.trim().lowercase().ifBlank { it.id } }
     }
 
-    Column(
+    val totalCount = uniqueReporters.size
+    val activeCount = uniqueReporters.count { it.isActive && !it.isLicenseExpired && !it.isInvited }
+    val invitedCount = uniqueReporters.count { it.isInvited && it.isActive && !it.isLicenseExpired }
+    val expiredCount = uniqueReporters.count { it.isLicenseExpired }
+    val blockedCount = uniqueReporters.count { !it.isActive && !it.isLicenseExpired }
+
+    val filteredReporters = remember(uniqueReporters, searchQuery, selectedFilter) {
+        uniqueReporters.filter { reporter ->
+            val matchesSearch = searchQuery.isBlank() ||
+                    reporter.displayName.contains(searchQuery, ignoreCase = true) ||
+                    reporter.email.contains(searchQuery, ignoreCase = true) ||
+                    reporter.role.contains(searchQuery, ignoreCase = true)
+
+            val matchesFilter = when (selectedFilter) {
+                "ACTIVE" -> reporter.isActive && !reporter.isLicenseExpired && !reporter.isInvited
+                "INVITED" -> reporter.isInvited && reporter.isActive && !reporter.isLicenseExpired
+                "EXPIRED" -> reporter.isLicenseExpired
+                "BLOCKED" -> !reporter.isActive && !reporter.isLicenseExpired
+                else -> true
+            }
+
+            matchesSearch && matchesFilter
+        }
+    }
+
+    LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .padding(16.dp)
+            .testTag("reporters_management_list"),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 88.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // Header bar with refresh & invite action
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Reporter & Admin Management",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "Manage journalist access, license validity & admin permissions",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                IconButton(
-                    onClick = onRefresh,
-                    modifier = Modifier.size(48.dp)
-                ) {
-                    Icon(
-                        Icons.Default.Refresh,
-                        contentDescription = "Refresh Reporters",
-                        tint = PrimaryIndigo,
-                        modifier = Modifier.size(24.dp)
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Reporter & License Manager",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Manage journalist access, license validity & admin permissions",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
 
-                Button(
-                    onClick = onInviteClick,
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = PrimaryIndigo),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                    modifier = Modifier.height(48.dp)
-                ) {
-                    Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Invite Reporter", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    IconButton(
+                        onClick = onRefresh,
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.Refresh,
+                            contentDescription = "Refresh Reporters",
+                            tint = PrimaryIndigo,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+
+                    Button(
+                        onClick = onInviteClick,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = PrimaryIndigo),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                        modifier = Modifier.height(48.dp)
+                    ) {
+                        Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Invite", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    }
                 }
             }
         }
-
-        Spacer(modifier = Modifier.height(16.dp))
 
         // Hero Stats Card
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(containerColor = PrimaryIndigo.copy(alpha = 0.08f)),
-            border = BorderStroke(1.dp, PrimaryIndigo.copy(alpha = 0.2f))
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                horizontalArrangement = Arrangement.SpaceAround
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = PrimaryIndigo.copy(alpha = 0.08f)),
+                border = BorderStroke(1.dp, PrimaryIndigo.copy(alpha = 0.2f))
             ) {
-                StatColumn(label = "Total", count = totalCount.toString(), color = MaterialTheme.colorScheme.onSurface)
-                StatColumn(label = "Active", count = activeCount.toString(), color = SuccessGreen)
-                StatColumn(label = "Invited", count = invitedCount.toString(), color = AccentAmber)
-                StatColumn(label = "Expired", count = expiredCount.toString(), color = Color.Red)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    horizontalArrangement = Arrangement.SpaceAround
+                ) {
+                    StatColumn(label = "Total", count = totalCount.toString(), color = MaterialTheme.colorScheme.onSurface)
+                    StatColumn(label = "Active", count = activeCount.toString(), color = SuccessGreen)
+                    StatColumn(label = "Invited", count = invitedCount.toString(), color = AccentAmber)
+                    StatColumn(label = "Expired", count = expiredCount.toString(), color = Color.Red)
+                    StatColumn(label = "Blocked", count = blockedCount.toString(), color = MaterialTheme.colorScheme.error)
+                }
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Search bar
-        OutlinedTextField(
-            value = searchQuery,
-            onValueChange = { searchQuery = it },
-            placeholder = { Text("Search by name, email, or role...") },
-            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = PrimaryIndigo) },
-            trailingIcon = if (searchQuery.isNotEmpty()) {
-                { IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(48.dp)) { Icon(Icons.Default.Close, contentDescription = "Clear search") } }
-            } else null,
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(14.dp),
-            singleLine = true
-        )
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        // Filter chips row
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            val filterOptions = listOf(
-                "ALL" to "All ($totalCount)",
-                "ACTIVE" to "Active ($activeCount)",
-                "INVITED" to "Invited ($invitedCount)",
-                "EXPIRED" to "Expired ($expiredCount)"
-            )
-            filterOptions.forEach { (filterKey, filterLabel) ->
-                val isSelected = selectedFilter == filterKey
-                FilterChip(
-                    selected = isSelected,
-                    onClick = { selectedFilter = filterKey },
-                    label = { Text(filterLabel, fontSize = 12.sp, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = PrimaryIndigo,
-                        selectedLabelColor = Color.White
-                    ),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.height(36.dp)
+        // Search bar & Filter Chips
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("Search by name, email, or role...") },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = PrimaryIndigo) },
+                    trailingIcon = if (searchQuery.isNotEmpty()) {
+                        {
+                            IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(48.dp)) {
+                                Icon(Icons.Default.Close, contentDescription = "Clear search")
+                            }
+                        }
+                    } else null,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    singleLine = true
                 )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val filterOptions = listOf(
+                        "ALL" to "All ($totalCount)",
+                        "ACTIVE" to "Active ($activeCount)",
+                        "INVITED" to "Invited ($invitedCount)",
+                        "EXPIRED" to "Expired ($expiredCount)",
+                        "BLOCKED" to "Blocked ($blockedCount)"
+                    )
+                    filterOptions.forEach { (filterKey, filterLabel) ->
+                        val isSelected = selectedFilter == filterKey
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = { selectedFilter = filterKey },
+                            label = {
+                                Text(
+                                    filterLabel,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = PrimaryIndigo,
+                                selectedLabelColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.height(36.dp)
+                        )
+                    }
+                }
             }
         }
-
-        Spacer(modifier = Modifier.height(14.dp))
 
         if (filteredReporters.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Default.PeopleOutline, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(48.dp))
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = if (searchQuery.isBlank()) "No reporters match this filter." else "No reporters found matching '$searchQuery'",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyMedium
-                    )
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Icon(
+                            Icons.Default.PeopleOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(48.dp)
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = if (searchQuery.isBlank()) "No reporters match this filter." else "No reporters found matching '$searchQuery'",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodyMedium,
+                            textAlign = TextAlign.Center
+                        )
+                    }
                 }
             }
         } else {
-            LazyColumn(
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                contentPadding = PaddingValues(bottom = 80.dp)
-            ) {
-                items(filteredReporters.distinctBy { it.id }, key = { it.id }) { reporter ->
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(18.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-                    ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(46.dp)
-                                            .clip(CircleShape)
-                                            .background(
-                                                if (reporter.isAdmin) PrimaryIndigo.copy(alpha = 0.2f)
-                                                else if (reporter.isInvited) AccentAmber.copy(alpha = 0.2f)
-                                                else if (reporter.isLicenseExpired) Color.Red.copy(alpha = 0.2f)
-                                                else if (reporter.isActive) SuccessGreen.copy(alpha = 0.2f)
-                                                else Color.Red.copy(alpha = 0.2f)
-                                            ),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = if (reporter.isAdmin) Icons.Default.Shield 
-                                                else if (reporter.isInvited) Icons.Default.MailOutline 
-                                                else if (reporter.isLicenseExpired) Icons.Default.HourglassDisabled
-                                                else Icons.Default.Person,
-                                            contentDescription = null,
-                                            tint = if (reporter.isAdmin) PrimaryIndigo
-                                                else if (reporter.isInvited) AccentAmber 
-                                                else if (reporter.isLicenseExpired) Color.Red 
-                                                else if (reporter.isActive) SuccessGreen 
-                                                else Color.Red,
-                                            modifier = Modifier.size(24.dp)
+            items(filteredReporters, key = { it.id }) { reporter ->
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(46.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (reporter.isAdmin) PrimaryIndigo.copy(alpha = 0.2f)
+                                            else if (reporter.isInvited) AccentAmber.copy(alpha = 0.2f)
+                                            else if (reporter.isLicenseExpired) Color.Red.copy(alpha = 0.2f)
+                                            else if (reporter.isActive) SuccessGreen.copy(alpha = 0.2f)
+                                            else Color.Red.copy(alpha = 0.2f)
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = if (reporter.isAdmin) Icons.Default.Shield
+                                            else if (reporter.isInvited) Icons.Default.MailOutline
+                                            else if (reporter.isLicenseExpired) Icons.Default.HourglassDisabled
+                                            else Icons.Default.Person,
+                                        contentDescription = null,
+                                        tint = if (reporter.isAdmin) PrimaryIndigo
+                                            else if (reporter.isInvited) AccentAmber
+                                            else if (reporter.isLicenseExpired) Color.Red
+                                            else if (reporter.isActive) SuccessGreen
+                                            else Color.Red,
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.width(12.dp))
+
+                                Column {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            text = reporter.displayName.ifBlank { "Journalist" },
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
-                                    }
-
-                                    Spacer(modifier = Modifier.width(12.dp))
-
-                                    Column {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Badge(
+                                            containerColor = if (reporter.isAdmin) PrimaryIndigo.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant
+                                        ) {
                                             Text(
-                                                text = reporter.displayName.ifBlank { "Journalist" },
-                                                style = MaterialTheme.typography.titleMedium,
+                                                text = if (reporter.isAdmin) "ADMIN" else "REPORTER",
+                                                color = if (reporter.isAdmin) PrimaryIndigo else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                fontSize = 9.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
                                             )
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Badge(
-                                                containerColor = if (reporter.isAdmin) PrimaryIndigo.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant
-                                            ) {
-                                                Text(
-                                                    text = if (reporter.isAdmin) "ADMIN" else "REPORTER",
-                                                    color = if (reporter.isAdmin) PrimaryIndigo else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    fontSize = 9.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
-                                                )
-                                            }
                                         }
+                                    }
+                                    if (reporter.email.isNotBlank()) {
                                         Text(
                                             text = reporter.email,
                                             style = MaterialTheme.typography.bodySmall,
@@ -1975,148 +2075,157 @@ fun AdminReportersManagementTab(
                                         )
                                     }
                                 }
-
-                                StatusChip(reporter = reporter)
                             }
 
-                            // Prominent License Validity Flex Box (for all reporters & staff except superadmin)
-                            if (!reporter.isSuperAdmin) {
-                                Spacer(modifier = Modifier.height(12.dp))
-                                Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = if (reporter.isLicenseExpired) Color.Red.copy(alpha = 0.08f)
-                                            else if (reporter.daysRemaining <= 7) AccentAmber.copy(alpha = 0.1f)
-                                            else PrimaryIndigo.copy(alpha = 0.08f),
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (reporter.isLicenseExpired) Color.Red.copy(alpha = 0.35f)
-                                        else if (reporter.daysRemaining <= 7) AccentAmber.copy(alpha = 0.45f)
-                                        else PrimaryIndigo.copy(alpha = 0.25f)
-                                    ),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(modifier = Modifier.padding(14.dp)) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Icon(
-                                                    imageVector = if (reporter.isLicenseExpired) Icons.Default.HourglassDisabled
-                                                                  else if (reporter.daysRemaining <= 7) Icons.Default.Warning
-                                                                  else Icons.Default.HourglassTop,
-                                                    contentDescription = null,
-                                                    tint = if (reporter.isLicenseExpired) Color.Red
-                                                           else if (reporter.daysRemaining <= 7) AccentAmber
-                                                           else SuccessGreen,
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                                Spacer(modifier = Modifier.width(6.dp))
-                                                Text(
-                                                    text = "REPORTER LICENSE VALIDITY",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
+                            StatusChip(reporter = reporter)
+                        }
 
-                                            Surface(
-                                                shape = RoundedCornerShape(20.dp),
-                                                color = if (reporter.isLicenseExpired) Color.Red
-                                                        else if (reporter.daysRemaining <= 7) AccentAmber
-                                                        else SuccessGreen
-                                            ) {
-                                                Text(
-                                                    text = if (reporter.isLicenseExpired) "EXPIRED (0 DAYS)"
-                                                           else "${reporter.daysRemaining} DAYS REMAINING",
-                                                    color = Color.White,
-                                                    fontWeight = FontWeight.Bold,
-                                                    fontSize = 11.sp,
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                                )
-                                            }
-                                        }
-
-                                        Spacer(modifier = Modifier.height(10.dp))
-
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Column {
-                                                Text(
-                                                    text = if (reporter.isLicenseExpired) "0 Days" else "${reporter.daysRemaining} Days",
-                                                    fontSize = 24.sp,
-                                                    fontWeight = FontWeight.Black,
-                                                    color = if (reporter.isLicenseExpired) Color.Red
-                                                            else if (reporter.daysRemaining <= 7) AccentAmber
-                                                            else PrimaryIndigo
-                                                )
-                                                Text(
-                                                    text = if (reporter.isLicenseExpired) "License expired • Login & posting blocked"
-                                                           else if (reporter.daysRemaining <= 7) "⚠️ Renival needed within 7 days"
-                                                           else "Active editorial validity balance",
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = if (reporter.isLicenseExpired) Color.Red else MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
-
-                                            // Direct Manage License Button
-                                            Button(
-                                                onClick = { onRenewLicense(reporter) },
-                                                shape = RoundedCornerShape(10.dp),
-                                                colors = ButtonDefaults.buttonColors(containerColor = PrimaryIndigo),
-                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                                modifier = Modifier.height(38.dp)
-                                            ) {
-                                                Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
-                                                Spacer(modifier = Modifier.width(4.dp))
-                                                Text("Manage Days", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                            }
-                                        }
-
-                                        Spacer(modifier = Modifier.height(8.dp))
-
-                                        val progress = (reporter.daysRemaining.toFloat() / 365f).coerceIn(0f, 1f)
-                                        LinearProgressIndicator(
-                                            progress = { if (reporter.isLicenseExpired) 0f else progress },
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(6.dp)
-                                                .clip(RoundedCornerShape(3.dp)),
-                                            color = if (reporter.isLicenseExpired) Color.Red else if (reporter.daysRemaining <= 7) AccentAmber else SuccessGreen,
-                                            trackColor = MaterialTheme.colorScheme.surfaceVariant
-                                        )
-                                    }
-                                }
-                            } else {
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = PrimaryIndigo.copy(alpha = 0.08f),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
+                        // Prominent License Validity Box (for all non-SuperAdmin staff)
+                        if (!reporter.isSuperAdmin) {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (reporter.isLicenseExpired) Color.Red.copy(alpha = 0.08f)
+                                        else if (reporter.daysRemaining <= 7) AccentAmber.copy(alpha = 0.1f)
+                                        else PrimaryIndigo.copy(alpha = 0.08f),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (reporter.isLicenseExpired) Color.Red.copy(alpha = 0.35f)
+                                    else if (reporter.daysRemaining <= 7) AccentAmber.copy(alpha = 0.45f)
+                                    else PrimaryIndigo.copy(alpha = 0.25f)
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(14.dp)) {
                                     Row(
-                                        modifier = Modifier.padding(10.dp),
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Icon(Icons.Default.Verified, contentDescription = null, tint = PrimaryIndigo, modifier = Modifier.size(18.dp))
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text(
-                                            text = "SuperAdmin • Perpetual & Unlimited Editorial Access",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = PrimaryIndigo
-                                        )
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(
+                                                imageVector = if (reporter.isLicenseExpired) Icons.Default.HourglassDisabled
+                                                              else if (reporter.daysRemaining <= 7) Icons.Default.Warning
+                                                              else Icons.Default.HourglassTop,
+                                                contentDescription = null,
+                                                tint = if (reporter.isLicenseExpired) Color.Red
+                                                       else if (reporter.daysRemaining <= 7) AccentAmber
+                                                       else SuccessGreen,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = "REPORTER LICENSE VALIDITY",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+
+                                        Surface(
+                                            shape = RoundedCornerShape(20.dp),
+                                            color = if (reporter.isLicenseExpired) Color.Red
+                                                    else if (reporter.daysRemaining <= 7) AccentAmber
+                                                    else SuccessGreen
+                                        ) {
+                                            Text(
+                                                text = if (reporter.isLicenseExpired) "EXPIRED (0 DAYS)"
+                                                       else "${reporter.daysRemaining} DAYS REMAINING",
+                                                color = Color.White,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 11.sp,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                            )
+                                        }
                                     }
+
+                                    Spacer(modifier = Modifier.height(10.dp))
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = if (reporter.isLicenseExpired) "0 Days" else "${reporter.daysRemaining} Days",
+                                                fontSize = 24.sp,
+                                                fontWeight = FontWeight.Black,
+                                                color = if (reporter.isLicenseExpired) Color.Red
+                                                        else if (reporter.daysRemaining <= 7) AccentAmber
+                                                        else PrimaryIndigo
+                                            )
+                                            Text(
+                                                text = when {
+                                                    reporter.isLicenseExpired -> "License expired • Publishing blocked"
+                                                    reporter.isInvited -> "Pending first sign-in • ${reporter.daysRemaining}d ready"
+                                                    reporter.daysRemaining <= 7 -> "Renewal needed within 7 days"
+                                                    else -> "Active editorial validity balance"
+                                                },
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = if (reporter.isLicenseExpired) Color.Red else MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+
+                                        Spacer(modifier = Modifier.width(8.dp))
+
+                                        // Primary Manage License Button
+                                        Button(
+                                            onClick = { onRenewLicense(reporter) },
+                                            shape = RoundedCornerShape(12.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = PrimaryIndigo),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                            modifier = Modifier
+                                                .height(48.dp)
+                                                .testTag("license_manage_button_${reporter.id}")
+                                        ) {
+                                            Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(5.dp))
+                                            Text("Manage Days", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+
+                                    Spacer(modifier = Modifier.height(8.dp))
+
+                                    val progress = (reporter.daysRemaining.toFloat() / 365f).coerceIn(0f, 1f)
+                                    LinearProgressIndicator(
+                                        progress = { if (reporter.isLicenseExpired) 0f else progress },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(6.dp)
+                                            .clip(RoundedCornerShape(3.dp)),
+                                        color = if (reporter.isLicenseExpired) Color.Red else if (reporter.daysRemaining <= 7) AccentAmber else SuccessGreen,
+                                        trackColor = MaterialTheme.colorScheme.surfaceVariant
+                                    )
                                 }
                             }
+                        } else {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = PrimaryIndigo.copy(alpha = 0.08f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Default.Verified, contentDescription = null, tint = PrimaryIndigo, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "SuperAdmin • Perpetual & Unlimited Editorial Access",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = PrimaryIndigo
+                                    )
+                                }
+                            }
+                        }
 
+                        if (!reporter.isSuperAdmin) {
                             Spacer(modifier = Modifier.height(12.dp))
 
-                            // Actions bar
+                            // Clean Actions Bar (No duplicate Renew button)
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.End,
@@ -2129,23 +2238,9 @@ fun AdminReportersManagementTab(
                                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                                         modifier = Modifier.height(48.dp)
                                     ) {
-                                        Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(17.dp))
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Text("Share Link", fontSize = 13.sp)
-                                    }
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                }
-
-                                if (!reporter.isAdmin) {
-                                    OutlinedButton(
-                                        onClick = { onRenewLicense(reporter) },
-                                        shape = RoundedCornerShape(12.dp),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                                        modifier = Modifier.height(48.dp)
-                                    ) {
-                                        Icon(Icons.Default.Autorenew, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Renew", fontSize = 13.sp)
                                     }
                                     Spacer(modifier = Modifier.width(8.dp))
                                 }
@@ -2155,7 +2250,7 @@ fun AdminReportersManagementTab(
                                         onClick = { onToggleStatus(reporter, false) },
                                         colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.Red),
                                         shape = RoundedCornerShape(12.dp),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                                         modifier = Modifier.height(48.dp)
                                     ) {
                                         Text("Block", fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -2165,26 +2260,24 @@ fun AdminReportersManagementTab(
                                         onClick = { onToggleStatus(reporter, true) },
                                         colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen),
                                         shape = RoundedCornerShape(12.dp),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                                         modifier = Modifier.height(48.dp)
                                     ) {
                                         Text("Activate", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                                     }
                                 }
 
-                                if (!reporter.isAdmin) {
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    IconButton(
-                                        onClick = { onDeleteReporter(reporter) },
-                                        modifier = Modifier.size(48.dp)
-                                    ) {
-                                        Icon(
-                                            Icons.Default.Delete,
-                                            contentDescription = "Delete Reporter",
-                                            tint = Color.Red,
-                                            modifier = Modifier.size(22.dp)
-                                        )
-                                    }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                IconButton(
+                                    onClick = { reporterPendingDelete = reporter },
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Delete,
+                                        contentDescription = "Delete Reporter",
+                                        tint = Color.Red,
+                                        modifier = Modifier.size(22.dp)
+                                    )
                                 }
                             }
                         }
@@ -2192,6 +2285,49 @@ fun AdminReportersManagementTab(
                 }
             }
         }
+    }
+
+    reporterPendingDelete?.let { pendingUser ->
+        AlertDialog(
+            onDismissRequest = { reporterPendingDelete = null },
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.DeleteForever,
+                    contentDescription = null,
+                    tint = Color.Red,
+                    modifier = Modifier.size(36.dp)
+                )
+            },
+            title = {
+                Text(
+                    text = "Remove Reporter Access?",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "Are you sure you want to delete ${pendingUser.displayName.ifBlank { pendingUser.email.ifBlank { "this reporter" } }}? Their editorial license and portal access will be revoked immediately.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        reporterPendingDelete = null
+                        onDeleteReporter(pendingUser)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.Red),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("Delete", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { reporterPendingDelete = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }
 

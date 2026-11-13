@@ -130,4 +130,52 @@ class NewsModelUnitTest {
     assertEquals(3, afterGap.streak.totalActiveDays)
     assertTrue(afterGap.unlockedNewDay)
   }
+
+  @Test
+  fun testUserProfileLicenseValidityAndExpiration() {
+    val expiredByStatus = com.example.model.UserProfile(
+      id = "u_exp",
+      email = "rep1@example.com",
+      role = "REPORTER",
+      status = "EXPIRED",
+      isActive = false,
+      licenseDays = 0,
+      licenseExpiresAtMillis = System.currentTimeMillis() + 86_400_000L
+    )
+    assertTrue(expiredByStatus.isLicenseExpired)
+    assertEquals(0, expiredByStatus.daysRemaining)
+
+    val invitedZeroDays = com.example.model.UserProfile(
+      id = "invite_rep2",
+      email = "rep2@example.com",
+      role = "REPORTER",
+      status = "INVITED",
+      isActive = true,
+      licenseDays = 0,
+      licenseExpiresAtMillis = 0L
+    )
+    assertEquals(0, invitedZeroDays.daysRemaining)
+
+    val activeFiveDays = com.example.model.UserProfile(
+      id = "u_active",
+      email = "rep3@example.com",
+      role = "REPORTER",
+      status = "ACTIVE",
+      isActive = true,
+      licenseDays = 5,
+      licenseExpiresAtMillis = System.currentTimeMillis() + (5L * 86_400_000L) - 10_000L
+    )
+    assertEquals(false, activeFiveDays.isLicenseExpired)
+    assertEquals(5, activeFiveDays.daysRemaining)
+
+    val superAdmin = com.example.model.UserProfile(
+      id = "u_sa",
+      email = "echo.cloud76@gmail.com",
+      role = "ADMIN",
+      status = "ACTIVE",
+      licenseDays = 0
+    )
+    assertEquals(false, superAdmin.isLicenseExpired)
+    assertEquals(9999, superAdmin.daysRemaining)
+  }
 }

@@ -580,9 +580,7 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
         reportersJob = viewModelScope.launch {
             repository.observeReporters()
                 .collect { list ->
-                    if (list.isNotEmpty()) {
-                        _reportersList.value = list
-                    }
+                    _reportersList.value = list
                 }
         }
     }
@@ -591,9 +589,7 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             try {
                 val list = repository.getReportersOnce()
-                if (list.isNotEmpty()) {
-                    _reportersList.value = list
-                }
+                _reportersList.value = list
             } catch (e: Exception) {
                 Log.e("NewsViewModel", "Error refreshing reporters", e)
             }
@@ -658,6 +654,16 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
     fun updateReporterStatus(userId: String, isActive: Boolean, onSuccess: () -> Unit, onError: (String) -> Unit) {
         viewModelScope.launch {
             try {
+                _reportersList.value = _reportersList.value.map {
+                    if (it.id == userId) {
+                        val nextStatus = when {
+                            !isActive -> "BLOCKED"
+                            it.isInvited -> "INVITED"
+                            else -> "ACTIVE"
+                        }
+                        it.copy(isActive = isActive, status = nextStatus)
+                    } else it
+                }
                 repository.updateReporterStatus(userId, isActive)
                 onSuccess()
                 refreshReporters()
@@ -675,11 +681,43 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
     fun renewReporterLicense(userId: String, days: Int, reporterEmail: String = "", onSuccess: () -> Unit, onError: (String) -> Unit) {
         viewModelScope.launch {
             try {
-                repository.renewReporterLicense(userId, days, reporterEmail)
+                val safeDays = days.coerceAtLeast(0)
+                val isExpired = safeDays <= 0
+                val cleanEmail = reporterEmail.trim().lowercase()
+
+                // Optimistically update ONLY the matching reporter entry in place (never create duplicates)
+                _reportersList.value = _reportersList.value.map { profile ->
+                    val isTarget = profile.id == userId ||
+                        (cleanEmail.isNotBlank() && profile.email.trim().lowercase() == cleanEmail)
+                    if (isTarget) {
+                        val wasInvited = profile.isInvited || profile.id.startsWith("invite_")
+                        val nextStatus = when {
+                            isExpired -> "EXPIRED"
+                            wasInvited -> "INVITED"
+                            else -> "ACTIVE"
+                        }
+                        val nextExpiry = when {
+                            isExpired -> System.currentTimeMillis() - 1000L
+                            wasInvited -> 0L
+                            else -> System.currentTimeMillis() + (safeDays.toLong() * 24L * 60L * 60L * 1000L)
+                        }
+                        profile.copy(
+                            licenseDays = safeDays,
+                            licenseExpiresAtMillis = nextExpiry,
+                            isActive = !isExpired,
+                            status = nextStatus
+                        )
+                    } else {
+                        profile
+                    }
+                }
+
+                repository.renewReporterLicense(userId, safeDays, reporterEmail)
                 onSuccess()
                 refreshReporters()
             } catch (e: Exception) {
                 onError(e.localizedMessage ?: "Failed to renew license")
+                refreshReporters()
             }
         }
     }
@@ -687,11 +725,13 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteReporter(userId: String, onSuccess: () -> Unit, onError: (String) -> Unit) {
         viewModelScope.launch {
             try {
+                _reportersList.value = _reportersList.value.filterNot { it.id == userId }
                 repository.deleteReporter(userId)
                 onSuccess()
                 refreshReporters()
             } catch (e: Exception) {
                 onError(e.localizedMessage ?: "Failed to delete reporter")
+                refreshReporters()
             }
         }
     }
@@ -699,6 +739,9 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
     fun updateReporterRole(userId: String, newRole: String, onSuccess: () -> Unit, onError: (String) -> Unit) {
         viewModelScope.launch {
             try {
+                _reportersList.value = _reportersList.value.map {
+                    if (it.id == userId) it.copy(role = newRole) else it
+                }
                 repository.updateReporterRole(userId, newRole)
                 onSuccess()
                 refreshReporters()
@@ -712,7 +755,13 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             try {
                 val profile = repository.inviteReporter(email, role, displayName, validityDays)
+                val cleanEmail = profile.email.trim().lowercase()
+                val withoutDup = _reportersList.value.filterNot {
+                    it.id == profile.id || (cleanEmail.isNotBlank() && it.email.trim().lowercase() == cleanEmail)
+                }
+                _reportersList.value = listOf(profile) + withoutDup
                 onSuccess(profile)
+                refreshReporters()
             } catch (e: Exception) {
                 onError(e.localizedMessage ?: "Failed to invite reporter")
             }

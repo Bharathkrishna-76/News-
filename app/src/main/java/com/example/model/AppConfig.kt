@@ -39,6 +39,7 @@ data class UserProfile(
     // Check if reporter license is expired (only superadmin echo.cloud76@gmail.com is perpetual)
     val isLicenseExpired: Boolean get() {
         if (isSuperAdmin) return false
+        if (status.equals("EXPIRED", ignoreCase = true)) return true
         if (licenseExpiresAtMillis > 0L) {
             return System.currentTimeMillis() > licenseExpiresAtMillis
         }
@@ -47,11 +48,12 @@ data class UserProfile(
 
     val daysRemaining: Int get() {
         if (isSuperAdmin) return 9999
+        if (status.equals("EXPIRED", ignoreCase = true)) return 0
         if (licenseExpiresAtMillis > 0L) {
             val diff = licenseExpiresAtMillis - System.currentTimeMillis()
             return if (diff <= 0L) 0 else ((diff + 86399999L) / (1000L * 60 * 60 * 24L)).toInt()
         }
-        return if (licenseDays > 0) licenseDays else 30
+        return licenseDays.coerceAtLeast(0)
     }
 
     fun buildDirectLink(downloadBaseUrl: String): String {
@@ -69,12 +71,12 @@ data class AppConfig(
     val helpContactEmail: String = "echo.cloud76@gmail.com",
     val helpContactPhone: String = "+91 98450 12345",
     val helplineAddress: String = "City Media Complex, 4th Floor, Metro Center",
-    val appVersion: String = "v3.2.3",
+    val appVersion: String = "v3.2.4",
     val secretPin: String = "7676",
     val customLogoUrl: String = "",
     val defaultFontFamily: String = "Default",
     val scrollingMarqueeText: String = "Welcome to CityVoice • Real-time verified local news • Live Kannada, English, Telugu & Hindi reports",
-    val latestVersion: String = "3.2.3",
+    val latestVersion: String = "3.2.4",
     val updateTitle: String = "🚀 CityVoice Latest Version Update",
     val updateNotes: String = "• Real-time news sync across all devices\n• Instant remote killswitch maintenance broadcast\n• Flexible reporter license validity management\n• Permanent article deletion & persistent session sign-in",
     val updateApkUrl: String = "https://ais-pre-i5p5xu2oaqof7x5ryrp3v3-479721705625.asia-southeast1.run.app/CityVoice.apk",

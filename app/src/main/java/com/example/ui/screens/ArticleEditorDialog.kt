@@ -39,7 +39,7 @@ fun ArticleEditorDialog(
     article: NewsArticle?,
     viewModel: NewsViewModel,
     onDismiss: () -> Unit,
-    onSave: (NewsArticle) -> Unit
+    onSave: (NewsArticle, () -> Unit) -> Unit
 ) {
     val context = LocalContext.current
     var title by remember { mutableStateOf(article?.title ?: "") }
@@ -57,6 +57,8 @@ fun ArticleEditorDialog(
     var showLikes by remember { mutableStateOf(article?.showLikes ?: true) }
     var showViews by remember { mutableStateOf(article?.showViews ?: true) }
     var isPublishing by remember { mutableStateOf(false) }
+    var titleError by remember { mutableStateOf(false) }
+    var contentError by remember { mutableStateOf(false) }
 
     // Auto-extract thumbnail as user types or pastes YouTube URL
     val autoYoutubeThumb = remember(youtubeUrl) {
@@ -222,9 +224,16 @@ fun ArticleEditorDialog(
 
                 OutlinedTextField(
                     value = title,
-                    onValueChange = { title = it },
+                    onValueChange = { 
+                        title = it
+                        if (it.isNotBlank()) titleError = false
+                    },
                     label = { Text("Headline Title *") },
                     placeholder = { Text("Enter news headline...") },
+                    isError = titleError,
+                    supportingText = if (titleError) {
+                        { Text("Headline title is required to publish.", color = MaterialTheme.colorScheme.error) }
+                    } else null,
                     modifier = Modifier.fillMaxWidth().testTag("dialog_title_input"),
                     shape = RoundedCornerShape(12.dp)
                 )
@@ -241,9 +250,16 @@ fun ArticleEditorDialog(
 
                 OutlinedTextField(
                     value = content,
-                    onValueChange = { content = it },
+                    onValueChange = { 
+                        content = it
+                        if (it.isNotBlank()) contentError = false
+                    },
                     label = { Text("Full Article Content *") },
                     placeholder = { Text("Detailed story, facts, timeline...") },
+                    isError = contentError,
+                    supportingText = if (contentError) {
+                        { Text("Article content cannot be empty.", color = MaterialTheme.colorScheme.error) }
+                    } else null,
                     modifier = Modifier.fillMaxWidth().height(130.dp).testTag("dialog_content_input"),
                     shape = RoundedCornerShape(12.dp)
                 )
@@ -314,7 +330,7 @@ fun ArticleEditorDialog(
                         }, onError = { err ->
                             try {
                                 val savedLocal = com.example.util.ImageStorageHelper.saveImageLocally(context, pickedUri)
-                                imageUrl = savedLocal
+                                imageUrl = com.example.util.ImageStorageHelper.fileToDataUri(savedLocal) ?: savedLocal
                             } catch (_: Throwable) {
                                 imageUrl = pickedUri.toString()
                             }
@@ -365,7 +381,7 @@ fun ArticleEditorDialog(
                                     .background(Color.Black.copy(alpha = 0.05f))
                             ) {
                                 AsyncImage(
-                                    model = imageUrl,
+                                    model = com.example.util.ImageStorageHelper.resolveImageModel(imageUrl),
                                     contentDescription = "Cover photo preview",
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize()
@@ -420,10 +436,16 @@ fun ArticleEditorDialog(
                         Spacer(modifier = Modifier.height(8.dp))
 
                         OutlinedTextField(
-                            value = imageUrl,
+                            value = if (imageUrl.startsWith("data:image")) "" else imageUrl,
                             onValueChange = { imageUrl = it },
                             label = { Text("Or Paste Image Web URL", fontSize = 11.sp) },
-                            placeholder = { Text("https://images.unsplash.com/...", fontSize = 11.sp) },
+                            placeholder = {
+                                Text(
+                                    if (imageUrl.startsWith("data:image")) "Gallery photo attached (cloud-synced) • Paste URL to replace"
+                                    else "https://images.unsplash.com/...",
+                                    fontSize = 11.sp
+                                )
+                            },
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(10.dp),
                             singleLine = true,
@@ -586,20 +608,28 @@ fun ArticleEditorDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    if (title.isBlank()) {
+                    val trimmedTitle = title.trim()
+                    val trimmedContent = content.trim()
+
+                    if (trimmedTitle.isBlank()) {
+                        titleError = true
                         android.widget.Toast.makeText(context, "Please enter a headline title", android.widget.Toast.LENGTH_SHORT).show()
                         return@Button
                     }
-                    if (content.isBlank()) {
+                    if (trimmedContent.isBlank()) {
+                        contentError = true
                         android.widget.Toast.makeText(context, "Please enter article content", android.widget.Toast.LENGTH_SHORT).show()
                         return@Button
                     }
+
                     isPublishing = true
+                    val currentAuthor = viewModel.currentUserProfile.value?.displayName?.ifBlank { "CityVoice Reporter" } ?: "CityVoice Reporter"
                     val finalThumb = if (autoYoutubeThumb.isNotBlank()) autoYoutubeThumb else imageUrl
                     val newObj = article?.copy(
-                        title = title,
-                        summary = summary,
-                        content = content,
+                        title = trimmedTitle,
+                        summary = summary.trim(),
+                        content = trimmedContent,
+                        authorName = if (article.authorName.isNotBlank()) article.authorName else currentAuthor,
                         category = category,
                         language = language,
                         newsType = newsType,
@@ -613,9 +643,10 @@ fun ArticleEditorDialog(
                         showLikes = showLikes,
                         showViews = showViews
                     ) ?: NewsArticle(
-                        title = title,
-                        summary = summary,
-                        content = content,
+                        title = trimmedTitle,
+                        summary = summary.trim(),
+                        content = trimmedContent,
+                        authorName = currentAuthor,
                         category = category,
                         language = language,
                         newsType = newsType,
@@ -627,9 +658,12 @@ fun ArticleEditorDialog(
                         isBreaking = isBreaking || newsType == "BREAKING",
                         showComments = showComments,
                         showLikes = showLikes,
-                        showViews = showViews
+                        showViews = showViews,
+                        clientTimestampMillis = System.currentTimeMillis()
                     )
-                    onSave(newObj)
+                    onSave(newObj) {
+                        isPublishing = false
+                    }
                 },
                 modifier = Modifier.testTag("save_article_button"),
                 shape = RoundedCornerShape(12.dp),

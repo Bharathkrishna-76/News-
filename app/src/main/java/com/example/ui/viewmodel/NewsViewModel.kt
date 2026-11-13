@@ -32,6 +32,7 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
     val deletedArticleIds: StateFlow<Set<String>> = _deletedArticleIds
 
     private var latestFirestoreArticles = listOf<NewsArticle>()
+    private val pendingLocalArticles = mutableMapOf<String, NewsArticle>()
 
     private val _articles = MutableStateFlow<List<NewsArticle>>(
         getCuratedDefaultArticles().filterNot { it.id in repository.getLocalDeletedArticleIds() }
@@ -40,11 +41,25 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun rebuildArticlesList() {
         val deleted = _deletedArticleIds.value
-        val filteredFirestore = latestFirestoreArticles.filterNot { it.id in deleted }
-        val publishedCloudIds = filteredFirestore.map { it.id }.toSet()
+        val cloudIds = latestFirestoreArticles.map { it.id }.toSet()
+        // Remove pending articles once confirmed in Firestore snapshot
+        pendingLocalArticles.keys.removeAll { it in cloudIds }
+        val combinedCloud = (pendingLocalArticles.values.toList() + latestFirestoreArticles)
+            .filterNot { it.id in deleted }
+            .distinctBy { it.id }
+        val publishedCloudIds = combinedCloud.map { it.id }.toSet()
         val remainingCurated = getCuratedDefaultArticles().filterNot { it.id in publishedCloudIds || it.id in deleted }
-        val fullList = (filteredFirestore + remainingCurated).distinctBy { it.id }.sortedByDescending { it.createdAt?.seconds ?: 0L }
+        val fullList = (combinedCloud + remainingCurated).distinctBy { it.id }.sortedByDescending { it.sortTimestamp }
         _articles.value = fullList
+        val currentUserKey = getCurrentLikeUserKey()
+        val cloudLikedIds = fullList.filter { currentUserKey in it.likedBy }.map { it.id }.toSet()
+        if (cloudLikedIds.isNotEmpty()) {
+            val merged = _likedIds.value + cloudLikedIds
+            if (merged != _likedIds.value) {
+                _likedIds.value = merged
+                repository.saveLocalLikedArticleIds(currentUserKey, merged)
+            }
+        }
         _isLoading.value = false
     }
 
@@ -57,10 +72,19 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
     private val _selectedLanguage = MutableStateFlow("All")
     val selectedLanguage: StateFlow<String> = _selectedLanguage
 
+    private fun getCurrentLikeUserKey(): String {
+        val u = Firebase.auth.currentUser
+        return u?.uid?.takeIf { it.isNotBlank() }
+            ?: u?.email?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+            ?: "device_reader"
+    }
+
     private val _bookmarkedIds = MutableStateFlow<Set<String>>(emptySet())
     val bookmarkedIds: StateFlow<Set<String>> = _bookmarkedIds
 
-    private val _likedIds = MutableStateFlow<Set<String>>(emptySet())
+    private val _likedIds = MutableStateFlow<Set<String>>(
+        repository.getLocalLikedArticleIds(getCurrentLikeUserKey())
+    )
     val likedIds: StateFlow<Set<String>> = _likedIds
 
     private val _isLoading = MutableStateFlow(false)
@@ -80,6 +104,9 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _allComments = MutableStateFlow<List<com.example.model.ArticleComment>>(emptyList())
     val allComments: StateFlow<List<com.example.model.ArticleComment>> = _allComments
+
+    private val _watchTimeLogs = MutableStateFlow<List<com.example.model.WatchTimeEntry>>(emptyList())
+    val watchTimeLogs: StateFlow<List<com.example.model.WatchTimeEntry>> = _watchTimeLogs
 
     // Theme mode: "SYSTEM", "DARK", "LIGHT"
     private val _themeMode = MutableStateFlow("SYSTEM")
@@ -131,6 +158,9 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
                 }
         }
 
+        // Fallback one-shot fetch on startup in case snapshot cache is stale
+        refreshArticles()
+
         viewModelScope.launch {
 
             // 3. Observe App Config across all mobile devices
@@ -170,6 +200,16 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
                     }
             }
 
+            // Observe Real Watch Time Analytics Logs
+            launch {
+                repository.observeWatchTimeLogs()
+                    .collect { logs ->
+                        _watchTimeLogs.value = logs
+                    }
+            }
+
+            refreshWatchTimeLogs()
+
             // Check current auth user on start
             Firebase.auth.currentUser?.let { user ->
                 loadUserProfile(user)
@@ -203,24 +243,126 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
         _bookmarkedIds.value = current
     }
 
-    fun toggleLike(articleId: String, articleTitle: String = "News Article") {
+    fun recordArticleView(articleId: String) {
+        if (articleId.isBlank()) return
+        val existing = _articles.value.find { it.id == articleId }
+        // Optimistic UI update
+        latestFirestoreArticles = latestFirestoreArticles.map {
+            if (it.id == articleId) it.copy(viewsCount = it.viewsCount + 1L) else it
+        }
+        pendingLocalArticles[articleId]?.let {
+            pendingLocalArticles[articleId] = it.copy(viewsCount = it.viewsCount + 1L)
+        }
+        if (existing != null && latestFirestoreArticles.none { it.id == articleId }) {
+            val updated = existing.copy(viewsCount = existing.viewsCount + 1L)
+            latestFirestoreArticles = listOf(updated) + latestFirestoreArticles
+        }
+        rebuildArticlesList()
+
+        viewModelScope.launch {
+            repository.recordArticleView(articleId, existing)
+        }
+    }
+
+    fun toggleLike(articleId: String, articleTitle: String = "News Article"): Boolean {
+        val userKey = getCurrentLikeUserKey()
         val current = _likedIds.value.toMutableSet()
-        if (current.contains(articleId)) {
-            current.remove(articleId)
-        } else {
+        val isNowLiked = !current.contains(articleId)
+        if (isNowLiked) {
             current.add(articleId)
-            viewModelScope.launch {
-                try {
-                    val authUser = Firebase.auth.currentUser
-                    val userName = _currentUserProfile.value?.displayName?.takeIf { it.isNotBlank() }
-                        ?: authUser?.displayName?.takeIf { it.isNotBlank() }
-                        ?: authUser?.email?.substringBefore("@")?.takeIf { it.isNotBlank() }
-                        ?: "Citizen Reader"
-                    repository.addComment(articleId, articleTitle, "❤️ Liked this report", userName)
-                } catch (_: Exception) {}
-            }
+        } else {
+            current.remove(articleId)
         }
         _likedIds.value = current
+        repository.saveLocalLikedArticleIds(userKey, current)
+
+        val existing = _articles.value.find { it.id == articleId }
+        val delta = if (isNowLiked) 1L else -1L
+        latestFirestoreArticles = latestFirestoreArticles.map {
+            if (it.id == articleId) {
+                val updatedLikedBy = if (isNowLiked) (it.likedBy + userKey).distinct() else it.likedBy.filterNot { k -> k == userKey }
+                it.copy(
+                    likesCount = (it.likesCount + delta).coerceAtLeast(0L),
+                    likedBy = updatedLikedBy
+                )
+            } else it
+        }
+        pendingLocalArticles[articleId]?.let {
+            val updatedLikedBy = if (isNowLiked) (it.likedBy + userKey).distinct() else it.likedBy.filterNot { k -> k == userKey }
+            pendingLocalArticles[articleId] = it.copy(
+                likesCount = (it.likesCount + delta).coerceAtLeast(0L),
+                likedBy = updatedLikedBy
+            )
+        }
+        if (existing != null && latestFirestoreArticles.none { it.id == articleId }) {
+            val updatedLikedBy = if (isNowLiked) (existing.likedBy + userKey).distinct() else existing.likedBy.filterNot { k -> k == userKey }
+            latestFirestoreArticles = listOf(
+                existing.copy(
+                    likesCount = (existing.likesCount + delta).coerceAtLeast(0L),
+                    likedBy = updatedLikedBy
+                )
+            ) + latestFirestoreArticles
+        }
+        rebuildArticlesList()
+
+        viewModelScope.launch {
+            repository.toggleArticleLike(articleId, isNowLiked, userKey, existing)
+        }
+        return isNowLiked
+    }
+
+    fun refreshWatchTimeLogs() {
+        viewModelScope.launch {
+            try {
+                val fresh = repository.getWatchTimeLogsOnce()
+                if (fresh.isNotEmpty()) {
+                    _watchTimeLogs.value = (fresh + _watchTimeLogs.value)
+                        .distinctBy { it.id }
+                        .sortedByDescending { it.effectiveTimestampMillis }
+                }
+            } catch (_: Exception) {}
+        }
+    }
+
+    fun recordWatchTime(article: NewsArticle, durationSeconds: Long) {
+        if (article.id.isBlank() || durationSeconds < 2L) return
+        val nowMillis = System.currentTimeMillis()
+        val authUser = Firebase.auth.currentUser
+        val profile = _currentUserProfile.value
+        val resolvedName = profile?.displayName?.takeIf { it.isNotBlank() }
+            ?: authUser?.displayName?.takeIf { it.isNotBlank() }
+            ?: authUser?.email?.substringBefore("@")?.takeIf { it.isNotBlank() }
+            ?: "Citizen Reader"
+        val resolvedEmail = authUser?.email.orEmpty().ifBlank { profile?.email.orEmpty() }
+        val entry = com.example.model.WatchTimeEntry(
+            id = "watch_${nowMillis}_${article.id.take(12)}",
+            articleId = article.id,
+            articleTitle = article.title,
+            authorName = article.authorName,
+            category = article.category,
+            userId = authUser?.uid ?: profile?.id.orEmpty(),
+            userName = resolvedName,
+            userEmail = resolvedEmail,
+            durationSeconds = durationSeconds,
+            recordedAtMillis = nowMillis
+        )
+        _watchTimeLogs.value = (listOf(entry) + _watchTimeLogs.value)
+            .distinctBy { it.id }
+            .sortedByDescending { it.effectiveTimestampMillis }
+
+        latestFirestoreArticles = latestFirestoreArticles.map {
+            if (it.id == article.id) {
+                it.copy(
+                    totalWatchTimeSeconds = it.totalWatchTimeSeconds + durationSeconds,
+                    watchSessionsCount = it.watchSessionsCount + 1L
+                )
+            } else it
+        }
+        rebuildArticlesList()
+
+        viewModelScope.launch {
+            repository.recordWatchTime(entry, article)
+        }
     }
 
     fun updateAppConfig(config: AppConfig, onSuccess: () -> Unit = {}, onError: (String) -> Unit = {}) {
@@ -235,21 +377,44 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun refreshArticles() {
+        viewModelScope.launch {
+            try {
+                val fresh = repository.getArticlesOnce()
+                if (fresh.isNotEmpty()) {
+                    latestFirestoreArticles = (fresh + latestFirestoreArticles).distinctBy { it.id }
+                    rebuildArticlesList()
+                }
+            } catch (e: Exception) {
+                Log.w("NewsViewModel", "Manual refresh notice: ${e.message}")
+            }
+        }
+    }
+
     fun addArticle(article: NewsArticle, onSuccess: () -> Unit, onError: (String) -> Unit) {
         viewModelScope.launch {
+            val nowMillis = System.currentTimeMillis()
+            val nowTimestamp = com.google.firebase.Timestamp.now()
+            val resolvedAuthor = article.authorName.ifBlank {
+                _currentUserProfile.value?.displayName?.ifBlank { null }
+                    ?: Firebase.auth.currentUser?.displayName?.ifBlank { null }
+                    ?: "CityVoice Reporter"
+            }
             val articleWithId = article.copy(
-                id = if (article.id.isBlank()) "article_${System.currentTimeMillis()}" else article.id,
-                createdAt = article.createdAt ?: com.google.firebase.Timestamp.now(),
-                updatedAt = com.google.firebase.Timestamp.now()
+                id = if (article.id.isBlank()) "article_${nowMillis}" else article.id,
+                authorName = resolvedAuthor,
+                clientTimestampMillis = if (article.clientTimestampMillis > 0L) article.clientTimestampMillis else nowMillis,
+                createdAt = article.createdAt ?: nowTimestamp,
+                updatedAt = nowTimestamp
             )
-            // Immediately prepend to local articles state so it renders in feed and admin instantly
-            val currentList = _articles.value.toMutableList()
-            currentList.removeAll { it.id == articleWithId.id }
-            currentList.add(0, articleWithId)
-            _articles.value = currentList.distinctBy { it.id }
+            // Keep in pending buffer and prepend to local state immediately
+            pendingLocalArticles[articleWithId.id] = articleWithId
+            latestFirestoreArticles = (listOf(articleWithId) + latestFirestoreArticles).distinctBy { it.id }
+            rebuildArticlesList()
 
             try {
                 repository.addArticle(articleWithId)
+                refreshArticles()
                 try {
                     com.example.util.AppNotificationHelper.showNewsNotification(
                         getApplication(),
@@ -260,6 +425,8 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
                 onSuccess()
             } catch (e: Exception) {
                 Log.e("NewsViewModel", "Remote Firestore sync error", e)
+                pendingLocalArticles.remove(articleWithId.id)
+                rebuildArticlesList()
                 onError(e.localizedMessage ?: "Failed to broadcast news to all apps. Check network/authorization.")
             }
         }
@@ -337,6 +504,7 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun loadUserProfile(user: FirebaseUser?) {
+        _likedIds.value = repository.getLocalLikedArticleIds(getCurrentLikeUserKey())
         if (user == null) {
             _currentUserProfile.value = repository.getCachedUserProfile()
             return
@@ -405,10 +573,10 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
         updateReporterStatus(userId, isActive, onSuccess, onError)
     }
 
-    fun renewReporterLicense(userId: String, days: Int, onSuccess: () -> Unit, onError: (String) -> Unit) {
+    fun renewReporterLicense(userId: String, days: Int, reporterEmail: String = "", onSuccess: () -> Unit, onError: (String) -> Unit) {
         viewModelScope.launch {
             try {
-                repository.renewReporterLicense(userId, days)
+                repository.renewReporterLicense(userId, days, reporterEmail)
                 onSuccess()
                 refreshReporters()
             } catch (e: Exception) {
@@ -631,8 +799,8 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
                 youtubeThumbnailUrl = "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
                 location = "Central District",
                 isBreaking = true,
-                viewsCount = 2840L,
-                likesCount = 612L
+                viewsCount = 0L,
+                likesCount = 0L
             ),
             NewsArticle(
                 id = "seed_2",
@@ -647,8 +815,8 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
                 imageUrl = "https://images.unsplash.com/photo-1544620347-c4fd4a3d5957?q=80&w=1000&auto=format&fit=crop",
                 location = "ಬೆಂಗಳೂರು ಕೇಂದ್ರ",
                 isBreaking = false,
-                viewsCount = 3450L,
-                likesCount = 780L
+                viewsCount = 0L,
+                likesCount = 0L
             ),
             NewsArticle(
                 id = "seed_3",
@@ -665,8 +833,8 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
                 youtubeThumbnailUrl = "https://i.ytimg.com/vi/kJQP7kiw5Fk/hqdefault.jpg",
                 location = "Riverside Waterfront",
                 isBreaking = false,
-                viewsCount = 4120L,
-                likesCount = 950L
+                viewsCount = 0L,
+                likesCount = 0L
             ),
             NewsArticle(
                 id = "seed_4",
@@ -681,8 +849,8 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
                 imageUrl = "https://images.unsplash.com/photo-1519389950473-47ba0277781c?q=80&w=1000&auto=format&fit=crop",
                 location = "హైటెక్ డిస్ట్రిక్ట్",
                 isBreaking = false,
-                viewsCount = 1890L,
-                likesCount = 410L
+                viewsCount = 0L,
+                likesCount = 0L
             ),
             NewsArticle(
                 id = "seed_5",
@@ -697,8 +865,8 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
                 imageUrl = "https://images.unsplash.com/photo-1517732306149-e8f829eb588a?q=80&w=1000&auto=format&fit=crop",
                 location = "सेंट्रल स्क्वेयर",
                 isBreaking = false,
-                viewsCount = 2310L,
-                likesCount = 520L
+                viewsCount = 0L,
+                likesCount = 0L
             ),
             NewsArticle(
                 id = "seed_6",
@@ -715,8 +883,8 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
                 youtubeThumbnailUrl = "https://i.ytimg.com/vi/L_LUpnjgPso/hqdefault.jpg",
                 location = "Space Observatory",
                 isBreaking = false,
-                viewsCount = 5230L,
-                likesCount = 1240L
+                viewsCount = 0L,
+                likesCount = 0L
             ),
             // Additional Kannada Articles
             NewsArticle(
@@ -732,8 +900,8 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
                 imageUrl = "https://images.unsplash.com/photo-1592982537447-7440770cbfc9?q=80&w=1000&auto=format&fit=crop",
                 location = "ಕೃಷಿ ವಿವಿ ಮೈದಾನ",
                 isBreaking = true,
-                viewsCount = 2950L,
-                likesCount = 680L
+                viewsCount = 0L,
+                likesCount = 0L
             ),
             NewsArticle(
                 id = "seed_8",
@@ -748,8 +916,8 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
                 imageUrl = "https://images.unsplash.com/photo-1590050752117-238cb0fb12b1?q=80&w=1000&auto=format&fit=crop",
                 location = "ಪಾರಂಪರಿಕ ತಾಣ",
                 isBreaking = false,
-                viewsCount = 1940L,
-                likesCount = 430L
+                viewsCount = 0L,
+                likesCount = 0L
             ),
             // Additional Telugu Articles
             NewsArticle(
@@ -765,8 +933,8 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
                 imageUrl = "https://images.unsplash.com/photo-1507525428034-b723cf961d3e?q=80&w=1000&auto=format&fit=crop",
                 location = "గోదావరి రివర్ ఫ్రంట్",
                 isBreaking = true,
-                viewsCount = 3120L,
-                likesCount = 720L
+                viewsCount = 0L,
+                likesCount = 0L
             ),
             NewsArticle(
                 id = "seed_10",
@@ -781,8 +949,8 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
                 imageUrl = "https://images.unsplash.com/photo-1497440001374-f26997328c1b?q=80&w=1000&auto=format&fit=crop",
                 location = "వ్యవసాయ భవన్",
                 isBreaking = false,
-                viewsCount = 2480L,
-                likesCount = 590L
+                viewsCount = 0L,
+                likesCount = 0L
             ),
             // Additional Hindi Articles
             NewsArticle(
@@ -798,8 +966,8 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
                 imageUrl = "https://images.unsplash.com/photo-1509062522246-3755977927d7?q=80&w=1000&auto=format&fit=crop",
                 location = "शिक्षा संकुल",
                 isBreaking = true,
-                viewsCount = 3840L,
-                likesCount = 890L
+                viewsCount = 0L,
+                likesCount = 0L
             ),
             NewsArticle(
                 id = "seed_12",
@@ -814,8 +982,8 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
                 imageUrl = "https://images.unsplash.com/photo-1465847899084-d164df4dedc6?q=80&w=1000&auto=format&fit=crop",
                 location = "कला भवन",
                 isBreaking = false,
-                viewsCount = 2170L,
-                likesCount = 490L
+                viewsCount = 0L,
+                likesCount = 0L
             )
         )
     }

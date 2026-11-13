@@ -63,6 +63,7 @@ fun AdminReportsScreen(
     val articles by viewModel.articles.collectAsState()
     val reporters by viewModel.reportersList.collectAsState()
     val allComments by viewModel.allComments.collectAsState()
+    val watchTimeLogs by viewModel.watchTimeLogs.collectAsState()
     val appConfig by viewModel.appConfig.collectAsState()
     val currentUserProfile by viewModel.currentUserProfile.collectAsState()
     val currentUser = Firebase.auth.currentUser
@@ -231,7 +232,7 @@ fun AdminReportsScreen(
             )
         },
         floatingActionButton = {
-            if (!isDeactivated && !isExpired && (selectedAdminTab == 0 || !isAdmin)) {
+            if (!isDeactivated && !isExpired && selectedAdminTab == 0) {
                 ExtendedFloatingActionButton(
                     onClick = { showAddDialog = true },
                     containerColor = PrimaryIndigo,
@@ -336,8 +337,9 @@ fun AdminReportsScreen(
                     Column(modifier = Modifier.fillMaxSize()) {
                     // Navigation Tabs
                     if (isAdmin) {
-                        TabRow(
-                            selectedTabIndex = selectedAdminTab,
+                        ScrollableTabRow(
+                            selectedTabIndex = selectedAdminTab.coerceAtMost(4),
+                            edgePadding = 8.dp,
                             containerColor = MaterialTheme.colorScheme.surface,
                             contentColor = PrimaryIndigo
                         ) {
@@ -362,28 +364,40 @@ fun AdminReportsScreen(
                             Tab(
                                 selected = selectedAdminTab == 3,
                                 onClick = { selectedAdminTab = 3 },
+                                text = { Text("Watch Time", fontWeight = FontWeight.SemiBold, fontSize = 12.sp) },
+                                icon = { Icon(Icons.Default.Schedule, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                            )
+                            Tab(
+                                selected = selectedAdminTab == 4,
+                                onClick = { selectedAdminTab = 4 },
                                 text = { Text("Branding", fontWeight = FontWeight.SemiBold, fontSize = 12.sp) },
                                 icon = { Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(16.dp)) }
                             )
                         }
                     } else {
-                        // Reporter view tabs: News & Comments Feedback
+                        // Reporter view tabs: News, Comments & Watch Time
                         TabRow(
-                            selectedTabIndex = selectedAdminTab.coerceAtMost(1),
+                            selectedTabIndex = selectedAdminTab.coerceAtMost(2),
                             containerColor = MaterialTheme.colorScheme.surface,
                             contentColor = PrimaryIndigo
                         ) {
                             Tab(
                                 selected = selectedAdminTab == 0,
                                 onClick = { selectedAdminTab = 0 },
-                                text = { Text("My News Stories", fontWeight = FontWeight.SemiBold) },
-                                icon = { Icon(Icons.Default.Article, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                                text = { Text("My News", fontWeight = FontWeight.SemiBold, fontSize = 12.sp) },
+                                icon = { Icon(Icons.Default.Article, contentDescription = null, modifier = Modifier.size(17.dp)) }
                             )
                             Tab(
                                 selected = selectedAdminTab == 1,
                                 onClick = { selectedAdminTab = 1 },
-                                text = { Text("Comments & Feedback (${allComments.size})", fontWeight = FontWeight.SemiBold) },
-                                icon = { Icon(Icons.Default.QuestionAnswer, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                                text = { Text("Feedback (${allComments.size})", fontWeight = FontWeight.SemiBold, fontSize = 12.sp) },
+                                icon = { Icon(Icons.Default.QuestionAnswer, contentDescription = null, modifier = Modifier.size(17.dp)) }
+                            )
+                            Tab(
+                                selected = selectedAdminTab == 2,
+                                onClick = { selectedAdminTab = 2 },
+                                text = { Text("Watch Time", fontWeight = FontWeight.SemiBold, fontSize = 12.sp) },
+                                icon = { Icon(Icons.Default.Schedule, contentDescription = null, modifier = Modifier.size(17.dp)) }
                             )
                         }
                     }
@@ -393,6 +407,8 @@ fun AdminReportsScreen(
                         when (selectedAdminTab) {
                             0 -> AdminReportsListTab(
                                 articles = articles,
+                                comments = allComments,
+                                onRefresh = { viewModel.refreshArticles() },
                                 onEdit = { editingArticle = it },
                                 onDelete = {
                                     viewModel.deleteArticle(
@@ -413,17 +429,29 @@ fun AdminReportsScreen(
                                         user.id,
                                         isActive,
                                         onSuccess = {
-                                            snackbarMessage = if (isActive) "${user.displayName} Activated" else "${user.displayName} Blocked"
+                                            val msg = if (isActive) "✅ Account Activated for ${user.displayName.ifBlank { "Reporter" }}" else "🚫 Account Suspended for ${user.displayName.ifBlank { "Reporter" }}"
+                                            snackbarMessage = msg
+                                            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
                                         },
-                                        onError = { snackbarMessage = it }
+                                        onError = {
+                                            snackbarMessage = it
+                                            android.widget.Toast.makeText(context, "Error: $it", android.widget.Toast.LENGTH_SHORT).show()
+                                        }
                                     )
                                 },
                                 onPromoteAdmin = { user ->
                                     viewModel.updateReporterRole(
                                         user.id,
                                         UserRole.ADMIN.name,
-                                        onSuccess = { snackbarMessage = "${user.displayName} promoted to Admin" },
-                                        onError = { snackbarMessage = it }
+                                        onSuccess = {
+                                            val msg = "⭐ ${user.displayName.ifBlank { "User" }} promoted to Administrator"
+                                            snackbarMessage = msg
+                                            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                                        },
+                                        onError = {
+                                            snackbarMessage = it
+                                            android.widget.Toast.makeText(context, "Error: $it", android.widget.Toast.LENGTH_SHORT).show()
+                                        }
                                     )
                                 },
                                 onRenewLicense = { user ->
@@ -432,8 +460,15 @@ fun AdminReportsScreen(
                                 onDeleteReporter = { user ->
                                     viewModel.deleteReporter(
                                         user.id,
-                                        onSuccess = { snackbarMessage = "${user.displayName} deleted. They cannot login until re-invited." },
-                                        onError = { snackbarMessage = it }
+                                        onSuccess = {
+                                            val msg = "🗑️ ${user.displayName.ifBlank { "Reporter" }} deleted. Access revoked."
+                                            snackbarMessage = msg
+                                            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                                        },
+                                        onError = {
+                                            snackbarMessage = it
+                                            android.widget.Toast.makeText(context, "Error: $it", android.widget.Toast.LENGTH_SHORT).show()
+                                        }
                                     )
                                 }
                             )
@@ -442,12 +477,27 @@ fun AdminReportsScreen(
                                 onDeleteComment = { commentId ->
                                     viewModel.deleteComment(
                                         commentId,
-                                        onSuccess = { snackbarMessage = "Comment removed" },
-                                        onError = { snackbarMessage = it }
+                                        onSuccess = {
+                                            val msg = "🗑️ Comment removed successfully"
+                                            snackbarMessage = msg
+                                            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                                        },
+                                        onError = {
+                                            snackbarMessage = it
+                                            android.widget.Toast.makeText(context, "Error: $it", android.widget.Toast.LENGTH_SHORT).show()
+                                        }
                                     )
                                 }
                             )
-                            3 -> AdminAppConfigTab(
+                            3 -> WatchTimeAnalyticsTab(
+                                watchLogs = watchTimeLogs,
+                                articles = articles,
+                                comments = allComments,
+                                isAdmin = true,
+                                currentUserDisplayName = currentUserProfile?.displayName ?: "",
+                                onRefresh = { viewModel.refreshWatchTimeLogs() }
+                            )
+                            4 -> AdminAppConfigTab(
                                 appConfig = appConfig,
                                 onUploadImage = { uri, onUploaded ->
                                     viewModel.uploadImage(
@@ -491,19 +541,93 @@ fun AdminReportsScreen(
                         }
                     } else {
                         when (selectedAdminTab) {
-                            0 -> AdminReportsListTab(
-                                articles = articles,
-                                onEdit = { editingArticle = it },
-                                onDelete = {
-                                    viewModel.deleteArticle(
-                                        it.id,
-                                        onSuccess = { snackbarMessage = "Report deleted" },
-                                        onError = { err -> snackbarMessage = err }
-                                    )
-                                },
-                                onAddNew = { showAddDialog = true }
-                            )
-                            else -> AdminCommentsModerationTab(
+                            0 -> Column(modifier = Modifier.fillMaxSize()) {
+                                // License Validity Banner for Reporter
+                                currentUserProfile?.let { prof ->
+                                    Surface(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = if (prof.isLicenseExpired) Color.Red.copy(alpha = 0.1f)
+                                                else if (prof.daysRemaining <= 7) AccentAmber.copy(alpha = 0.12f)
+                                                else SecondaryTeal.copy(alpha = 0.08f),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (prof.isLicenseExpired) Color.Red.copy(alpha = 0.4f)
+                                            else if (prof.daysRemaining <= 7) AccentAmber.copy(alpha = 0.5f)
+                                            else SecondaryTeal.copy(alpha = 0.3f)
+                                        )
+                                    ) {
+                                        Column(modifier = Modifier.padding(12.dp)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    Icon(
+                                                        imageVector = if (prof.isLicenseExpired) Icons.Default.HourglassDisabled
+                                                                      else if (prof.daysRemaining <= 7) Icons.Default.Warning
+                                                                      else Icons.Default.HourglassTop,
+                                                        contentDescription = null,
+                                                        tint = if (prof.isLicenseExpired) Color.Red
+                                                               else if (prof.daysRemaining <= 7) AccentAmber
+                                                               else SecondaryTeal,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Text(
+                                                        text = "REPORTER EDITORIAL LICENSE",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                Surface(
+                                                    shape = RoundedCornerShape(20.dp),
+                                                    color = if (prof.isLicenseExpired) Color.Red
+                                                            else if (prof.daysRemaining <= 7) AccentAmber
+                                                            else SecondaryTeal
+                                                ) {
+                                                    Text(
+                                                        text = if (prof.isLicenseExpired) "EXPIRED (0 DAYS)"
+                                                               else "${prof.daysRemaining} DAYS REMAINING",
+                                                        color = Color.White,
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 11.sp,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                    )
+                                                }
+                                            }
+                                            Spacer(modifier = Modifier.height(6.dp))
+                                            Text(
+                                                text = if (prof.isLicenseExpired) "⛔ License expired: Login & publishing are restricted. Contact administrator to renew."
+                                                       else if (prof.daysRemaining <= 7) "⚠️ Renival Notice: Only ${prof.daysRemaining} days left! Please contact Administrator (echo.cloud76@gmail.com) to renew."
+                                                       else "✅ Active Reporter License: You have full permission to author & publish stories on ${appConfig.appName}.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = if (prof.isLicenseExpired) Color.Red else MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                    }
+                                }
+
+                                AdminReportsListTab(
+                                    articles = articles,
+                                    comments = allComments,
+                                    onRefresh = { viewModel.refreshArticles() },
+                                    onEdit = { editingArticle = it },
+                                    onDelete = {
+                                        viewModel.deleteArticle(
+                                            it.id,
+                                            onSuccess = { snackbarMessage = "Report deleted" },
+                                            onError = { err -> snackbarMessage = err }
+                                        )
+                                    },
+                                    onAddNew = { showAddDialog = true }
+                                )
+                            }
+                            1 -> AdminCommentsModerationTab(
                                 comments = allComments,
                                 onDeleteComment = { commentId ->
                                     viewModel.deleteComment(
@@ -512,6 +636,14 @@ fun AdminReportsScreen(
                                         onError = { snackbarMessage = it }
                                     )
                                 }
+                            )
+                            else -> WatchTimeAnalyticsTab(
+                                watchLogs = watchTimeLogs,
+                                articles = articles,
+                                comments = allComments,
+                                isAdmin = false,
+                                currentUserDisplayName = currentUserProfile?.displayName ?: currentUser?.displayName.orEmpty(),
+                                onRefresh = { viewModel.refreshWatchTimeLogs() }
                             )
                         }
                     }
@@ -562,10 +694,11 @@ fun AdminReportsScreen(
             article = null,
             viewModel = viewModel,
             onDismiss = { showAddDialog = false },
-            onSave = { newArticle ->
+            onSave = { newArticle, onDone ->
                 viewModel.addArticle(
                     newArticle,
                     onSuccess = {
+                        onDone()
                         showAddDialog = false
                         publishedArticleTitle = newArticle.title
                         showPublishSuccessDialog = true
@@ -575,7 +708,11 @@ fun AdminReportsScreen(
                             com.example.util.AppNotificationHelper.showNewsNotification(context, "News Published", "Your report '${newArticle.title}' is now live on ${appConfig.appName}.")
                         } catch (_: Exception) {}
                     },
-                    onError = { err -> snackbarMessage = err }
+                    onError = { err ->
+                        onDone()
+                        snackbarMessage = err
+                        android.widget.Toast.makeText(context, err, android.widget.Toast.LENGTH_LONG).show()
+                    }
                 )
             }
         )
@@ -586,10 +723,11 @@ fun AdminReportsScreen(
             article = article,
             viewModel = viewModel,
             onDismiss = { editingArticle = null },
-            onSave = { updated ->
+            onSave = { updated, onDone ->
                 viewModel.updateArticle(
                     updated,
                     onSuccess = {
+                        onDone()
                         editingArticle = null
                         publishedArticleTitle = updated.title
                         showPublishSuccessDialog = true
@@ -598,7 +736,11 @@ fun AdminReportsScreen(
                             com.example.util.AppNotificationHelper.showNewsNotification(context, "News Updated", "Your report '${updated.title}' has been updated.")
                         } catch (_: Exception) {}
                     },
-                    onError = { err -> snackbarMessage = err }
+                    onError = { err ->
+                        onDone()
+                        snackbarMessage = err
+                        android.widget.Toast.makeText(context, err, android.widget.Toast.LENGTH_LONG).show()
+                    }
                 )
             }
         )
@@ -656,22 +798,34 @@ fun AdminReportsScreen(
             },
             confirmButton = {
                 Button(
-                    onClick = { showPublishSuccessDialog = false },
+                    onClick = { 
+                        showPublishSuccessDialog = false
+                        try {
+                            com.example.util.AppNotificationHelper.showNewsNotification(
+                                context,
+                                "📰 News Published Successfully",
+                                "Your story '$publishedArticleTitle' is now live on ${appConfig.appName}."
+                            )
+                        } catch (_: Exception) {}
+                        android.widget.Toast.makeText(context, "✅ Successfully Posted! Notification sent to all devices.", android.widget.Toast.LENGTH_SHORT).show()
+                    },
                     colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(46.dp)
                 ) {
-                    Text("OK", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    Text("OK (Done)", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                 }
             }
         )
     }
 
     renewingReporter?.let { target ->
-        var renewDays by remember { mutableStateOf(target.daysRemaining.toString()) }
         var selectedMode by remember { mutableStateOf("SET") } // "INCREASE", "DECREASE", "SET"
+        var renewDays by remember { 
+            mutableStateOf(if (target.daysRemaining > 0) target.daysRemaining.toString() else "30") 
+        }
         
         val newDaysPreview = remember(renewDays, selectedMode, target.daysRemaining) {
             val d = renewDays.toIntOrNull() ?: 0
@@ -684,51 +838,193 @@ fun AdminReportsScreen(
 
         AlertDialog(
             onDismissRequest = { renewingReporter = null },
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.Tune,
+                    contentDescription = null,
+                    tint = PrimaryIndigo,
+                    modifier = Modifier.size(36.dp)
+                )
+            },
             title = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Tune, contentDescription = null, tint = PrimaryIndigo)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Manage License: ${target.displayName}")
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = "Manage Reporter License",
+                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.titleLarge
+                    )
+                    Text(
+                        text = "${target.displayName.ifBlank { "Reporter" }} (${target.email})",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Select mode and set days.")
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    // Current Status Pill
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (target.isLicenseExpired) Color.Red.copy(alpha = 0.1f) else SuccessGreen.copy(alpha = 0.1f),
+                        border = BorderStroke(1.dp, if (target.isLicenseExpired) Color.Red.copy(alpha = 0.3f) else SuccessGreen.copy(alpha = 0.3f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Current License:", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = if (target.isLicenseExpired) "EXPIRED (0 DAYS)" else "${target.daysRemaining} DAYS REMAINING",
+                                color = if (target.isLicenseExpired) Color.Red else SuccessGreen,
+                                fontWeight = FontWeight.ExtraBold,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                    }
+
+                    // Mode Selection Tabs (Set / Increase / Decrease)
+                    Text("Select Action Mode", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        listOf("SET", "INCREASE", "DECREASE").forEach { mode ->
+                        listOf(
+                            Triple("SET", "🎯 Set Exact", "30"),
+                            Triple("INCREASE", "➕ Add (+)", "15"),
+                            Triple("DECREASE", "➖ Reduce (-)", "7")
+                        ).forEach { (mode, label, defaultVal) ->
+                            val isSelected = selectedMode == mode
                             FilterChip(
-                                selected = selectedMode == mode,
-                                onClick = { selectedMode = mode },
-                                label = { Text(mode, fontSize = 10.sp) }
+                                selected = isSelected,
+                                onClick = { 
+                                    selectedMode = mode
+                                    renewDays = defaultVal
+                                },
+                                label = { Text(label, fontSize = 11.sp, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = PrimaryIndigo,
+                                    selectedLabelColor = Color.White
+                                ),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f)
                             )
                         }
                     }
-                    
+
+                    // Quick Preset Chips based on mode
+                    val presets = when (selectedMode) {
+                        "INCREASE" -> listOf("7", "15", "30", "60", "90")
+                        "DECREASE" -> listOf("3", "7", "15", "30")
+                        else -> listOf("7", "15", "30", "60", "90", "365")
+                    }
+                    Text("Quick Presets (Days)", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        presets.take(5).forEach { preset ->
+                            val isChosen = renewDays == preset
+                            SuggestionChip(
+                                onClick = { renewDays = preset },
+                                label = { 
+                                    Text(
+                                        when (selectedMode) {
+                                            "INCREASE" -> "+$preset"
+                                            "DECREASE" -> "-$preset"
+                                            else -> "$preset D"
+                                        },
+                                        fontSize = 11.sp,
+                                        fontWeight = if (isChosen) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                },
+                                colors = SuggestionChipDefaults.suggestionChipColors(
+                                    containerColor = if (isChosen) PrimaryIndigo.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant
+                                ),
+                                shape = RoundedCornerShape(8.dp)
+                            )
+                        }
+                    }
+
+                    // Numeric Input Field
                     OutlinedTextField(
                         value = renewDays,
-                        onValueChange = { if (it.all { c -> c.isDigit() }) renewDays = it },
-                        label = { Text("Days ($selectedMode)") },
-                        modifier = Modifier.fillMaxWidth()
+                        onValueChange = { if (it.all { c -> c.isDigit() } && it.length <= 4) renewDays = it },
+                        label = { 
+                            Text(
+                                when (selectedMode) {
+                                    "INCREASE" -> "Days to Add (+)"
+                                    "DECREASE" -> "Days to Subtract (-)"
+                                    else -> "Exact Validity Days from Today"
+                                }
+                            )
+                        },
+                        supportingText = {
+                            Text(
+                                when (selectedMode) {
+                                    "INCREASE" -> "Adds these days onto their current active balance."
+                                    "DECREASE" -> "Reduces validity days from current balance."
+                                    else -> "Replaces validity with this exact number of days."
+                                },
+                                fontSize = 11.sp
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
                     )
-                    
-                    Text("Preview: ${target.daysRemaining} -> $newDaysPreview days", fontWeight = FontWeight.Bold, color = PrimaryIndigo)
+
+                    // Live Result Preview
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = PrimaryIndigo.copy(alpha = 0.12f),
+                        border = BorderStroke(1.5.dp, PrimaryIndigo.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("New Validity Preview:", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                text = "➡️ $newDaysPreview Days",
+                                fontWeight = FontWeight.Black,
+                                fontSize = 16.sp,
+                                color = if (newDaysPreview <= 0) Color.Red else PrimaryIndigo
+                            )
+                        }
+                    }
                 }
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        val d = renewDays.toIntOrNull() ?: 0
+                        val finalDays = newDaysPreview
                         viewModel.renewReporterLicense(
                             userId = target.id,
-                            days = d,
-                            onSuccess = { renewingReporter = null },
-                            onError = { snackbarMessage = it }
+                            days = finalDays,
+                            reporterEmail = target.email,
+                            onSuccess = {
+                                renewingReporter = null
+                                val msg = "✅ License modified as requested: $finalDays days validity for ${target.displayName.ifBlank { "Reporter" }}"
+                                snackbarMessage = msg
+                                android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
+                            },
+                            onError = { 
+                                snackbarMessage = it
+                                android.widget.Toast.makeText(context, "Error updating license: $it", android.widget.Toast.LENGTH_SHORT).show()
+                            }
                         )
-                    }
-                ) { Text("Apply") }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = PrimaryIndigo),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("Apply & Save License", fontWeight = FontWeight.Bold)
+                }
             },
             dismissButton = {
                 TextButton(onClick = { renewingReporter = null }) {
@@ -1185,10 +1481,16 @@ fun AdminCommentsModerationTab(
 @Composable
 fun AdminReportsListTab(
     articles: List<NewsArticle>,
+    comments: List<ArticleComment> = emptyList(),
+    onRefresh: () -> Unit = {},
     onEdit: (NewsArticle) -> Unit,
     onDelete: (NewsArticle) -> Unit,
     onAddNew: () -> Unit
 ) {
+    LaunchedEffect(Unit) {
+        onRefresh()
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1199,7 +1501,7 @@ fun AdminReportsListTab(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "Published News Stories",
                     style = MaterialTheme.typography.titleMedium,
@@ -1212,14 +1514,19 @@ fun AdminReportsListTab(
                 )
             }
 
-            FilledTonalButton(
-                onClick = onAddNew,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.testTag("add_report_button")
-            ) {
-                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("New")
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onRefresh) {
+                    Icon(Icons.Default.Refresh, contentDescription = "Refresh news", tint = PrimaryIndigo)
+                }
+                FilledTonalButton(
+                    onClick = onAddNew,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.testTag("add_report_button")
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("New")
+                }
             }
         }
 
@@ -1240,8 +1547,10 @@ fun AdminReportsListTab(
                 contentPadding = PaddingValues(bottom = 90.dp)
             ) {
                 items(articles.distinctBy { it.id }, key = { it.id }) { article ->
+                    val realCommentCount = comments.count { it.articleId == article.id }
                     AdminReportItemCard(
                         article = article,
+                        commentsCount = realCommentCount,
                         onEdit = { onEdit(article) },
                         onDelete = { onDelete(article) }
                     )
@@ -1254,6 +1563,7 @@ fun AdminReportsListTab(
 @Composable
 fun AdminReportItemCard(
     article: NewsArticle,
+    commentsCount: Int = 0,
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -1337,6 +1647,15 @@ fun AdminReportItemCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    Text(
+                        text = "👁️ ${article.viewsCount}  •  ❤️ ${article.likesCount}  •  💬 $commentsCount  •  ⏱️ ${formatWatchDuration(article.totalWatchTimeSeconds)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = PrimaryIndigo
+                    )
                 }
 
                 val thumb = article.effectiveThumbnail
@@ -1347,7 +1666,7 @@ fun AdminReportItemCard(
                             .clip(RoundedCornerShape(12.dp))
                     ) {
                         AsyncImage(
-                            model = thumb,
+                            model = com.example.util.ImageStorageHelper.resolveImageModel(thumb),
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
@@ -1649,46 +1968,139 @@ fun AdminReportersManagementTab(
                                 StatusChip(reporter = reporter)
                             }
 
-                            // License status indicator for non-admin reporters
-                            if (!reporter.isAdmin) {
-                                Spacer(modifier = Modifier.height(10.dp))
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
-                                Spacer(modifier = Modifier.height(10.dp))
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                            // Prominent License Validity Flex Box (for all reporters & staff except superadmin)
+                            if (!reporter.isSuperAdmin) {
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (reporter.isLicenseExpired) Color.Red.copy(alpha = 0.08f)
+                                            else if (reporter.daysRemaining <= 7) AccentAmber.copy(alpha = 0.1f)
+                                            else PrimaryIndigo.copy(alpha = 0.08f),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (reporter.isLicenseExpired) Color.Red.copy(alpha = 0.35f)
+                                        else if (reporter.daysRemaining <= 7) AccentAmber.copy(alpha = 0.45f)
+                                        else PrimaryIndigo.copy(alpha = 0.25f)
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(
-                                            Icons.Default.HourglassTop,
-                                            contentDescription = null,
-                                            tint = if (reporter.isLicenseExpired) Color.Red else SecondaryTeal,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = if (reporter.isLicenseExpired) "License Expired (0 Days)"
-                                            else "License: ${reporter.daysRemaining} days remaining",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = if (reporter.isLicenseExpired) Color.Red else SecondaryTeal,
-                                            fontWeight = FontWeight.SemiBold
+                                    Column(modifier = Modifier.padding(14.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Icon(
+                                                    imageVector = if (reporter.isLicenseExpired) Icons.Default.HourglassDisabled
+                                                                  else if (reporter.daysRemaining <= 7) Icons.Default.Warning
+                                                                  else Icons.Default.HourglassTop,
+                                                    contentDescription = null,
+                                                    tint = if (reporter.isLicenseExpired) Color.Red
+                                                           else if (reporter.daysRemaining <= 7) AccentAmber
+                                                           else SuccessGreen,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = "REPORTER LICENSE VALIDITY",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+
+                                            Surface(
+                                                shape = RoundedCornerShape(20.dp),
+                                                color = if (reporter.isLicenseExpired) Color.Red
+                                                        else if (reporter.daysRemaining <= 7) AccentAmber
+                                                        else SuccessGreen
+                                            ) {
+                                                Text(
+                                                    text = if (reporter.isLicenseExpired) "EXPIRED (0 DAYS)"
+                                                           else "${reporter.daysRemaining} DAYS REMAINING",
+                                                    color = Color.White,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 11.sp,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                )
+                                            }
+                                        }
+
+                                        Spacer(modifier = Modifier.height(10.dp))
+
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column {
+                                                Text(
+                                                    text = if (reporter.isLicenseExpired) "0 Days" else "${reporter.daysRemaining} Days",
+                                                    fontSize = 24.sp,
+                                                    fontWeight = FontWeight.Black,
+                                                    color = if (reporter.isLicenseExpired) Color.Red
+                                                            else if (reporter.daysRemaining <= 7) AccentAmber
+                                                            else PrimaryIndigo
+                                                )
+                                                Text(
+                                                    text = if (reporter.isLicenseExpired) "License expired • Login & posting blocked"
+                                                           else if (reporter.daysRemaining <= 7) "⚠️ Renival needed within 7 days"
+                                                           else "Active editorial validity balance",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = if (reporter.isLicenseExpired) Color.Red else MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+
+                                            // Direct Manage License Button
+                                            Button(
+                                                onClick = { onRenewLicense(reporter) },
+                                                shape = RoundedCornerShape(10.dp),
+                                                colors = ButtonDefaults.buttonColors(containerColor = PrimaryIndigo),
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                                modifier = Modifier.height(38.dp)
+                                            ) {
+                                                Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Text("Manage Days", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+
+                                        Spacer(modifier = Modifier.height(8.dp))
+
+                                        val progress = (reporter.daysRemaining.toFloat() / 365f).coerceIn(0f, 1f)
+                                        LinearProgressIndicator(
+                                            progress = { if (reporter.isLicenseExpired) 0f else progress },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(6.dp)
+                                                .clip(RoundedCornerShape(3.dp)),
+                                            color = if (reporter.isLicenseExpired) Color.Red else if (reporter.daysRemaining <= 7) AccentAmber else SuccessGreen,
+                                            trackColor = MaterialTheme.colorScheme.surfaceVariant
                                         )
                                     }
                                 }
-
-                                val progress = (reporter.daysRemaining.toFloat() / 365f).coerceIn(0f, 1f)
-                                Spacer(modifier = Modifier.height(6.dp))
-                                LinearProgressIndicator(
-                                    progress = { progress },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(6.dp)
-                                        .clip(RoundedCornerShape(3.dp)),
-                                    color = if (reporter.isLicenseExpired) Color.Red else if (reporter.daysRemaining < 7) AccentAmber else PrimaryIndigo,
-                                    trackColor = MaterialTheme.colorScheme.surfaceVariant
-                                )
+                            } else {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = PrimaryIndigo.copy(alpha = 0.08f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(Icons.Default.Verified, contentDescription = null, tint = PrimaryIndigo, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = "SuperAdmin • Perpetual & Unlimited Editorial Access",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = PrimaryIndigo
+                                        )
+                                    }
+                                }
                             }
 
                             Spacer(modifier = Modifier.height(12.dp))
@@ -1968,7 +2380,7 @@ fun AdminAppConfigTab(
                         Box(contentAlignment = Alignment.Center) {
                             if (customLogoUrl.isNotBlank()) {
                                 AsyncImage(
-                                    model = customLogoUrl,
+                                    model = com.example.util.ImageStorageHelper.resolveImageModel(customLogoUrl),
                                     contentDescription = "Logo Preview",
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize()

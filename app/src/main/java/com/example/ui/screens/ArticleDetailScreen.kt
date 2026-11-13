@@ -45,10 +45,56 @@ fun ArticleDetailScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
-    var isLiked by remember { mutableStateOf(false) }
-    var likesCount by remember { mutableStateOf(article.likesCount) }
+    val articlesState = viewModel?.articles?.collectAsState()
+    val liveArticle = articlesState?.value?.find { it.id == article.id } ?: article
+    val likedIdsState = viewModel?.likedIds?.collectAsState()
+    val isLiked = likedIdsState?.value?.contains(liveArticle.id) ?: false
     var isBookmarked by remember { mutableStateOf(false) }
     var userCommentText by remember { mutableStateOf("") }
+
+    // Record 1 real view once when user opens this story
+    LaunchedEffect(article.id) {
+        viewModel?.recordArticleView(article.id)
+    }
+
+    // Track real active reading/watch time (pauses when app goes to background)
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    val latestArticle by rememberUpdatedState(liveArticle)
+    DisposableEffect(article.id, lifecycleOwner) {
+        var accumulatedMs = 0L
+        var activeStartMs = android.os.SystemClock.elapsedRealtime()
+        var isResumed = true
+
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_PAUSE -> {
+                    if (isResumed) {
+                        accumulatedMs += (android.os.SystemClock.elapsedRealtime() - activeStartMs).coerceAtLeast(0L)
+                        isResumed = false
+                    }
+                }
+                androidx.lifecycle.Lifecycle.Event.ON_RESUME -> {
+                    if (!isResumed) {
+                        activeStartMs = android.os.SystemClock.elapsedRealtime()
+                        isResumed = true
+                    }
+                }
+                else -> {}
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            if (isResumed) {
+                accumulatedMs += (android.os.SystemClock.elapsedRealtime() - activeStartMs).coerceAtLeast(0L)
+            }
+            val totalSeconds = accumulatedMs / 1000L
+            if (totalSeconds >= 2L) {
+                viewModel?.recordWatchTime(latestArticle, totalSeconds)
+            }
+        }
+    }
 
     val liveComments = viewModel?.allComments?.collectAsState()?.value?.filter { it.articleId == article.id } ?: emptyList()
 
@@ -145,7 +191,7 @@ fun ArticleDetailScreen(
                     ) {
                         AsyncImage(
                             model = coil.request.ImageRequest.Builder(LocalContext.current)
-                                .data(thumbnail)
+                                .data(com.example.util.ImageStorageHelper.resolveImageModel(thumbnail))
                                 .crossfade(true)
                                 .setHeader("User-Agent", "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36")
                                 .diskCachePolicy(coil.request.CachePolicy.ENABLED)
@@ -217,11 +263,11 @@ fun ArticleDetailScreen(
                     }
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (article.showViews) {
+                        if (liveArticle.showViews) {
                             Icon(Icons.Default.Visibility, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = "${article.viewsCount + 100} views",
+                                text = "${liveArticle.viewsCount} views",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -231,7 +277,7 @@ fun ArticleDetailScreen(
                         }
 
                         Text(
-                            text = "${(article.content.length / 220).coerceAtLeast(1)} min read",
+                            text = "${(liveArticle.content.length / 220).coerceAtLeast(1)} min read",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -324,16 +370,14 @@ fun ArticleDetailScreen(
                         horizontalArrangement = Arrangement.SpaceAround,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (article.showLikes) {
+                        if (liveArticle.showLikes) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(12.dp))
                                     .clickable {
-                                        isLiked = !isLiked
-                                        likesCount = if (isLiked) likesCount + 1 else likesCount - 1
-                                        viewModel?.toggleLike(article.id, article.title)
-                                        val likeMsg = if (isLiked) "❤️ Successfully Done! Liked report." else "Like removed"
+                                        val nowLiked = viewModel?.toggleLike(liveArticle.id, liveArticle.title) ?: !isLiked
+                                        val likeMsg = if (nowLiked) "❤️ Liked report" else "Like removed"
                                         android.widget.Toast.makeText(context, likeMsg, android.widget.Toast.LENGTH_SHORT).show()
                                     }
                                     .padding(horizontal = 12.dp, vertical = 6.dp)
@@ -346,7 +390,7 @@ fun ArticleDetailScreen(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = "$likesCount",
+                                    text = "${liveArticle.likesCount}",
                                     style = MaterialTheme.typography.labelLarge,
                                     color = likeColor,
                                     fontWeight = FontWeight.Bold

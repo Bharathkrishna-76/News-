@@ -134,11 +134,79 @@ object ImageStorageHelper {
                 } else {
                     String.format("%.2f MB", bytes / (1024.0 * 1024.0))
                 }
+            } else if (uriOrPath.startsWith("data:image")) {
+                val base64Part = uriOrPath.substringAfter("base64,", "")
+                val estimatedBytes = (base64Part.length * 3L) / 4L
+                if (estimatedBytes > 0) "${(estimatedBytes / 1024).coerceAtLeast(1)} KB" else ""
             } else {
                 ""
             }
         } catch (_: Exception) {
             ""
         }
+    }
+
+    /**
+     * Converts a local compressed image file into a compact base64 Data URI (<= ~140 KB JPEG)
+     * so images embedded in Firestore documents render reliably on all user mobiles.
+     */
+    fun fileToDataUri(localUrl: String): String? {
+        return try {
+            val path = if (localUrl.startsWith("file://")) Uri.parse(localUrl).path else localUrl
+            if (path.isNullOrBlank()) return null
+            val file = File(path)
+            if (!file.exists()) return null
+
+            var bytes = file.readBytes()
+            val maxBytes = 140 * 1024 // Keep base64 payload ~185KB, well within 1MB Firestore limit
+            if (bytes.size > maxBytes) {
+                val bmp = BitmapFactory.decodeFile(file.absolutePath)
+                if (bmp != null) {
+                    var scaled = bmp
+                    val maxEdge = max(bmp.width, bmp.height)
+                    if (maxEdge > 800) {
+                        val factor = maxEdge.toFloat() / 800f
+                        scaled = Bitmap.createScaledBitmap(
+                            bmp,
+                            (bmp.width / factor).toInt().coerceAtLeast(1),
+                            (bmp.height / factor).toInt().coerceAtLeast(1),
+                            true
+                        )
+                    }
+                    var quality = 76
+                    do {
+                        val baos = ByteArrayOutputStream()
+                        scaled.compress(Bitmap.CompressFormat.JPEG, quality, baos)
+                        bytes = baos.toByteArray()
+                        quality -= 10
+                    } while (bytes.size > maxBytes && quality >= 30)
+                    if (scaled != bmp) scaled.recycle()
+                    bmp.recycle()
+                }
+            }
+
+            if (bytes.size > 450 * 1024) return null
+            val b64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+            "data:image/jpeg;base64,$b64"
+        } catch (t: Throwable) {
+            Log.e(TAG, "Failed to convert local image to data URI", t)
+            null
+        }
+    }
+
+    /**
+     * Resolves an image URL/path for Coil: decodes "data:image/...;base64,..." into ByteArray
+     * and passes HTTP/HTTPS/file URIs directly.
+     */
+    fun resolveImageModel(source: String): Any {
+        if (source.startsWith("data:image") && source.contains("base64,")) {
+            return try {
+                val b64 = source.substringAfter("base64,")
+                android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+            } catch (_: Throwable) {
+                source
+            }
+        }
+        return source
     }
 }

@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.cityvoice.vnmzqa"
     minSdk = 24
     targetSdk = 34
-    versionCode = 15
-    versionName = "3.1.7"
+    versionCode = 20
+    versionName = "3.2.2"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

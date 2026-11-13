@@ -428,7 +428,7 @@ fun PublicFeedScreen(
                                 Box(contentAlignment = Alignment.Center) {
                                     if (appConfig.customLogoUrl.isNotBlank()) {
                                         AsyncImage(
-                                            model = appConfig.customLogoUrl,
+                                            model = com.example.util.ImageStorageHelper.resolveImageModel(appConfig.customLogoUrl),
                                             contentDescription = "Logo",
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize()
@@ -765,7 +765,7 @@ fun PublicFeedScreen(
             } else {
                 Column(modifier = Modifier.fillMaxSize()) {
                     // Right-to-Left Live Flash / Scrolling Ticker (Shown across tabs or headlines)
-                    val tickerArticles = articles.filter { it.isBreaking || it.newsType == "SCROLLING_TICKER" || it.newsType == "BREAKING" }
+                    val tickerArticles = (articles.filter { it.isBreaking || it.newsType == "SCROLLING_TICKER" || it.newsType == "BREAKING" } + articles.take(5)).distinctBy { it.id }
                 if ((tickerArticles.isNotEmpty() || appConfig.scrollingMarqueeText.isNotBlank()) && activeNavTab != FeedNavigationTab.SAVED) {
                     Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
                         ScrollingNewsMarquee(
@@ -905,6 +905,56 @@ fun PublicFeedScreen(
                     }
                 }
 
+                // Live Just In Flash Bar for Newest Posted Story (Always shown at top side)
+                val latestStory = articles.firstOrNull()
+                if (latestStory != null && activeNavTab == FeedNavigationTab.HEADLINES && searchQuery.isBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = BreakingRed.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, BreakingRed.copy(alpha = 0.4f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 4.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { onArticleClick(latestStory) }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(10.dp)
+                                    .clip(CircleShape)
+                                    .background(BreakingRed)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "🔴 JUST IN • ${latestStory.authorName}: ${latestStory.title}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = BreakingRed,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = BreakingRed
+                            ) {
+                                Text(
+                                    text = "TOP STORY",
+                                    color = Color.White,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Black,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // Feed Section Header
                 Row(
                     modifier = Modifier
@@ -925,11 +975,24 @@ fun PublicFeedScreen(
                         fontWeight = FontWeight.ExtraBold
                     )
 
-                    Text(
-                        text = "${filteredArticles.size} stories",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "${filteredArticles.size} stories",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        IconButton(
+                            onClick = { viewModel.refreshArticles() },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = "Refresh stories",
+                                tint = PrimaryIndigo,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
                 }
 
                 // Main Feed List
@@ -987,11 +1050,13 @@ fun PublicFeedScreen(
                         itemsIndexed(filteredArticles.distinctBy { it.id }, key = { index, item -> "${item.id.ifBlank { "story" }}_$index" }) { index, article ->
                             val isBookmarked = bookmarkedIds.contains(article.id)
                             val isLiked = likedIds.contains(article.id)
+                            val commentsForArticle = allComments.count { it.articleId == article.id }
 
                             // For the first story in Headlines (when not searching), render the Lead Spotlight Card!
                             if (index == 0 && activeNavTab == FeedNavigationTab.HEADLINES && searchQuery.isBlank()) {
                                 GoogleNewsLeadHeroCard(
                                     article = article,
+                                    commentsCount = commentsForArticle,
                                     isBookmarked = isBookmarked,
                                     isLiked = isLiked,
                                     onBookmarkClick = { viewModel.toggleBookmark(article.id) },
@@ -1000,8 +1065,8 @@ fun PublicFeedScreen(
                                             android.widget.Toast.makeText(context, "Please sign in with Google to like reports.", android.widget.Toast.LENGTH_SHORT).show()
                                             showStartupSignInDialog = true
                                         } else {
-                                            viewModel.toggleLike(article.id, article.title)
-                                            android.widget.Toast.makeText(context, "❤️ Successfully Done! Liked report.", android.widget.Toast.LENGTH_SHORT).show()
+                                            val nowLiked = viewModel.toggleLike(article.id, article.title)
+                                            android.widget.Toast.makeText(context, if (nowLiked) "❤️ Liked report" else "Like removed", android.widget.Toast.LENGTH_SHORT).show()
                                         }
                                     },
                                     onShareClick = { shareArticle(article) },
@@ -1012,12 +1077,13 @@ fun PublicFeedScreen(
                                 // Dailyhunt Dedicated Video News Card
                                 DailyhuntVideoCard(
                                     article = article,
+                                    commentsCount = commentsForArticle,
                                     isBookmarked = isBookmarked,
                                     isLiked = isLiked,
                                     onBookmarkClick = { viewModel.toggleBookmark(article.id) },
                                     onLikeClick = {
-                                        viewModel.toggleLike(article.id, article.title)
-                                        android.widget.Toast.makeText(context, "❤️ Successfully Done! Liked report.", android.widget.Toast.LENGTH_SHORT).show()
+                                        val nowLiked = viewModel.toggleLike(article.id, article.title)
+                                        android.widget.Toast.makeText(context, if (nowLiked) "❤️ Liked report" else "Like removed", android.widget.Toast.LENGTH_SHORT).show()
                                     },
                                     onShareClick = { shareArticle(article) },
                                     onWatchVideo = { watchVideo(article) },
@@ -1027,12 +1093,13 @@ fun PublicFeedScreen(
                                 // Google News 2-Column Compact Magazine Card
                                 GoogleNewsCompactRowCard(
                                     article = article,
+                                    commentsCount = commentsForArticle,
                                     isBookmarked = isBookmarked,
                                     isLiked = isLiked,
                                     onBookmarkClick = { viewModel.toggleBookmark(article.id) },
                                     onLikeClick = {
-                                        viewModel.toggleLike(article.id, article.title)
-                                        android.widget.Toast.makeText(context, "❤️ Successfully Done! Liked report.", android.widget.Toast.LENGTH_SHORT).show()
+                                        val nowLiked = viewModel.toggleLike(article.id, article.title)
+                                        android.widget.Toast.makeText(context, if (nowLiked) "❤️ Liked report" else "Like removed", android.widget.Toast.LENGTH_SHORT).show()
                                     },
                                     onShareClick = { shareArticle(article) },
                                     onClick = { onArticleClick(article) }
@@ -1089,8 +1156,9 @@ fun PublicFeedScreen(
 // ---------------------------------------------------------------------------
 
 fun buildImageRequest(context: Context, data: Any?): coil.request.ImageRequest {
+    val resolvedData = if (data is String) com.example.util.ImageStorageHelper.resolveImageModel(data) else data
     return coil.request.ImageRequest.Builder(context)
-        .data(data)
+        .data(resolvedData)
         .crossfade(true)
         .setHeader("User-Agent", "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36")
         .diskCachePolicy(coil.request.CachePolicy.ENABLED)
@@ -1165,6 +1233,7 @@ fun GoogleNewsSearchBar(
 @Composable
 fun GoogleNewsLeadHeroCard(
     article: NewsArticle,
+    commentsCount: Int = 0,
     isBookmarked: Boolean,
     isLiked: Boolean,
     onBookmarkClick: () -> Unit,
@@ -1332,14 +1401,59 @@ fun GoogleNewsLeadHeroCard(
                     }
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (article.showViews) {
+                            Icon(
+                                imageVector = Icons.Outlined.Visibility,
+                                contentDescription = "Views",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text(
+                                text = "${article.viewsCount}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                        }
+
+                        if (article.showComments) {
+                            Icon(
+                                imageVector = Icons.Outlined.ModeComment,
+                                contentDescription = "Comments",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text(
+                                text = "$commentsCount",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                        }
+
                         // Like Button (if enabled by reporter)
                         if (article.showLikes) {
-                            IconButton(onClick = onLikeClick, modifier = Modifier.size(36.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable(onClick = onLikeClick)
+                                    .padding(horizontal = 6.dp, vertical = 4.dp)
+                            ) {
                                 Icon(
                                     imageVector = if (isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                                     contentDescription = "Like",
                                     tint = if (isLiked) LiveBroadcastRed else MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text(
+                                    text = "${article.likesCount}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (isLiked) LiveBroadcastRed else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
@@ -1377,6 +1491,7 @@ fun GoogleNewsLeadHeroCard(
 @Composable
 fun GoogleNewsCompactRowCard(
     article: NewsArticle,
+    commentsCount: Int = 0,
     isBookmarked: Boolean,
     isLiked: Boolean,
     onBookmarkClick: () -> Unit,
@@ -1497,13 +1612,58 @@ fun GoogleNewsCompactRowCard(
                 )
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (article.showViews) {
+                        Icon(
+                            imageVector = Icons.Outlined.Visibility,
+                            contentDescription = "Views",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Text(
+                            text = "${article.viewsCount}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+
+                    if (article.showComments) {
+                        Icon(
+                            imageVector = Icons.Outlined.ModeComment,
+                            contentDescription = "Comments",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Text(
+                            text = "$commentsCount",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                    }
+
                     if (article.showLikes) {
-                        IconButton(onClick = onLikeClick, modifier = Modifier.size(32.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(onClick = onLikeClick)
+                                .padding(horizontal = 5.dp, vertical = 4.dp)
+                        ) {
                             Icon(
                                 imageVector = if (isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                                contentDescription = null,
+                                contentDescription = "Like",
                                 tint = if (isLiked) LiveBroadcastRed else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text(
+                                text = "${article.likesCount}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isLiked) LiveBroadcastRed else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -1537,6 +1697,7 @@ fun GoogleNewsCompactRowCard(
 @Composable
 fun DailyhuntVideoCard(
     article: NewsArticle,
+    commentsCount: Int = 0,
     isBookmarked: Boolean,
     isLiked: Boolean,
     onBookmarkClick: () -> Unit,
@@ -1626,7 +1787,7 @@ fun DailyhuntVideoCard(
                     if (article.showViews) {
                         Icon(Icons.Default.Visibility, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("${article.viewsCount + 450} views", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                        Text("${article.viewsCount} views", color = Color.White, style = MaterialTheme.typography.labelSmall)
                         Spacer(modifier = Modifier.width(10.dp))
                         Text("•", color = Color.White.copy(alpha = 0.7f))
                         Spacer(modifier = Modifier.width(10.dp))
@@ -1664,13 +1825,42 @@ fun DailyhuntVideoCard(
                     }
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (article.showComments) {
+                            Icon(
+                                imageVector = Icons.Outlined.ModeComment,
+                                contentDescription = "Comments",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text(
+                                text = "$commentsCount",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                        }
+
                         if (article.showLikes) {
-                            IconButton(onClick = onLikeClick, modifier = Modifier.size(32.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(onClick = onLikeClick)
+                                    .padding(horizontal = 5.dp, vertical = 4.dp)
+                            ) {
                                 Icon(
                                     imageVector = if (isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                                    contentDescription = null,
+                                    contentDescription = "Like",
                                     tint = if (isLiked) LiveBroadcastRed else MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text(
+                                    text = "${article.likesCount}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (isLiked) LiveBroadcastRed else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }

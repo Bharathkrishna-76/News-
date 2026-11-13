@@ -34,20 +34,24 @@ data class UserProfile(
     val isReader: Boolean get() = !isAdmin && !role.equals(UserRole.REPORTER.name, ignoreCase = true)
     val isInvited: Boolean get() = status.equals("INVITED", ignoreCase = true)
     
-    // Check if reporter license is expired (admins and citizen readers never expire)
+    val isSuperAdmin: Boolean get() = email.equals("echo.cloud76@gmail.com", ignoreCase = true)
+
+    // Check if reporter license is expired (only superadmin echo.cloud76@gmail.com is perpetual)
     val isLicenseExpired: Boolean get() {
-        if (isAdmin || isReader) return false
-        if (licenseExpiresAtMillis <= 0L) return false
-        return System.currentTimeMillis() > licenseExpiresAtMillis
+        if (isSuperAdmin) return false
+        if (licenseExpiresAtMillis > 0L) {
+            return System.currentTimeMillis() > licenseExpiresAtMillis
+        }
+        return false
     }
 
     val daysRemaining: Int get() {
-        if (isAdmin || isReader) return 0
+        if (isSuperAdmin) return 9999
         if (licenseExpiresAtMillis > 0L) {
             val diff = licenseExpiresAtMillis - System.currentTimeMillis()
             return if (diff <= 0L) 0 else ((diff + 86399999L) / (1000L * 60 * 60 * 24L)).toInt()
         }
-        return if (licenseDays > 0) licenseDays else 0
+        return if (licenseDays > 0) licenseDays else 30
     }
 
     fun buildDirectLink(downloadBaseUrl: String): String {
@@ -65,7 +69,7 @@ data class AppConfig(
     val helpContactEmail: String = "echo.cloud76@gmail.com",
     val helpContactPhone: String = "+91 98450 12345",
     val helplineAddress: String = "City Media Complex, 4th Floor, Metro Center",
-    val appVersion: String = "v3.1.6",
+    val appVersion: String = "v3.2.2",
     val secretPin: String = "7676",
     val customLogoUrl: String = "",
     val defaultFontFamily: String = "Default",

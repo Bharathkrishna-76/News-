@@ -1,13 +1,12 @@
 package com.example.model
 
 import com.google.firebase.Timestamp
-import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.ServerTimestamp
 import java.io.Serializable
 import java.util.regex.Pattern
 
 data class NewsArticle(
-    @get:DocumentId val id: String = "",
+    val id: String = "",
     val title: String = "",
     val content: String = "",
     val summary: String = "",
@@ -24,15 +23,39 @@ data class NewsArticle(
     val isBreaking: Boolean = false,
     val viewsCount: Long = 0L,
     val likesCount: Long = 0L,
+    val totalWatchTimeSeconds: Long = 0L,
+    val watchSessionsCount: Long = 0L,
+    val likedBy: List<String> = emptyList(),
     val showComments: Boolean = true,
     val showLikes: Boolean = true,
     val showViews: Boolean = true,
+    val clientTimestampMillis: Long = 0L,
     @get:ServerTimestamp val createdAt: Timestamp? = null,
     @get:ServerTimestamp val updatedAt: Timestamp? = null
 ) : Serializable {
 
     val createdAtMillis: Long
-        get() = createdAt?.seconds?.times(1000) ?: System.currentTimeMillis()
+        get() = createdAt?.toDate()?.time
+            ?: clientTimestampMillis.takeIf { it > 0L }
+            ?: System.currentTimeMillis()
+
+    val sortTimestamp: Long
+        get() {
+            val cMillis = createdAt?.toDate()?.time ?: 0L
+            if (cMillis > 0L) return cMillis
+            if (clientTimestampMillis > 0L) return clientTimestampMillis
+            val uMillis = updatedAt?.toDate()?.time ?: 0L
+            if (uMillis > 0L) return uMillis
+            if (id.startsWith("article_")) {
+                val ts = id.removePrefix("article_").takeWhile { it.isDigit() }.toLongOrNull()
+                if (ts != null && ts > 0L) return ts
+            }
+            if (id.startsWith("seed_")) {
+                val seedNum = id.removePrefix("seed_").toLongOrNull() ?: 1L
+                return 1700000000000L - (seedNum * 86400000L)
+            }
+            return System.currentTimeMillis()
+        }
 
     val effectiveThumbnail: String
         get() {

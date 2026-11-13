@@ -74,6 +74,50 @@ class NewsRepository(
 
     // --- News Articles ---
 
+    private fun parseNewsArticleDoc(doc: com.google.firebase.firestore.DocumentSnapshot): NewsArticle? {
+        return try {
+            val data = doc.data ?: return null
+            val createdTs = doc.getTimestamp("createdAt")
+            val updatedTs = doc.getTimestamp("updatedAt")
+            val clientMillis = (data["clientTimestampMillis"] as? Number)?.toLong() ?: 0L
+            NewsArticle(
+                id = doc.id,
+                title = (data["title"] as? String).orEmpty(),
+                content = (data["content"] as? String).orEmpty(),
+                summary = (data["summary"] as? String).orEmpty(),
+                category = (data["category"] as? String)?.ifBlank { "Local" } ?: "Local",
+                language = (data["language"] as? String)?.ifBlank { "English" } ?: "English",
+                newsType = (data["newsType"] as? String)?.ifBlank { "FEED" } ?: "FEED",
+                fontFamily = (data["fontFamily"] as? String)?.ifBlank { "Default" } ?: "Default",
+                authorName = (data["authorName"] as? String)?.ifBlank { "CityVoice Editor" } ?: "CityVoice Editor",
+                authorId = (data["authorId"] as? String).orEmpty(),
+                imageUrl = (data["imageUrl"] as? String).orEmpty(),
+                youtubeUrl = (data["youtubeUrl"] as? String).orEmpty(),
+                youtubeThumbnailUrl = (data["youtubeThumbnailUrl"] as? String).orEmpty(),
+                location = (data["location"] as? String)?.ifBlank { "City Center" } ?: "City Center",
+                isBreaking = parseBooleanFlexible(data["isBreaking"], default = false),
+                viewsCount = ((data["viewsCount"] as? Number)?.toLong() ?: 0L).coerceAtLeast(0L),
+                likesCount = ((data["likesCount"] as? Number)?.toLong() ?: 0L).coerceAtLeast(0L),
+                totalWatchTimeSeconds = ((data["totalWatchTimeSeconds"] as? Number)?.toLong() ?: 0L).coerceAtLeast(0L),
+                watchSessionsCount = ((data["watchSessionsCount"] as? Number)?.toLong() ?: 0L).coerceAtLeast(0L),
+                likedBy = (data["likedBy"] as? List<*>)?.mapNotNull { it?.toString()?.takeIf { s -> s.isNotBlank() } } ?: emptyList(),
+                showComments = parseBooleanFlexible(data["showComments"], default = true),
+                showLikes = parseBooleanFlexible(data["showLikes"], default = true),
+                showViews = parseBooleanFlexible(data["showViews"], default = true),
+                clientTimestampMillis = clientMillis,
+                createdAt = createdTs,
+                updatedAt = updatedTs
+            )
+        } catch (e: Exception) {
+            Log.w("NewsRepo", "Fallback parse for article doc ${doc.id}: ${e.message}")
+            try {
+                doc.toObject(NewsArticle::class.java)?.copy(id = doc.id)
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+
     fun observeArticles(): Flow<List<NewsArticle>> = callbackFlow {
         val instances = getAllFirestoreInstances()
         val latestArticlesBySource = java.util.concurrent.ConcurrentHashMap<String, List<NewsArticle>>()
@@ -84,10 +128,10 @@ class NewsRepository(
                 .filter { it.id.isNotBlank() }
                 .groupBy { it.id }
                 .map { (_, group) ->
-                    group.maxByOrNull { it.updatedAt?.seconds ?: it.createdAt?.seconds ?: 0L } ?: group.first()
+                    group.maxByOrNull { it.sortTimestamp } ?: group.first()
                 }
                 .distinctBy { it.id }
-                .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                .sortedByDescending { it.sortTimestamp }
 
             trySend(deduplicated)
         }
@@ -103,18 +147,8 @@ class NewsRepository(
                             return@addSnapshotListener
                         }
                         if (snapshot != null) {
-                            val articles = try {
-                                snapshot.documents.mapNotNull { doc ->
-                                    try {
-                                        doc.toObject(NewsArticle::class.java)?.copy(id = doc.id)
-                                    } catch (e: Exception) {
-                                        Log.w("NewsRepo", "Failed to deserialize article doc ${doc.id}: ${e.message}")
-                                        null
-                                    }
-                                }
-                            } catch (e: Exception) {
-                                Log.e("NewsRepo", "Error mapping articles from snapshot", e)
-                                emptyList()
+                            val articles = snapshot.documents.mapNotNull { doc ->
+                                parseNewsArticleDoc(doc)
                             }
                             latestArticlesBySource["instance_$index"] = articles
                             emitMerged()
@@ -129,6 +163,23 @@ class NewsRepository(
         awaitClose {
             registrations.forEach { it.remove() }
         }
+    }
+
+    suspend fun getArticlesOnce(): List<NewsArticle> {
+        val merged = mutableListOf<NewsArticle>()
+        for (fs in getAllFirestoreInstances()) {
+            try {
+                val snapshot = fs.collection("news_articles").get().await()
+                merged.addAll(snapshot.documents.mapNotNull { parseNewsArticleDoc(it) })
+            } catch (e: Exception) {
+                Log.w("NewsRepo", "One-shot article fetch notice: ${e.message}")
+            }
+        }
+        return merged
+            .filter { it.id.isNotBlank() }
+            .groupBy { it.id }
+            .map { (_, group) -> group.maxByOrNull { it.sortTimestamp } ?: group.first() }
+            .sortedByDescending { it.sortTimestamp }
     }
 
     private suspend fun verifyActiveReporterPermission(uid: String) {
@@ -159,16 +210,23 @@ class NewsRepository(
             // Allow publishing
         }
 
-        // Auto-extract YouTube thumbnail if YouTube URL is provided
-        val autoThumbnail = if (article.youtubeUrl.isNotBlank()) {
-            NewsArticle.extractYouTubeThumbnail(article.youtubeUrl).ifBlank { article.imageUrl }
+        val resolvedImageUrl = if (article.imageUrl.startsWith("file://") || article.imageUrl.startsWith("/")) {
+            com.example.util.ImageStorageHelper.fileToDataUri(article.imageUrl) ?: article.imageUrl
         } else {
             article.imageUrl
         }
 
-        val docId = if (article.id.isNotBlank() && !article.id.startsWith("seed_")) article.id else "article_${System.currentTimeMillis()}"
+        // Auto-extract YouTube thumbnail if YouTube URL is provided
+        val autoThumbnail = if (article.youtubeUrl.isNotBlank()) {
+            NewsArticle.extractYouTubeThumbnail(article.youtubeUrl).ifBlank { resolvedImageUrl }
+        } else {
+            resolvedImageUrl
+        }
+
+        val nowMillis = if (article.clientTimestampMillis > 0L) article.clientTimestampMillis else System.currentTimeMillis()
+        val docId = if (article.id.isNotBlank() && !article.id.startsWith("seed_")) article.id else "article_${nowMillis}"
+        // Do NOT include "id" in the document map so @DocumentId mappers never throw
         val payload = mapOf(
-            "id" to docId,
             "title" to article.title,
             "content" to article.content,
             "summary" to article.summary,
@@ -178,24 +236,58 @@ class NewsRepository(
             "fontFamily" to article.fontFamily,
             "authorName" to article.authorName,
             "authorId" to uid,
-            "imageUrl" to article.imageUrl,
+            "imageUrl" to resolvedImageUrl,
             "youtubeUrl" to article.youtubeUrl,
             "youtubeThumbnailUrl" to autoThumbnail,
             "location" to article.location,
             "isBreaking" to article.isBreaking,
-            "viewsCount" to article.viewsCount,
-            "likesCount" to article.likesCount,
+            "viewsCount" to article.viewsCount.coerceAtLeast(0L),
+            "likesCount" to article.likesCount.coerceAtLeast(0L),
+            "totalWatchTimeSeconds" to article.totalWatchTimeSeconds.coerceAtLeast(0L),
+            "watchSessionsCount" to article.watchSessionsCount.coerceAtLeast(0L),
+            "likedBy" to article.likedBy,
+            "isRealEngagementInitialized" to true,
             "showComments" to article.showComments,
             "showLikes" to article.showLikes,
             "showViews" to article.showViews,
+            "clientTimestampMillis" to nowMillis,
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()
         )
+
+        val atLeastOneSuccess = java.util.concurrent.atomic.AtomicBoolean(false)
+        var primaryError: Exception? = null
+
         try {
             db.collection("news_articles").document(docId).set(payload, SetOptions.merge()).await()
+            atLeastOneSuccess.set(true)
         } catch (e: Exception) {
-            Log.e("NewsRepo", "Primary write failed for article $docId", e)
-            throw e
+            Log.w("NewsRepo", "Primary db write error for $docId: ${e.message}")
+            primaryError = e
+        }
+
+        // Also sync write cleanly to all Firestore instances and await completion so all mobile devices receive it immediately
+        try {
+            coroutineScope {
+                getAllFirestoreInstances()
+                    .filter { it != db }
+                    .map { f ->
+                        async(Dispatchers.IO) {
+                            try {
+                                f.collection("news_articles").document(docId)
+                                    .set(payload, SetOptions.merge())
+                                    .await()
+                                atLeastOneSuccess.set(true)
+                            } catch (e: Exception) {
+                                Log.w("NewsRepo", "Secondary db sync note for $docId: ${e.message}")
+                            }
+                        }
+                    }.forEach { it.await() }
+            }
+        } catch (_: Exception) {}
+
+        if (!atLeastOneSuccess.get()) {
+            throw (primaryError ?: IllegalStateException("Failed to publish article to cloud database."))
         }
     }
 
@@ -203,10 +295,16 @@ class NewsRepository(
         val uid = auth.currentUser?.uid ?: "local_reporter"
         require(article.id.isNotBlank()) { "Article ID must not be blank" }
 
-        val autoThumbnail = if (article.youtubeUrl.isNotBlank()) {
-            NewsArticle.extractYouTubeThumbnail(article.youtubeUrl).ifBlank { article.imageUrl }
+        val resolvedImageUrl = if (article.imageUrl.startsWith("file://") || article.imageUrl.startsWith("/")) {
+            com.example.util.ImageStorageHelper.fileToDataUri(article.imageUrl) ?: article.imageUrl
         } else {
             article.imageUrl
+        }
+
+        val autoThumbnail = if (article.youtubeUrl.isNotBlank()) {
+            NewsArticle.extractYouTubeThumbnail(article.youtubeUrl).ifBlank { resolvedImageUrl }
+        } else {
+            resolvedImageUrl
         }
 
         val updates = mapOf(
@@ -217,7 +315,7 @@ class NewsRepository(
             "language" to article.language,
             "newsType" to article.newsType,
             "fontFamily" to article.fontFamily,
-            "imageUrl" to article.imageUrl,
+            "imageUrl" to resolvedImageUrl,
             "youtubeUrl" to article.youtubeUrl,
             "youtubeThumbnailUrl" to autoThumbnail,
             "location" to article.location,
@@ -328,6 +426,255 @@ class NewsRepository(
         }
     }
 
+    // --- Real Views, Likes & Watch Time Analytics ---
+
+    fun getLocalLikedArticleIds(userKey: String): Set<String> {
+        val sp = appContext?.getSharedPreferences("cityvoice_liked_articles", Context.MODE_PRIVATE) ?: return emptySet()
+        val key = "liked_${userKey.ifBlank { "default" }}"
+        return sp.getStringSet(key, emptySet())?.toSet() ?: emptySet()
+    }
+
+    fun saveLocalLikedArticleIds(userKey: String, ids: Set<String>) {
+        val sp = appContext?.getSharedPreferences("cityvoice_liked_articles", Context.MODE_PRIVATE) ?: return
+        val key = "liked_${userKey.ifBlank { "default" }}"
+        sp.edit().putStringSet(key, ids.toSet()).apply()
+    }
+
+    private fun buildFullArticlePayload(article: NewsArticle): Map<String, Any?> {
+        val nowMillis = if (article.clientTimestampMillis > 0L) article.clientTimestampMillis else article.sortTimestamp
+        return mapOf(
+            "title" to article.title,
+            "content" to article.content,
+            "summary" to article.summary,
+            "category" to article.category,
+            "language" to article.language,
+            "newsType" to article.newsType,
+            "fontFamily" to article.fontFamily,
+            "authorName" to article.authorName,
+            "authorId" to article.authorId.ifBlank { "system" },
+            "imageUrl" to article.imageUrl,
+            "youtubeUrl" to article.youtubeUrl,
+            "youtubeThumbnailUrl" to article.youtubeThumbnailUrl,
+            "location" to article.location,
+            "isBreaking" to article.isBreaking,
+            "viewsCount" to article.viewsCount.coerceAtLeast(0L),
+            "likesCount" to article.likesCount.coerceAtLeast(0L),
+            "totalWatchTimeSeconds" to article.totalWatchTimeSeconds.coerceAtLeast(0L),
+            "watchSessionsCount" to article.watchSessionsCount.coerceAtLeast(0L),
+            "likedBy" to article.likedBy,
+            "isRealEngagementInitialized" to true,
+            "showComments" to article.showComments,
+            "showLikes" to article.showLikes,
+            "showViews" to article.showViews,
+            "clientTimestampMillis" to nowMillis,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+    }
+
+    suspend fun recordArticleView(articleId: String, fallbackArticle: NewsArticle? = null) {
+        if (articleId.isBlank()) return
+        try {
+            coroutineScope {
+                getAllFirestoreInstances().map { f ->
+                    async(Dispatchers.IO) {
+                        try {
+                            val docRef = f.collection("news_articles").document(articleId)
+                            val snap = docRef.get().await()
+                            if (snap.exists()) {
+                                docRef.update(
+                                    mapOf(
+                                        "viewsCount" to FieldValue.increment(1L),
+                                        "updatedAt" to FieldValue.serverTimestamp()
+                                    )
+                                ).await()
+                            } else if (fallbackArticle != null) {
+                                val initial = buildFullArticlePayload(
+                                    fallbackArticle.copy(viewsCount = (fallbackArticle.viewsCount + 1L).coerceAtLeast(1L))
+                                )
+                                docRef.set(initial, SetOptions.merge()).await()
+                            }
+                        } catch (e: Exception) {
+                            Log.w("NewsRepo", "View increment note on instance: ${e.message}")
+                        }
+                    }
+                }.forEach { it.await() }
+            }
+        } catch (e: Exception) {
+            Log.w("NewsRepo", "View increment note: ${e.message}")
+        }
+    }
+
+    suspend fun toggleArticleLike(
+        articleId: String,
+        isNowLiked: Boolean,
+        userKey: String,
+        fallbackArticle: NewsArticle? = null
+    ) {
+        if (articleId.isBlank()) return
+        val delta = if (isNowLiked) 1L else -1L
+        try {
+            coroutineScope {
+                getAllFirestoreInstances().map { f ->
+                    async(Dispatchers.IO) {
+                        try {
+                            val docRef = f.collection("news_articles").document(articleId)
+                            val snap = docRef.get().await()
+                            if (snap.exists()) {
+                                val currentCount = (snap.getLong("likesCount") ?: 0L).coerceAtLeast(0L)
+                                val nextCount = (currentCount + delta).coerceAtLeast(0L)
+                                val updateMap = mutableMapOf<String, Any>(
+                                    "likesCount" to nextCount,
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                                if (userKey.isNotBlank()) {
+                                    updateMap["likedBy"] = if (isNowLiked) {
+                                        FieldValue.arrayUnion(userKey)
+                                    } else {
+                                        FieldValue.arrayRemove(userKey)
+                                    }
+                                }
+                                docRef.update(updateMap).await()
+                            } else if (fallbackArticle != null) {
+                                val initialCount = if (isNowLiked) 1L else 0L
+                                val initialLikedBy = if (isNowLiked && userKey.isNotBlank()) listOf(userKey) else emptyList()
+                                val initial = buildFullArticlePayload(
+                                    fallbackArticle.copy(
+                                        likesCount = initialCount,
+                                        likedBy = initialLikedBy
+                                    )
+                                )
+                                docRef.set(initial, SetOptions.merge()).await()
+                            }
+                        } catch (e: Exception) {
+                            Log.w("NewsRepo", "Like update note on instance: ${e.message}")
+                        }
+                    }
+                }.forEach { it.await() }
+            }
+        } catch (e: Exception) {
+            Log.w("NewsRepo", "Like update note: ${e.message}")
+        }
+    }
+
+    private fun parseWatchTimeDoc(doc: com.google.firebase.firestore.DocumentSnapshot): com.example.model.WatchTimeEntry? {
+        return try {
+            val data = doc.data ?: return null
+            val duration = (data["durationSeconds"] as? Number)?.toLong() ?: 0L
+            if (duration <= 0L) return null
+            com.example.model.WatchTimeEntry(
+                id = doc.id,
+                articleId = (data["articleId"] as? String).orEmpty(),
+                articleTitle = (data["articleTitle"] as? String).orEmpty(),
+                authorName = (data["authorName"] as? String).orEmpty(),
+                category = (data["category"] as? String).orEmpty(),
+                userId = (data["userId"] as? String).orEmpty(),
+                userName = (data["userName"] as? String)?.ifBlank { "Citizen Reader" } ?: "Citizen Reader",
+                userEmail = (data["userEmail"] as? String).orEmpty(),
+                durationSeconds = duration,
+                recordedAtMillis = (data["recordedAtMillis"] as? Number)?.toLong() ?: 0L,
+                createdAt = doc.getTimestamp("createdAt")
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun observeWatchTimeLogs(): Flow<List<com.example.model.WatchTimeEntry>> = callbackFlow {
+        val instances = getAllFirestoreInstances()
+        val latestBySource = java.util.concurrent.ConcurrentHashMap<String, List<com.example.model.WatchTimeEntry>>()
+
+        fun emitMerged() {
+            val merged = latestBySource.values.flatten()
+                .filter { it.id.isNotBlank() && it.durationSeconds > 0L }
+                .distinctBy { it.id }
+                .sortedByDescending { it.effectiveTimestampMillis }
+            trySend(merged)
+        }
+
+        val registrations = mutableListOf<com.google.firebase.firestore.ListenerRegistration>()
+        instances.forEachIndexed { index, fs ->
+            try {
+                val reg = fs.collection("watch_time_logs")
+                    .addSnapshotListener { snapshot, error ->
+                        if (error != null) return@addSnapshotListener
+                        if (snapshot != null) {
+                            latestBySource["inst_$index"] = snapshot.documents.mapNotNull { parseWatchTimeDoc(it) }
+                            emitMerged()
+                        }
+                    }
+                registrations.add(reg)
+            } catch (_: Exception) {}
+        }
+
+        awaitClose { registrations.forEach { it.remove() } }
+    }
+
+    suspend fun getWatchTimeLogsOnce(): List<com.example.model.WatchTimeEntry> {
+        val merged = mutableListOf<com.example.model.WatchTimeEntry>()
+        for (fs in getAllFirestoreInstances()) {
+            try {
+                val snapshot = fs.collection("watch_time_logs").get().await()
+                merged.addAll(snapshot.documents.mapNotNull { parseWatchTimeDoc(it) })
+            } catch (_: Exception) {}
+        }
+        return merged.filter { it.id.isNotBlank() }.distinctBy { it.id }.sortedByDescending { it.effectiveTimestampMillis }
+    }
+
+    suspend fun recordWatchTime(entry: com.example.model.WatchTimeEntry, fallbackArticle: NewsArticle? = null) {
+        if (entry.articleId.isBlank() || entry.durationSeconds <= 0L) return
+        val docId = entry.id.ifBlank { "watch_${entry.recordedAtMillis.takeIf { it > 0L } ?: System.currentTimeMillis()}_${entry.articleId.take(12)}" }
+        val payload = mapOf(
+            "articleId" to entry.articleId,
+            "articleTitle" to entry.articleTitle,
+            "authorName" to entry.authorName,
+            "category" to entry.category,
+            "userId" to entry.userId,
+            "userName" to entry.userName.ifBlank { "Citizen Reader" },
+            "userEmail" to entry.userEmail,
+            "durationSeconds" to entry.durationSeconds,
+            "recordedAtMillis" to (if (entry.recordedAtMillis > 0L) entry.recordedAtMillis else System.currentTimeMillis()),
+            "createdAt" to FieldValue.serverTimestamp()
+        )
+        try {
+            coroutineScope {
+                getAllFirestoreInstances().map { f ->
+                    async(Dispatchers.IO) {
+                        try {
+                            f.collection("watch_time_logs").document(docId).set(payload, SetOptions.merge()).await()
+                        } catch (e: Exception) {
+                            Log.w("NewsRepo", "Watch log write note: ${e.message}")
+                        }
+                        try {
+                            val artRef = f.collection("news_articles").document(entry.articleId)
+                            val snap = artRef.get().await()
+                            if (snap.exists()) {
+                                artRef.update(
+                                    mapOf(
+                                        "totalWatchTimeSeconds" to FieldValue.increment(entry.durationSeconds),
+                                        "watchSessionsCount" to FieldValue.increment(1L)
+                                    )
+                                ).await()
+                            } else if (fallbackArticle != null) {
+                                val initial = buildFullArticlePayload(
+                                    fallbackArticle.copy(
+                                        totalWatchTimeSeconds = entry.durationSeconds,
+                                        watchSessionsCount = 1L
+                                    )
+                                )
+                                artRef.set(initial, SetOptions.merge()).await()
+                            }
+                        } catch (e: Exception) {
+                            Log.w("NewsRepo", "Watch article aggregate note: ${e.message}")
+                        }
+                    }
+                }.forEach { it.await() }
+            }
+        } catch (e: Exception) {
+            Log.w("NewsRepo", "Failed to record watch time: ${e.message}")
+        }
+    }
+
     // --- User & Reporter Management ---
 
     private val commentsCollection = db.collection("comments")
@@ -359,17 +706,56 @@ class NewsRepository(
                     throw SecurityException("Access Denied: Your reporter account '${existing.email}' has been blocked or suspended by Administrator.")
                 }
 
-                // Sync latest Google displayName / photoUrl if missing
-                if ((existing.photoUrl.isBlank() && googlePhoto.isNotBlank()) || (existing.displayName.isBlank() && googleName.isNotBlank())) {
-                    val updates = mutableMapOf<String, Any>()
-                    if (existing.photoUrl.isBlank() && googlePhoto.isNotBlank()) updates["photoUrl"] = googlePhoto
-                    if (existing.displayName.isBlank() && googleName.isNotBlank()) updates["displayName"] = googleName
-                    try { docRef.update(updates).await() } catch (_: Exception) {}
-                    return existing.copy(
-                        photoUrl = if (googlePhoto.isNotBlank()) googlePhoto else existing.photoUrl,
-                        displayName = if (existing.displayName.isBlank() && googleName.isNotBlank()) googleName else existing.displayName
-                    )
+                // Always check if there is an active invite or updated license from administrator
+                try {
+                    val inviteDocId = "invite_" + email.replace("@", "_at_").replace(".", "_")
+                    val directInviteDoc = usersCollection.document(inviteDocId).get().await()
+                    val inviteData = if (directInviteDoc.exists()) directInviteDoc else {
+                        val inviteQuery = usersCollection.whereEqualTo("email", email).get().await()
+                        if (!inviteQuery.isEmpty) inviteQuery.documents.firstOrNull { it.id != uid } else null
+                    }
+                    if (inviteData != null && inviteData.exists()) {
+                        val invitedProfile = inviteData.toObject(UserProfile::class.java)
+                        if (invitedProfile != null) {
+                            val updates = mutableMapOf<String, Any>()
+                            var newExp = existing.licenseExpiresAtMillis
+                            var newDays = existing.licenseDays
+                            var needsUpdate = false
+
+                            if (invitedProfile.licenseDays > 0 && (invitedProfile.licenseDays != existing.licenseDays || invitedProfile.licenseExpiresAtMillis > existing.licenseExpiresAtMillis)) {
+                                newDays = invitedProfile.licenseDays
+                                newExp = if (invitedProfile.licenseExpiresAtMillis > 0L) invitedProfile.licenseExpiresAtMillis
+                                         else System.currentTimeMillis() + (newDays.toLong() * 24 * 60 * 60 * 1000L)
+                                updates["licenseDays"] = newDays
+                                updates["licenseExpiresAtMillis"] = newExp
+                                updates["isActive"] = true
+                                updates["status"] = "ACTIVE"
+                                needsUpdate = true
+                            }
+                            if (invitedProfile.role.isNotBlank() && invitedProfile.role != existing.role && !existing.isAdmin) {
+                                updates["role"] = invitedProfile.role
+                                needsUpdate = true
+                            }
+
+                            if (needsUpdate) {
+                                docRef.set(updates, SetOptions.merge()).await()
+                                if (inviteData.id != uid) {
+                                    try { inviteData.reference.delete().await() } catch (_: Exception) {}
+                                }
+                                return existing.copy(
+                                    licenseDays = newDays,
+                                    licenseExpiresAtMillis = newExp,
+                                    isActive = true,
+                                    status = "ACTIVE",
+                                    role = if (updates.containsKey("role")) updates["role"].toString() else existing.role
+                                )
+                            }
+                        }
+                    }
+                } catch (e: Exception) {
+                    Log.i("NewsRepo", "Invite sync note: ${e.message}")
                 }
+
                 return existing
             }
         }
@@ -492,6 +878,41 @@ class NewsRepository(
         return invitedProfile
     }
 
+    private fun sanitizeReportersList(rawList: List<UserProfile>): List<UserProfile> {
+        if (rawList.isEmpty()) return emptyList()
+        val valid = rawList.filter { it.id.isNotBlank() || it.email.isNotBlank() }
+
+        // Group profiles by email (lowercased) or by id if email is blank
+        val grouped = valid.groupBy { profile ->
+            if (profile.email.isNotBlank()) profile.email.trim().lowercase() else profile.id
+        }
+
+        val result = mutableListOf<UserProfile>()
+        for ((_, profiles) in grouped) {
+            if (profiles.size == 1) {
+                result.add(profiles.first())
+            } else {
+                // Deduplicate multiple docs for the same reporter email (e.g. real Google UID vs invite_ doc)
+                val realUser = profiles.firstOrNull { !it.id.startsWith("invite_") }
+                val primary = realUser ?: profiles.first()
+
+                val bestDays = profiles.maxOfOrNull { it.licenseDays } ?: primary.licenseDays
+                val bestExpiry = profiles.maxOfOrNull { it.licenseExpiresAtMillis } ?: primary.licenseExpiresAtMillis
+                val bestIsActive = profiles.any { it.isActive }
+                val bestRole = profiles.firstOrNull { it.role == "ADMIN" }?.role ?: primary.role
+
+                val merged = primary.copy(
+                    licenseDays = bestDays,
+                    licenseExpiresAtMillis = bestExpiry,
+                    isActive = bestIsActive,
+                    role = bestRole
+                )
+                result.add(merged)
+            }
+        }
+        return result
+    }
+
     fun observeReporters(): Flow<List<UserProfile>> = flow {
         if (auth.currentUser == null) {
             emit(emptyList())
@@ -499,7 +920,8 @@ class NewsRepository(
         }
         emitAll(
             usersCollection.snapshots().map { snapshot ->
-                snapshot.toObjects(UserProfile::class.java)
+                val raw = snapshot.toObjects(UserProfile::class.java)
+                sanitizeReportersList(raw)
             }.catch { error ->
                 val firestoreError = generateSequence(error) { it.cause }
                     .filterIsInstance<FirebaseFirestoreException>()
@@ -518,7 +940,8 @@ class NewsRepository(
         if (auth.currentUser == null) return emptyList()
         return try {
             val snapshot = usersCollection.get().await()
-            snapshot.toObjects(UserProfile::class.java)
+            val raw = snapshot.toObjects(UserProfile::class.java)
+            sanitizeReportersList(raw)
         } catch (e: Exception) {
             Log.w("NewsRepo", "Reporter fetch notice: ${e.message}")
             emptyList()
@@ -538,25 +961,92 @@ class NewsRepository(
     suspend fun deleteReporter(userId: String) {
         requireUserId()
         try {
+            val docSnap = try { usersCollection.document(userId).get().await() } catch (_: Exception) { null }
+            val cleanEmail = docSnap?.getString("email").orEmpty().trim().lowercase()
+
             usersCollection.document(userId).delete().await()
+
+            if (cleanEmail.isNotBlank()) {
+                val inviteDocId = "invite_" + cleanEmail.replace("@", "_at_").replace(".", "_")
+                try { usersCollection.document(inviteDocId).delete().await() } catch (_: Exception) {}
+                try {
+                    val matches = usersCollection.whereEqualTo("email", cleanEmail).get().await()
+                    for (m in matches.documents) {
+                        try { m.reference.delete().await() } catch (_: Exception) {}
+                    }
+                } catch (_: Exception) {}
+            }
         } catch (e: Exception) {
             Log.e("NewsRepo", "Failed to delete reporter", e)
             throw e
         }
     }
 
-    suspend fun renewReporterLicense(userId: String, days: Int) {
+    suspend fun renewReporterLicense(userId: String, days: Int, reporterEmail: String = "") {
         requireUserId()
         try {
-            val newExpiry = System.currentTimeMillis() + (days.toLong() * 24 * 60 * 60 * 1000L)
-            usersCollection.document(userId).update(
-                mapOf(
-                    "licenseDays" to days,
-                    "licenseExpiresAtMillis" to newExpiry,
-                    "isActive" to true,
-                    "status" to "ACTIVE"
-                )
-            ).await()
+            val isExpired = days <= 0
+            val newExpiry = if (isExpired) {
+                System.currentTimeMillis() - 1000L
+            } else {
+                System.currentTimeMillis() + (days.toLong() * 24 * 60 * 60 * 1000L)
+            }
+            val payload = mapOf<String, Any>(
+                "licenseDays" to days.coerceAtLeast(0),
+                "licenseExpiresAtMillis" to newExpiry,
+                "isActive" to !isExpired,
+                "status" to (if (isExpired) "EXPIRED" else "ACTIVE"),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+
+            // 1. Update direct doc
+            try {
+                usersCollection.document(userId).set(payload, SetOptions.merge()).await()
+            } catch (e: Exception) {
+                Log.w("NewsRepo", "Direct doc update notice: ${e.message}")
+            }
+
+            // 2. Fetch email if not passed
+            val cleanEmail = if (reporterEmail.isNotBlank()) reporterEmail.trim().lowercase() else {
+                try {
+                    val d = usersCollection.document(userId).get().await()
+                    d.getString("email").orEmpty().trim().lowercase()
+                } catch (_: Exception) { "" }
+            }
+
+            if (cleanEmail.isNotBlank()) {
+                val inviteDocId = "invite_" + cleanEmail.replace("@", "_at_").replace(".", "_")
+                
+                // If userId is a real UID (not inviteDocId), clean up duplicate invite doc if it exists
+                if (userId != inviteDocId) {
+                    try {
+                        val inviteSnap = usersCollection.document(inviteDocId).get().await()
+                        if (inviteSnap.exists()) {
+                            usersCollection.document(inviteDocId).delete().await()
+                        }
+                    } catch (_: Exception) {}
+                }
+
+                try {
+                    val matchingDocs = usersCollection.whereEqualTo("email", cleanEmail).get().await()
+                    for (doc in matchingDocs.documents) {
+                        if (doc.id != inviteDocId || userId == inviteDocId) {
+                            try {
+                                doc.reference.set(payload, SetOptions.merge()).await()
+                            } catch (_: Exception) {}
+                        }
+                    }
+                } catch (_: Exception) {}
+            }
+
+            // 3. Sync to all Firestore instances
+            try {
+                for (instance in getAllFirestoreInstances()) {
+                    try {
+                        instance.collection("users").document(userId).set(payload, SetOptions.merge()).await()
+                    } catch (_: Exception) {}
+                }
+            } catch (_: Exception) {}
         } catch (e: Exception) {
             Log.e("NewsRepo", "Failed to renew reporter license", e)
             throw e
@@ -644,20 +1134,64 @@ class NewsRepository(
 
     // --- Comments & Feedback ---
 
-    fun observeComments(): Flow<List<com.example.model.ArticleComment>> = flow {
-        emitAll(
-            commentsCollection.snapshots().map { snapshot ->
-                snapshot.toObjects(com.example.model.ArticleComment::class.java)
-                    .sortedByDescending { it.createdAt?.seconds ?: 0L }
-            }.catch { e ->
-                Log.e("NewsRepo", "Error observing comments", e)
-                emit(emptyList())
+    private fun parseCommentDoc(doc: com.google.firebase.firestore.DocumentSnapshot): com.example.model.ArticleComment? {
+        return try {
+            val data = doc.data ?: return null
+            val text = (data["commentText"] as? String).orEmpty().trim()
+            if (text.isBlank() || text == "❤️ Liked this report") return null
+            com.example.model.ArticleComment(
+                id = doc.id,
+                articleId = (data["articleId"] as? String).orEmpty(),
+                articleTitle = (data["articleTitle"] as? String).orEmpty(),
+                userName = (data["userName"] as? String)?.ifBlank { "Citizen Reader" } ?: "Citizen Reader",
+                userEmail = (data["userEmail"] as? String).orEmpty(),
+                userId = (data["userId"] as? String).orEmpty(),
+                commentText = text,
+                clientTimestampMillis = (data["clientTimestampMillis"] as? Number)?.toLong() ?: 0L,
+                createdAt = doc.getTimestamp("createdAt")
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun observeComments(): Flow<List<com.example.model.ArticleComment>> = callbackFlow {
+        val instances = getAllFirestoreInstances()
+        val latestBySource = java.util.concurrent.ConcurrentHashMap<String, List<com.example.model.ArticleComment>>()
+
+        fun emitMerged() {
+            val merged = latestBySource.values.flatten()
+                .filter { it.id.isNotBlank() }
+                .distinctBy { it.id }
+                .sortedByDescending { it.createdAtMillis }
+            trySend(merged)
+        }
+
+        val registrations = mutableListOf<com.google.firebase.firestore.ListenerRegistration>()
+        instances.forEachIndexed { index, fs ->
+            try {
+                val reg = fs.collection("comments").addSnapshotListener { snapshot, error ->
+                    if (error != null) {
+                        Log.w("NewsRepo", "Comments listener note: ${error.message}")
+                        return@addSnapshotListener
+                    }
+                    if (snapshot != null) {
+                        latestBySource["inst_$index"] = snapshot.documents.mapNotNull { parseCommentDoc(it) }
+                        emitMerged()
+                    }
+                }
+                registrations.add(reg)
+            } catch (e: Exception) {
+                Log.w("NewsRepo", "Error registering comments listener: ${e.message}")
             }
-        )
+        }
+
+        awaitClose { registrations.forEach { it.remove() } }
     }
 
     suspend fun addComment(articleId: String, articleTitle: String, commentText: String, userName: String) {
-        val docRef = commentsCollection.document()
+        val nowMillis = System.currentTimeMillis()
+        val docId = "comment_${nowMillis}_${java.util.UUID.randomUUID().toString().take(6)}"
         val authUser = auth.currentUser
         val effectiveEmail = authUser?.email.orEmpty().ifBlank { 
             getCachedUserProfile()?.email.orEmpty()
@@ -676,14 +1210,39 @@ class NewsRepository(
             "userEmail" to effectiveEmail,
             "userId" to (authUser?.uid ?: ""),
             "commentText" to commentText,
+            "clientTimestampMillis" to nowMillis,
             "createdAt" to FieldValue.serverTimestamp()
         )
-        docRef.set(payload).await()
+        val written = java.util.concurrent.atomic.AtomicBoolean(false)
+        var lastError: Exception? = null
+        coroutineScope {
+            getAllFirestoreInstances().map { fs ->
+                async(Dispatchers.IO) {
+                    try {
+                        fs.collection("comments").document(docId).set(payload, SetOptions.merge()).await()
+                        written.set(true)
+                    } catch (e: Exception) {
+                        lastError = e
+                    }
+                }
+            }.forEach { it.await() }
+        }
+        if (!written.get() && lastError != null) {
+            throw lastError!!
+        }
     }
 
     suspend fun deleteComment(commentId: String) {
         try {
-            commentsCollection.document(commentId).delete().await()
+            coroutineScope {
+                getAllFirestoreInstances().map { fs ->
+                    async(Dispatchers.IO) {
+                        try {
+                            fs.collection("comments").document(commentId).delete().await()
+                        } catch (_: Exception) {}
+                    }
+                }.forEach { it.await() }
+            }
         } catch (e: Exception) {
             Log.e("NewsRepo", "Failed to delete comment", e)
             throw e
@@ -1050,31 +1609,59 @@ class NewsRepository(
 
     suspend fun uploadImage(context: Context, uri: Uri): String {
         val localUrl = com.example.util.ImageStorageHelper.saveImageLocally(context, uri)
-        return try {
+        try {
             val user = auth.currentUser
             if (user != null) {
                 val storageRef = FirebaseStorage.getInstance().reference.child("news_images/${System.currentTimeMillis()}.jpg")
                 val localFile = java.io.File(android.net.Uri.parse(localUrl).path ?: "")
                 if (localFile.exists()) {
                     val bytes = localFile.readBytes()
-                    storageRef.putBytes(bytes).await()
-                    storageRef.downloadUrl.await().toString()
-                } else {
-                    localUrl
+                    return kotlinx.coroutines.withTimeout(6000L) {
+                        storageRef.putBytes(bytes).await()
+                        storageRef.downloadUrl.await().toString()
+                    }
                 }
-            } else {
-                localUrl
             }
         } catch (e: Throwable) {
-            Log.w("NewsRepo", "Remote storage not ready, using persistent local image: ${e.message}")
-            localUrl
+            Log.w("NewsRepo", "Remote storage unavailable, embedding compressed Data URI for cross-device sync: ${e.message}")
         }
+        return com.example.util.ImageStorageHelper.fileToDataUri(localUrl) ?: localUrl
     }
 
     // --- Seed Initial Data (Multilingual: Kannada, English, Telugu, Hindi, YouTube Video) ---
 
     suspend fun seedInitialDataIfNeeded() {
         try {
+            // Reset legacy synthetic counts on system-seeded articles once so only real user engagement shows
+            try {
+                for (fs in getAllFirestoreInstances()) {
+                    val sysDocs = fs.collection("news_articles").whereEqualTo("authorId", "system").get().await()
+                    for (doc in sysDocs.documents) {
+                        val initialized = doc.getBoolean("isRealEngagementInitialized") ?: false
+                        if (!initialized) {
+                            doc.reference.update(
+                                mapOf(
+                                    "viewsCount" to 0L,
+                                    "likesCount" to 0L,
+                                    "totalWatchTimeSeconds" to 0L,
+                                    "watchSessionsCount" to 0L,
+                                    "likedBy" to emptyList<String>(),
+                                    "isRealEngagementInitialized" to true
+                                )
+                            ).await()
+                        }
+                    }
+                    // Clean up legacy synthetic like-comments from older versions
+                    val oldLikeComments = fs.collection("comments")
+                        .whereEqualTo("commentText", "❤️ Liked this report")
+                        .get()
+                        .await()
+                    for (cDoc in oldLikeComments.documents) {
+                        try { cDoc.reference.delete().await() } catch (_: Exception) {}
+                    }
+                }
+            } catch (_: Exception) {}
+
             val snapshot = articlesCollection.limit(1).get().await()
             if (snapshot.isEmpty) {
                 val sampleArticles = listOf(
@@ -1090,11 +1677,15 @@ class NewsRepository(
                         "authorId" to "system",
                         "imageUrl" to "https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?q=80&w=1000&auto=format&fit=crop",
                         "youtubeUrl" to "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-                        "youtubeThumbnailUrl" to "https://img.youtube.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+                        "youtubeThumbnailUrl" to "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
                         "location" to "Central District",
                         "isBreaking" to true,
-                        "viewsCount" to 1420L,
-                        "likesCount" to 342L,
+                        "viewsCount" to 0L,
+                        "likesCount" to 0L,
+                        "totalWatchTimeSeconds" to 0L,
+                        "watchSessionsCount" to 0L,
+                        "likedBy" to emptyList<String>(),
+                        "isRealEngagementInitialized" to true,
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     ),
@@ -1113,8 +1704,12 @@ class NewsRepository(
                         "youtubeThumbnailUrl" to "",
                         "location" to "ಬೆಂಗಳೂರು ಕೇಂದ್ರ",
                         "isBreaking" to false,
-                        "viewsCount" to 1890L,
-                        "likesCount" to 425L,
+                        "viewsCount" to 0L,
+                        "likesCount" to 0L,
+                        "totalWatchTimeSeconds" to 0L,
+                        "watchSessionsCount" to 0L,
+                        "likedBy" to emptyList<String>(),
+                        "isRealEngagementInitialized" to true,
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     ),
@@ -1133,8 +1728,12 @@ class NewsRepository(
                         "youtubeThumbnailUrl" to "",
                         "location" to "హైటెక్ డిస్ట్రిక్ట్",
                         "isBreaking" to false,
-                        "viewsCount" to 1240L,
-                        "likesCount" to 290L,
+                        "viewsCount" to 0L,
+                        "likesCount" to 0L,
+                        "totalWatchTimeSeconds" to 0L,
+                        "watchSessionsCount" to 0L,
+                        "likedBy" to emptyList<String>(),
+                        "isRealEngagementInitialized" to true,
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     ),
@@ -1153,8 +1752,12 @@ class NewsRepository(
                         "youtubeThumbnailUrl" to "",
                         "location" to "सेंट्रल स्क्वेयर",
                         "isBreaking" to false,
-                        "viewsCount" to 1670L,
-                        "likesCount" to 318L,
+                        "viewsCount" to 0L,
+                        "likesCount" to 0L,
+                        "totalWatchTimeSeconds" to 0L,
+                        "watchSessionsCount" to 0L,
+                        "likedBy" to emptyList<String>(),
+                        "isRealEngagementInitialized" to true,
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     ),
@@ -1170,11 +1773,15 @@ class NewsRepository(
                         "authorId" to "system",
                         "imageUrl" to "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?q=80&w=1000&auto=format&fit=crop",
                         "youtubeUrl" to "https://www.youtube.com/watch?v=kJQP7kiw5Fk",
-                        "youtubeThumbnailUrl" to "https://img.youtube.com/vi/kJQP7kiw5Fk/hqdefault.jpg",
+                        "youtubeThumbnailUrl" to "https://i.ytimg.com/vi/kJQP7kiw5Fk/hqdefault.jpg",
                         "location" to "Riverside Arena",
                         "isBreaking" to false,
-                        "viewsCount" to 3150L,
-                        "likesCount" to 712L,
+                        "viewsCount" to 0L,
+                        "likesCount" to 0L,
+                        "totalWatchTimeSeconds" to 0L,
+                        "watchSessionsCount" to 0L,
+                        "likedBy" to emptyList<String>(),
+                        "isRealEngagementInitialized" to true,
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )

@@ -50,6 +50,11 @@ service cloud.firestore {
       allow read, write: if true;
     }
 
+    // Real User Watch Time Analytics:
+    match /watch_time_logs/{logId} {
+      allow read, write: if true;
+    }
+
     // System App Configuration:
     // Public read and write so status, updates, and maintenance sync seamlessly.
     match /app_config/{document=**} {

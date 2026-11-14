@@ -17,8 +17,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 
+import com.example.R
+
 object GoogleSignInHelper {
-    const val FALLBACK_WEB_CLIENT_ID = "852523969663-e8uu23rootk38f2ar7176r2flqcqbci0.apps.googleusercontent.com"
     const val TYPE_GOOGLE_ID_TOKEN = "com.google.android.libraries.identity.googleid.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL"
 
     fun signIn(
@@ -30,15 +31,9 @@ object GoogleSignInHelper {
         onCancelled: () -> Unit = {}
     ) {
         val clientId = try {
-            val resId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
-            if (resId != 0) {
-                val resStr = context.getString(resId)
-                if (resStr.isNotBlank()) resStr else FALLBACK_WEB_CLIENT_ID
-            } else {
-                FALLBACK_WEB_CLIENT_ID
-            }
-        } catch (e: Exception) {
-            FALLBACK_WEB_CLIENT_ID
+            context.getString(R.string.default_web_client_id).trim()
+        } catch (_: Exception) {
+            ""
         }
 
         if (clientId.isBlank()) {

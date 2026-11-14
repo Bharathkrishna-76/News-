@@ -7,9 +7,13 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.ArrowBack
@@ -17,6 +21,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -50,6 +55,9 @@ fun AdminAuthScreen(
     val credentialManager = remember { CredentialManager.create(context) }
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    val appConfig by viewModel.appConfig.collectAsState()
+    val hasAcceptedTerms by viewModel.hasAcceptedTerms.collectAsState()
+    var termsChecked by remember(hasAcceptedTerms) { mutableStateOf(hasAcceptedTerms) }
 
     Scaffold(
         topBar = {
@@ -122,7 +130,62 @@ fun AdminAuthScreen(
                         textAlign = TextAlign.Center
                     )
 
-                    Spacer(modifier = Modifier.height(24.dp))
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    if (!hasAcceptedTerms) {
+                        val effectiveTerms = appConfig.termsAndConditionsNote.ifBlank {
+                            com.example.model.AppConfig.DEFAULT_TERMS_AND_CONDITIONS
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = "📜 Terms & Conditions",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(max = 150.dp)
+                                        .verticalScroll(rememberScrollState())
+                                ) {
+                                    Text(
+                                        text = effectiveTerms,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+                                        lineHeight = 18.sp
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { termsChecked = !termsChecked }
+                                        .padding(vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Checkbox(
+                                        checked = termsChecked,
+                                        onCheckedChange = { termsChecked = it },
+                                        modifier = Modifier.testTag("admin_terms_accept_checkbox")
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "I have read and accept the CityVoice Terms & Conditions.",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(14.dp))
+                    }
 
                     if (errorMessage != null) {
                         Surface(
@@ -142,6 +205,11 @@ fun AdminAuthScreen(
 
                     Button(
                         onClick = {
+                            if (!termsChecked) {
+                                errorMessage = "Please read and accept the Terms & Conditions before continuing."
+                                return@Button
+                            }
+                            viewModel.acceptTermsAndConditions()
                             isLoading = true
                             errorMessage = null
                             performGoogleSignIn(
@@ -161,13 +229,9 @@ fun AdminAuthScreen(
                                             onAuthSuccess()
                                         } else {
                                             try {
-                                                val dbId = try { context.getString(R.string.firestore_database_id) } catch (_: Exception) { "" }
+                                                val dbId = context.getString(R.string.firestore_database_id).trim()
                                                 val app = FirebaseApp.getInstance()
-                                                val firestore = if (dbId.isNotBlank() && dbId != "(default)") {
-                                                    FirebaseFirestore.getInstance(app, dbId)
-                                                } else {
-                                                    FirebaseFirestore.getInstance(app)
-                                                }
+                                                val firestore = FirebaseFirestore.getInstance(app, dbId)
 
                                                 val uidDoc = firestore.collection("users").document(user?.uid ?: "").get().await()
                                                 val userRole = uidDoc.getString("role").orEmpty()
@@ -227,7 +291,7 @@ fun AdminAuthScreen(
                             .fillMaxWidth()
                             .height(50.dp)
                             .testTag("google_signin_button"),
-                        enabled = !isLoading,
+                        enabled = !isLoading && termsChecked,
                         shape = RoundedCornerShape(14.dp)
                     ) {
                         if (isLoading) {
@@ -242,8 +306,6 @@ fun AdminAuthScreen(
     }
 }
 
-const val FALLBACK_WEB_CLIENT_ID = "852523969663-e8uu23rootk38f2ar7176r2flqcqbci0.apps.googleusercontent.com"
-
 fun performGoogleSignIn(
     context: Context,
     credentialManager: CredentialManager,
@@ -253,15 +315,9 @@ fun performGoogleSignIn(
     onAuthCancelled: () -> Unit
 ) {
     val clientId = try {
-        val resId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
-        if (resId != 0) {
-            val resStr = context.getString(resId)
-            if (resStr.isNotBlank()) resStr else FALLBACK_WEB_CLIENT_ID
-        } else {
-            FALLBACK_WEB_CLIENT_ID
-        }
-    } catch (e: Exception) {
-        FALLBACK_WEB_CLIENT_ID
+        context.getString(R.string.default_web_client_id).trim()
+    } catch (_: Exception) {
+        ""
     }
 
     if (clientId.isBlank()) {

@@ -71,18 +71,40 @@ data class AppConfig(
     val helpContactEmail: String = "echo.cloud76@gmail.com",
     val helpContactPhone: String = "+91 98450 12345",
     val helplineAddress: String = "City Media Complex, 4th Floor, Metro Center",
-    val appVersion: String = "v3.2.4",
+    val appVersion: String = "v3.2.7",
     val secretPin: String = "7676",
     val customLogoUrl: String = "",
     val defaultFontFamily: String = "Default",
     val scrollingMarqueeText: String = "Welcome to CityVoice • Real-time verified local news • Live Kannada, English, Telugu & Hindi reports",
-    val latestVersion: String = "3.2.4",
+    val latestVersion: String = "3.2.7",
     val updateTitle: String = "🚀 CityVoice Latest Version Update",
-    val updateNotes: String = "• Real-time news sync across all devices\n• Instant remote killswitch maintenance broadcast\n• Flexible reporter license validity management\n• Permanent article deletion & persistent session sign-in",
+    val updateNotes: String = "• Responsive top-bar icons across all mobile screen widths\n• Future Advertisements note added to Terms & Conditions\n• Live In-App & Push News Alerts when Reporters or Admins publish stories",
     val updateApkUrl: String = "https://ais-pre-i5p5xu2oaqof7x5ryrp3v3-479721705625.asia-southeast1.run.app/CityVoice.apk",
     val isUpdateForce: Boolean = false,
     val updateBroadcastActive: Boolean = false,
     val isAppSuspended: Boolean = false,
     val suspensionMessage: String = "App is temporarily undergoing scheduled maintenance. Please check back later.",
+    val termsAndConditionsNote: String = DEFAULT_TERMS_AND_CONDITIONS,
     val updatedAtMillis: Long = 0L
-) : Serializable
+) : Serializable {
+    companion object {
+        const val DEFAULT_TERMS_AND_CONDITIONS =
+            "Welcome to CityVoice Live Local News & Public Voice.\n\n" +
+            "Before signing in with Google, please read and agree to the following Terms & Conditions:\n\n" +
+            "1. Authentic Community Participation: Use your verified Google account responsibly. Spam, impersonation, hate speech, harassment, or knowingly false information in comments or reports is strictly prohibited.\n" +
+            "2. Account & Editorial Roles: Reader accounts may browse stories, like, comment, and track reading streaks. Editorial publishing access is restricted solely to Administrator-invited journalists with active licenses.\n" +
+            "3. Privacy & Usage Analytics: Your name, email, watch duration, comments, and daily active streak progress are stored securely in CityVoice's encrypted Firebase database strictly to power personalization, newsroom analytics, and streak leaderboards.\n" +
+            "4. Service Availability: CityVoice Administrators reserve the right to moderate comments, revoke editorial access, or temporarily suspend app services for maintenance at any time.\n" +
+            "5. Future Advertisements & Sponsored Content: CityVoice is provided free to readers, and future app updates may introduce relevant advertisements, local promotions, or sponsored placements within feeds or banners to support ongoing newsroom operations.\n\n" +
+            "By continuing to sign in with Google, you acknowledge and accept these Terms & Conditions."
+
+        fun resolveTermsWithDefaults(raw: String?): String {
+            val trimmed = raw?.trim().orEmpty()
+            if (trimmed.isBlank()) return DEFAULT_TERMS_AND_CONDITIONS
+            val isLegacyDefault = trimmed.contains("4. Service Availability: CityVoice Administrators") &&
+                !trimmed.contains("5. Future Advertisements", ignoreCase = true)
+            return if (isLegacyDefault) DEFAULT_TERMS_AND_CONDITIONS else trimmed
+        }
+    }
+}
+

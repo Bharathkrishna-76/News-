@@ -69,7 +69,9 @@ fun WatchTimeAnalyticsTab(
         onRefresh()
     }
 
-    var viewMode by remember { mutableStateOf(WatchTimeViewMode.BY_USER) }
+    var viewMode by remember(isAdmin) {
+        mutableStateOf(if (isAdmin) WatchTimeViewMode.BY_USER else WatchTimeViewMode.BY_STORY)
+    }
     var searchQuery by remember { mutableStateOf("") }
     var onlyMyStories by remember { mutableStateOf(false) }
 

@@ -178,4 +178,135 @@ class NewsModelUnitTest {
     assertEquals(false, superAdmin.isLicenseExpired)
     assertEquals(9999, superAdmin.daysRemaining)
   }
+
+  @Test
+  fun testAppConfigDefaultTermsAndBranding() {
+    val cfg = com.example.model.AppConfig()
+    assertEquals("CityVoice", cfg.appName)
+    assertEquals("v3.2.7", cfg.appVersion)
+    assertEquals("3.2.7", cfg.latestVersion)
+    assertTrue(cfg.termsAndConditionsNote.contains("CityVoice"))
+    assertTrue(cfg.termsAndConditionsNote.contains("Google"))
+    assertTrue(cfg.termsAndConditionsNote.contains("advertisements", ignoreCase = true))
+    assertTrue(cfg.termsAndConditionsNote.contains("future", ignoreCase = true))
+  }
+
+  @Test
+  fun testNewsNotificationTrackerDetectsPublishedNewsCleanly() {
+    val t0 = 1_760_000_000_000L
+    val oldArticle = NewsArticle(
+      id = "article_old_1",
+      title = "Old Story",
+      authorName = "Admin",
+      authorId = "admin_1",
+      clientTimestampMillis = t0 - 60_000L
+    )
+    val seedArticle = NewsArticle(
+      id = "seed_1",
+      title = "Starter Seed",
+      authorId = "system",
+      clientTimestampMillis = t0
+    )
+
+    // 1. Initial baseline setup seeds recent history quietly without triggering unread alert spam
+    val initialDelta = com.example.model.NewsNotificationTracker.processIncomingArticles(
+      articles = listOf(seedArticle, oldArticle),
+      deletedIds = emptySet(),
+      existingKnownIds = emptySet(),
+      existingHistory = emptyList(),
+      baselineMillis = 0L,
+      hasReceivedLiveSnapshot = false,
+      locallyPublishedIds = emptySet(),
+      nowMillis = t0
+    )
+    assertTrue(initialDelta.newlyTriggered.isEmpty())
+    assertEquals(1, initialDelta.updatedHistory.size)
+    assertTrue(initialDelta.updatedHistory.first().isRead)
+    assertTrue(initialDelta.updatedKnownIds.contains("article_old_1"))
+    assertEquals(false, initialDelta.updatedKnownIds.contains("seed_1"))
+
+    // 2. Live snapshot arrives with a brand new reporter-published article -> triggers unread notification
+    val newBreaking = NewsArticle(
+      id = "article_live_2",
+      title = "Breaking: Metro Corridor Opens",
+      summary = "Commuters celebrate new express corridor.",
+      category = "Local",
+      isBreaking = true,
+      newsType = "BREAKING",
+      authorName = "Reporter Kiran",
+      authorId = "rep_2",
+      clientTimestampMillis = t0 + 10_000L
+    )
+    val liveDelta = com.example.model.NewsNotificationTracker.processIncomingArticles(
+      articles = listOf(newBreaking, oldArticle, seedArticle),
+      deletedIds = emptySet(),
+      existingKnownIds = initialDelta.updatedKnownIds,
+      existingHistory = initialDelta.updatedHistory,
+      baselineMillis = initialDelta.updatedBaselineMillis,
+      hasReceivedLiveSnapshot = true,
+      locallyPublishedIds = emptySet(),
+      nowMillis = t0 + 10_000L
+    )
+    assertEquals(1, liveDelta.newlyTriggered.size)
+    val alert = liveDelta.newlyTriggered.first()
+    assertEquals("article_live_2", alert.articleId)
+    assertEquals("Reporter Kiran", alert.authorName)
+    assertTrue(alert.isBreaking)
+    assertEquals(false, alert.isRead)
+
+    // 3. Re-emitting same article after an edit does NOT duplicate notification
+    val editedDelta = com.example.model.NewsNotificationTracker.processIncomingArticles(
+      articles = listOf(newBreaking.copy(title = "Breaking: Metro Corridor Opens Today"), oldArticle),
+      deletedIds = emptySet(),
+      existingKnownIds = liveDelta.updatedKnownIds,
+      existingHistory = liveDelta.updatedHistory,
+      baselineMillis = liveDelta.updatedBaselineMillis,
+      hasReceivedLiveSnapshot = true,
+      locallyPublishedIds = emptySet(),
+      nowMillis = t0 + 20_000L
+    )
+    assertTrue(editedDelta.newlyTriggered.isEmpty())
+
+    // 4. Author's own locally published article does not trigger an unread alert on the publisher's screen
+    val selfPublished = NewsArticle(
+      id = "article_self_3",
+      title = "My Self Published Story",
+      authorName = "Admin",
+      authorId = "admin_1",
+      clientTimestampMillis = t0 + 30_000L
+    )
+    val selfDelta = com.example.model.NewsNotificationTracker.processIncomingArticles(
+      articles = listOf(selfPublished, newBreaking, oldArticle),
+      deletedIds = emptySet(),
+      existingKnownIds = editedDelta.updatedKnownIds,
+      existingHistory = editedDelta.updatedHistory,
+      baselineMillis = editedDelta.updatedBaselineMillis,
+      hasReceivedLiveSnapshot = true,
+      locallyPublishedIds = setOf("article_self_3"),
+      nowMillis = t0 + 30_000L
+    )
+    assertTrue(selfDelta.newlyTriggered.isEmpty())
+    assertTrue(selfDelta.updatedHistory.any { it.articleId == "article_self_3" && it.isRead })
+
+    // 5. Reopening app later after another admin report was published while closed STILL triggers alert
+    val missedWhileClosed = NewsArticle(
+      id = "article_admin_4",
+      title = "Civic Water Advisory",
+      authorName = "Administrator",
+      authorId = "admin_1",
+      clientTimestampMillis = t0 + 90_000L
+    )
+    val reopenDelta = com.example.model.NewsNotificationTracker.processIncomingArticles(
+      articles = listOf(missedWhileClosed, selfPublished, newBreaking, oldArticle),
+      deletedIds = emptySet(),
+      existingKnownIds = selfDelta.updatedKnownIds,
+      existingHistory = selfDelta.updatedHistory,
+      baselineMillis = selfDelta.updatedBaselineMillis,
+      hasReceivedLiveSnapshot = false,
+      locallyPublishedIds = emptySet(),
+      nowMillis = t0 + 120_000L
+    )
+    assertEquals(1, reopenDelta.newlyTriggered.size)
+    assertEquals("article_admin_4", reopenDelta.newlyTriggered.first().articleId)
+  }
 }

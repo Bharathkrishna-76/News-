@@ -1,0 +1,442 @@
+const {
+  initializeTestEnvironment,
+  assertFails,
+  assertSucceeds,
+} = require("@firebase/rules-unit-testing");
+const { test, before, after, beforeEach } = require("node:test");
+const fs = require("node:fs");
+
+let testEnv;
+const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
+const ADMIN_UID = "admin_echo";
+const ADMIN_EMAIL = "echo.cloud76@gmail.com";
+const ALICE_UID = "alice_123";
+const ALICE_EMAIL = "alice@test.com";
+const BOB_UID = "bob_456";
+const BOB_EMAIL = "bob@test.com";
+const REPORTER_UID = "reporter_789";
+const REPORTER_EMAIL = "reporter@test.com";
+
+const [emulatorHost, emulatorPortStr] = (process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085").split(":");
+const emulatorPort = parseInt(emulatorPortStr, 10);
+
+function tsNow() {
+  return new Date(Date.now() - 1000);
+}
+
+function adminContext() {
+  return testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  });
+}
+
+function verifiedContext(uid, email) {
+  return testEnv.authenticatedContext(uid, {
+    email,
+    email_verified: true,
+  });
+}
+
+before(async () => {
+  const rules = fs.readFileSync("./firestore.rules", "utf8");
+  testEnv = await initializeTestEnvironment({
+    projectId: PROJECT_ID,
+    firestore: {
+      rules,
+      host: emulatorHost,
+      port: emulatorPort,
+    },
+  });
+});
+
+after(async () => {
+  if (testEnv) {
+    await testEnv.cleanup();
+  }
+});
+
+beforeEach(async () => {
+  if (testEnv) {
+    await testEnv.clearFirestore();
+  }
+});
+
+// --- 1. UNAUTHENTICATED ACCESS REJECTION ---
+
+test("Unauthenticated caller cannot read or write any collection", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  await assertFails(unauthDb.collection("news_articles").get());
+  await assertFails(unauthDb.collection("deleted_article_ids").get());
+  await assertFails(unauthDb.collection("users").get());
+  await assertFails(unauthDb.collection("comments").get());
+  await assertFails(unauthDb.collection("watch_time_logs").get());
+  await assertFails(unauthDb.collection("user_streaks").get());
+  await assertFails(unauthDb.collection("app_config").doc("general").get());
+  await assertFails(unauthDb.collection("app_config").doc("general").set({ appName: "Hack" }));
+});
+
+// --- 2. EMAIL SPOOFING PROTECTION ---
+
+test("Unverified email matching SuperAdmin is rejected", async () => {
+  const spoofAdminDb = testEnv.authenticatedContext("spoof_uid", {
+    email: ADMIN_EMAIL,
+    email_verified: false,
+  }).firestore();
+
+  await assertFails(
+    spoofAdminDb.collection("app_config").doc("general").set({
+      appName: "CityVoice",
+      isAppSuspended: true,
+      termsAndConditionsNote: "Spoofed",
+      updatedAt: tsNow(),
+    })
+  );
+  await assertFails(spoofAdminDb.collection("users").get());
+});
+
+// --- 3. APP CONFIG & TERMS / SUSPEND KILLSWITCH ---
+
+test("SuperAdmin can update app_config (suspend & termsAndConditionsNote); Reader can read general but cannot modify", async () => {
+  const adminDb = adminContext().firestore();
+  const aliceDb = verifiedContext(ALICE_UID, ALICE_EMAIL).firestore();
+
+  await assertSucceeds(
+    adminDb.collection("app_config").doc("general").set({
+      appName: "CityVoice",
+      isAppSuspended: true,
+      suspensionMessage: "Emergency maintenance",
+      termsAndConditionsNote: "Updated CityVoice Terms v2",
+      updatedAt: tsNow(),
+    })
+  );
+
+  await assertSucceeds(aliceDb.collection("app_config").doc("general").get());
+  await assertFails(aliceDb.collection("app_config").get());
+  await assertFails(
+    aliceDb.collection("app_config").doc("general").set({
+      appName: "CityVoice",
+      isAppSuspended: false,
+      termsAndConditionsNote: "Bypassed terms",
+      updatedAt: tsNow(),
+    })
+  );
+});
+
+// --- 4. USERS PII ISOLATION & INVITE ACTIVATION ---
+
+test("Users PII isolation, self-registration, privilege escalation guard, and invite activation", async () => {
+  const adminDb = adminContext().firestore();
+  const aliceDb = verifiedContext(ALICE_UID, ALICE_EMAIL).firestore();
+  const bobDb = verifiedContext(BOB_UID, BOB_EMAIL).firestore();
+  const reporterDb = verifiedContext(REPORTER_UID, REPORTER_EMAIL).firestore();
+
+  // Alice can self-register as READER
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      email: ALICE_EMAIL,
+      displayName: "Alice Reader",
+      role: "READER",
+      isActive: true,
+      status: "ACTIVE",
+      licenseDays: 0,
+      licenseExpiresAtMillis: 0,
+      createdAt: tsNow(),
+      updatedAt: tsNow(),
+    })
+  );
+
+  // Bob cannot self-register as ADMIN or REPORTER without invite
+  await assertFails(
+    bobDb.collection("users").doc(BOB_UID).set({
+      email: BOB_EMAIL,
+      displayName: "Evil Bob",
+      role: "ADMIN",
+      isActive: true,
+      status: "ACTIVE",
+      licenseDays: 999,
+      licenseExpiresAtMillis: 0,
+      createdAt: tsNow(),
+      updatedAt: tsNow(),
+    })
+  );
+  await assertFails(
+    bobDb.collection("users").doc(BOB_UID).set({
+      email: BOB_EMAIL,
+      displayName: "Evil Reporter",
+      role: "REPORTER",
+      isActive: true,
+      status: "ACTIVE",
+      licenseDays: 30,
+      licenseExpiresAtMillis: 0,
+      createdAt: tsNow(),
+      updatedAt: tsNow(),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      role: "REPORTER",
+      updatedAt: tsNow(),
+    })
+  );
+
+  // Alice can edit her own profile city/name
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      displayName: "Alice Updated",
+      city: "Bengaluru",
+      updatedAt: tsNow(),
+    })
+  );
+
+  // Cross-user PII read & unfiltered users list rejected
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).get());
+  await assertFails(bobDb.collection("users").get());
+
+  // SuperAdmin can invite reporter and list all users
+  const inviteId = "invite_reporter_at_test_com";
+  await assertSucceeds(
+    adminDb.collection("users").doc(inviteId).set({
+      email: REPORTER_EMAIL,
+      displayName: "Rep One",
+      role: "REPORTER",
+      isActive: true,
+      status: "INVITED",
+      invitedBy: ADMIN_EMAIL,
+      licenseDays: 30,
+      licenseExpiresAtMillis: 0,
+      inviteToken: "inv_1234",
+      createdAt: tsNow(),
+      updatedAt: tsNow(),
+    })
+  );
+  await assertSucceeds(adminDb.collection("users").get());
+
+  // Reporter can read own email invite query, activate own UID doc, and delete consumed invite
+  await assertSucceeds(reporterDb.collection("users").where("email", "==", REPORTER_EMAIL).get());
+  await assertSucceeds(
+    reporterDb.collection("users").doc(REPORTER_UID).set({
+      email: REPORTER_EMAIL,
+      displayName: "Rep One",
+      role: "REPORTER",
+      isActive: true,
+      status: "ACTIVE",
+      licenseDays: 30,
+      licenseExpiresAtMillis: Date.now() + 30 * 86400000,
+      createdAt: tsNow(),
+      updatedAt: tsNow(),
+    })
+  );
+  await assertSucceeds(reporterDb.collection("users").doc(inviteId).delete());
+});
+
+// --- 5. NEWS ARTICLES, DELETED TOMBSTONES, ENGAGEMENT ---
+
+test("Articles & tombstones: active staff publish/edit/delete, blocked staff fails, reader only increments view/like", async () => {
+  const adminDb = adminContext().firestore();
+  const aliceDb = verifiedContext(ALICE_UID, ALICE_EMAIL).firestore();
+  const reporterDb = verifiedContext(REPORTER_UID, REPORTER_EMAIL).firestore();
+
+  // Setup active reporter
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("users").doc(REPORTER_UID).set({
+      email: REPORTER_EMAIL,
+      displayName: "Active Rep",
+      role: "REPORTER",
+      isActive: true,
+      status: "ACTIVE",
+      licenseDays: 30,
+      licenseExpiresAtMillis: Date.now() + 86400000,
+      createdAt: tsNow(),
+      updatedAt: tsNow(),
+    });
+  });
+
+  // Active reporter can publish an article with authorId == uid
+  await assertSucceeds(
+    reporterDb.collection("news_articles").doc("article_1").set({
+      title: "Metro Opens Today",
+      content: "Full downtown corridor opens cleanly.",
+      summary: "Metro launches",
+      category: "Local",
+      language: "English",
+      newsType: "FEED",
+      authorName: "Active Rep",
+      authorId: REPORTER_UID,
+      viewsCount: 0,
+      likesCount: 0,
+      totalWatchTimeSeconds: 0,
+      watchSessionsCount: 0,
+      likedBy: [],
+      isRealEngagementInitialized: true,
+      createdAt: tsNow(),
+      updatedAt: tsNow(),
+    })
+  );
+
+  // Reader cannot create or edit article content or inject ghost fields
+  await assertFails(
+    aliceDb.collection("news_articles").doc("article_bad").set({
+      title: "Fake",
+      content: "Fake",
+      category: "Local",
+      language: "English",
+      newsType: "FEED",
+      authorName: "Alice",
+      authorId: ALICE_UID,
+      createdAt: tsNow(),
+      updatedAt: tsNow(),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("news_articles").doc("article_1").update({
+      title: "Hacked Title",
+      updatedAt: tsNow(),
+    })
+  );
+
+  // Reader CAN increment view by +1 and toggle own UID like
+  await assertSucceeds(
+    aliceDb.collection("news_articles").doc("article_1").update({
+      viewsCount: 1,
+      updatedAt: tsNow(),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("news_articles").doc("article_1").update({
+      likesCount: 1,
+      likedBy: [ALICE_UID],
+      updatedAt: tsNow(),
+    })
+  );
+  // Reader cannot spoof someone else in likedBy
+  await assertFails(
+    aliceDb.collection("news_articles").doc("article_1").update({
+      likesCount: 2,
+      likedBy: [ALICE_UID, BOB_UID],
+      updatedAt: tsNow(),
+    })
+  );
+
+  // Blocking reporter revokes publishing immediately
+  await assertSucceeds(
+    adminDb.collection("users").doc(REPORTER_UID).update({
+      isActive: false,
+      status: "BLOCKED",
+      updatedAt: tsNow(),
+    })
+  );
+  await assertFails(
+    reporterDb.collection("news_articles").doc("article_blocked").set({
+      title: "Blocked Publish",
+      content: "Should fail",
+      category: "Local",
+      language: "English",
+      newsType: "FEED",
+      authorName: "Active Rep",
+      authorId: REPORTER_UID,
+      createdAt: tsNow(),
+      updatedAt: tsNow(),
+    })
+  );
+
+  // SuperAdmin can delete and add tombstone
+  await assertSucceeds(adminDb.collection("news_articles").doc("article_1").delete());
+  await assertSucceeds(
+    adminDb.collection("deleted_article_ids").doc("article_1").set({
+      id: "article_1",
+      deletedAt: tsNow(),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("deleted_article_ids").doc("article_1").set({
+      id: "article_1",
+      deletedAt: tsNow(),
+    })
+  );
+});
+
+// --- 6. COMMENTS, WATCH TIME LOGS, AND STREAKS ---
+
+test("Comments, Watch Time Logs, and User Streaks enforce ownership and strict query scoping", async () => {
+  const adminDb = adminContext().firestore();
+  const aliceDb = verifiedContext(ALICE_UID, ALICE_EMAIL).firestore();
+  const bobDb = verifiedContext(BOB_UID, BOB_EMAIL).firestore();
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("news_articles").doc("art_100").set({
+      title: "Civic Report",
+      content: "Details here",
+      category: "Local",
+      language: "English",
+      newsType: "FEED",
+      authorName: "Admin",
+      authorId: ADMIN_UID,
+      viewsCount: 0,
+      likesCount: 0,
+      totalWatchTimeSeconds: 0,
+      watchSessionsCount: 0,
+      likedBy: [],
+      createdAt: tsNow(),
+      updatedAt: tsNow(),
+    });
+  });
+
+  // Comments: Alice can comment on existing article; Bob cannot delete Alice's comment
+  await assertSucceeds(
+    aliceDb.collection("comments").doc("c_1").set({
+      articleId: "art_100",
+      articleTitle: "Civic Report",
+      userName: "Alice",
+      userEmail: ALICE_EMAIL,
+      userId: ALICE_UID,
+      commentText: "Great report!",
+      clientTimestampMillis: Date.now(),
+      createdAt: tsNow(),
+    })
+  );
+  await assertFails(bobDb.collection("comments").doc("c_1").delete());
+  await assertSucceeds(aliceDb.collection("comments").doc("c_1").delete());
+
+  // Watch Time Logs: Alice creates own log; unfiltered list rejected for non-admin; scoped list succeeds
+  await assertSucceeds(
+    aliceDb.collection("watch_time_logs").doc("wt_1").set({
+      articleId: "art_100",
+      articleTitle: "Civic Report",
+      authorName: "Admin",
+      category: "Local",
+      userId: ALICE_UID,
+      userName: "Alice",
+      userEmail: ALICE_EMAIL,
+      durationSeconds: 45,
+      recordedAtMillis: Date.now(),
+      createdAt: tsNow(),
+    })
+  );
+  await assertFails(bobDb.collection("watch_time_logs").doc("wt_1").get());
+  await assertFails(aliceDb.collection("watch_time_logs").get());
+  await assertSucceeds(aliceDb.collection("watch_time_logs").where("userId", "==", ALICE_UID).get());
+  await assertSucceeds(adminDb.collection("watch_time_logs").get());
+
+  // User Streaks: Alice writes own streak doc; Bob blocked; Admin lists all
+  await assertSucceeds(
+    aliceDb.collection("user_streaks").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      userName: "Alice",
+      userEmail: ALICE_EMAIL,
+      role: "READER",
+      currentStreakDays: 3,
+      longestStreakDays: 5,
+      totalActiveDays: 7,
+      todayReadStoriesCount: 2,
+      lastActiveDate: "2026-11-13",
+      activeDates: ["2026-11-11", "2026-11-12", "2026-11-13"],
+      lastActiveMillis: Date.now(),
+      updatedAt: tsNow(),
+    })
+  );
+  await assertFails(bobDb.collection("user_streaks").doc(ALICE_UID).get());
+  await assertFails(aliceDb.collection("user_streaks").get());
+  await assertSucceeds(aliceDb.collection("user_streaks").where("userId", "==", ALICE_UID).get());
+  await assertSucceeds(adminDb.collection("user_streaks").get());
+});

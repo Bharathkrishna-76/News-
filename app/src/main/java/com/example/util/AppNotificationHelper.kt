@@ -18,6 +18,8 @@ object AppNotificationHelper {
     const val CHANNEL_NEWS_ID = "cityvoice_news_channel"
     const val CHANNEL_SYSTEM_ID = "cityvoice_system_channel"
 
+    const val EXTRA_ARTICLE_ID = "extra_article_id"
+
     private const val NOTIFICATION_ID_NEWS = 2001
     private const val NOTIFICATION_ID_SUSPENSION = 2002
     private const val NOTIFICATION_ID_AUTH = 2003
@@ -57,7 +59,7 @@ object AppNotificationHelper {
         }
     }
 
-    fun showNewsNotification(context: Context, title: String, message: String) {
+    fun showNewsNotification(context: Context, title: String, message: String, articleId: String = "") {
         initChannels(context)
         if (!hasNotificationPermission(context)) {
             Log.i("NotificationHelper", "POST_NOTIFICATIONS not yet granted by user")
@@ -66,11 +68,15 @@ object AppNotificationHelper {
 
         try {
             val intent = Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                if (articleId.isNotBlank()) {
+                    putExtra(EXTRA_ARTICLE_ID, articleId)
+                }
             }
+            val requestCode = if (articleId.isNotBlank()) articleId.hashCode() else 0
             val pendingIntent = PendingIntent.getActivity(
                 context,
-                0,
+                requestCode,
                 intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
@@ -89,7 +95,11 @@ object AppNotificationHelper {
                 .build()
 
             val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-            val uniqueId = NOTIFICATION_ID_NEWS + (System.currentTimeMillis() % 1000).toInt()
+            val uniqueId = if (articleId.isNotBlank()) {
+                NOTIFICATION_ID_NEWS + kotlin.math.abs(articleId.hashCode() % 10000)
+            } else {
+                NOTIFICATION_ID_NEWS + (System.currentTimeMillis() % 1000).toInt()
+            }
             notificationManager?.notify(uniqueId, notification)
         } catch (e: Exception) {
             Log.w("NotificationHelper", "Failed to show news notification: ${e.message}")

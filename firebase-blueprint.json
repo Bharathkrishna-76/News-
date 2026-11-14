@@ -1,52 +1,185 @@
 {
   "entities": {
     "NewsArticle": {
-      "collection": "news_articles",
-      "fields": {
-        "id": "string",
-        "title": "string",
-        "content": "string",
-        "summary": "string",
-        "category": "string",
-        "language": "string",
-        "newsType": "string",
-        "authorName": "string",
-        "authorId": "string",
-        "imageUrl": "string",
-        "youtubeUrl": "string",
-        "youtubeThumbnailUrl": "string",
-        "location": "string",
-        "isBreaking": "boolean",
-        "viewsCount": "number",
-        "likesCount": "number",
-        "createdAt": "timestamp",
-        "updatedAt": "timestamp"
-      }
+      "title": "NewsArticle",
+      "description": "A published local news report or video story on CityVoice.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "description": "Headline of the news story." },
+        "content": { "type": "string", "description": "Full news article body." },
+        "summary": { "type": "string", "description": "Short summary snippet." },
+        "category": { "type": "string", "description": "News category such as Local, Politics, Weather, Culture, Tech, Crime, Sports, Business." },
+        "language": { "type": "string", "description": "Language of publication (English, Kannada, Telugu, Hindi)." },
+        "newsType": { "type": "string", "enum": ["FEED", "BREAKING", "SCROLLING_TICKER"] },
+        "fontFamily": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorId": { "type": "string", "description": "Firebase Auth UID of the publishing staff member or 'system'." },
+        "imageUrl": { "type": "string" },
+        "youtubeUrl": { "type": "string" },
+        "youtubeThumbnailUrl": { "type": "string" },
+        "location": { "type": "string" },
+        "isBreaking": { "type": "boolean" },
+        "viewsCount": { "type": "integer" },
+        "likesCount": { "type": "integer" },
+        "totalWatchTimeSeconds": { "type": "integer" },
+        "watchSessionsCount": { "type": "integer" },
+        "likedBy": { "type": "array", "description": "UIDs of users who liked the article." },
+        "isRealEngagementInitialized": { "type": "boolean" },
+        "showComments": { "type": "boolean" },
+        "showLikes": { "type": "boolean" },
+        "showViews": { "type": "boolean" },
+        "clientTimestampMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()." }
+      },
+      "required": ["title", "content", "category", "language", "newsType", "authorName", "authorId", "createdAt", "updatedAt"]
+    },
+    "DeletedArticleRecord": {
+      "title": "DeletedArticleRecord",
+      "description": "Tombstone record ensuring deleted articles remain hidden across devices.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "deletedAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()." }
+      },
+      "required": ["id", "deletedAt"]
     },
     "UserProfile": {
-      "collection": "users",
-      "fields": {
-        "id": "string",
-        "email": "string",
-        "displayName": "string",
-        "role": "string",
-        "isActive": "boolean",
-        "phoneNumber": "string",
-        "createdAt": "timestamp",
-        "updatedAt": "timestamp"
-      }
+      "title": "UserProfile",
+      "description": "Registered reader, reporter, or admin profile, including pre-activation invite docs.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "role": { "type": "string", "enum": ["ADMIN", "REPORTER", "READER"] },
+        "isActive": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["ACTIVE", "INVITED", "PENDING", "BLOCKED", "EXPIRED"] },
+        "invitedBy": { "type": "string" },
+        "phoneNumber": { "type": "string" },
+        "city": { "type": "string" },
+        "district": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "licenseDays": { "type": "integer" },
+        "licenseExpiresAtMillis": { "type": "integer" },
+        "inviteToken": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()." }
+      },
+      "required": ["email", "displayName", "role", "isActive", "status"]
+    },
+    "ArticleComment": {
+      "title": "ArticleComment",
+      "description": "Reader comment or feedback on a news story.",
+      "type": "object",
+      "properties": {
+        "articleId": { "type": "string" },
+        "articleTitle": { "type": "string" },
+        "userName": { "type": "string" },
+        "userEmail": { "type": "string" },
+        "userId": { "type": "string" },
+        "commentText": { "type": "string" },
+        "clientTimestampMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()." }
+      },
+      "required": ["articleId", "userName", "userId", "commentText", "createdAt"]
+    },
+    "WatchTimeEntry": {
+      "title": "WatchTimeEntry",
+      "description": "Per-session reading/watching duration log owned by the signed-in user.",
+      "type": "object",
+      "properties": {
+        "articleId": { "type": "string" },
+        "articleTitle": { "type": "string" },
+        "authorName": { "type": "string" },
+        "category": { "type": "string" },
+        "userId": { "type": "string" },
+        "userName": { "type": "string" },
+        "userEmail": { "type": "string" },
+        "durationSeconds": { "type": "integer" },
+        "recordedAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()." }
+      },
+      "required": ["articleId", "userId", "durationSeconds", "createdAt"]
+    },
+    "UserStreak": {
+      "title": "UserStreak",
+      "description": "Daily active APK usage streak tracker keyed by user UID.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "userName": { "type": "string" },
+        "userEmail": { "type": "string" },
+        "role": { "type": "string" },
+        "currentStreakDays": { "type": "integer" },
+        "longestStreakDays": { "type": "integer" },
+        "totalActiveDays": { "type": "integer" },
+        "todayReadStoriesCount": { "type": "integer" },
+        "lastActiveDate": { "type": "string" },
+        "activeDates": { "type": "array" },
+        "lastActiveMillis": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "currentStreakDays", "longestStreakDays", "totalActiveDays", "lastActiveDate", "updatedAt"]
     },
     "AppConfig": {
-      "collection": "app_config",
-      "fields": {
-        "appName": "string",
-        "tagline": "string",
-        "aboutText": "string",
-        "helpContactEmail": "string",
-        "helpContactPhone": "string",
-        "helplineAddress": "string",
-        "appVersion": "string"
-      }
+      "title": "AppConfig",
+      "description": "Global application branding, suspension killswitch, update broadcast, and Terms & Conditions settings.",
+      "type": "object",
+      "properties": {
+        "appName": { "type": "string" },
+        "tagline": { "type": "string" },
+        "aboutText": { "type": "string" },
+        "helpContactEmail": { "type": "string" },
+        "helpContactPhone": { "type": "string" },
+        "helplineAddress": { "type": "string" },
+        "appVersion": { "type": "string" },
+        "secretPin": { "type": "string" },
+        "customLogoUrl": { "type": "string" },
+        "defaultFontFamily": { "type": "string" },
+        "scrollingMarqueeText": { "type": "string" },
+        "latestVersion": { "type": "string" },
+        "updateTitle": { "type": "string" },
+        "updateNotes": { "type": "string" },
+        "updateApkUrl": { "type": "string" },
+        "isUpdateForce": { "type": "boolean" },
+        "updateBroadcastActive": { "type": "boolean" },
+        "isAppSuspended": { "type": "boolean" },
+        "suspensionMessage": { "type": "string" },
+        "termsAndConditionsNote": { "type": "string" },
+        "updatedAtMillis": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()." }
+      },
+      "required": ["appName", "isAppSuspended", "termsAndConditionsNote"]
+    }
+  },
+  "firestore": {
+    "/news_articles/{articleId}": {
+      "schema": { "$ref": "#/entities/NewsArticle" },
+      "description": "Published news stories readable by signed-in users and writable by verified active reporters/admins."
+    },
+    "/deleted_article_ids/{docId}": {
+      "schema": { "$ref": "#/entities/DeletedArticleRecord" },
+      "description": "Tombstone IDs for permanently removed articles."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User and reporter profiles keyed by Firebase Auth UID or invite_<email_slug>."
+    },
+    "/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/ArticleComment" },
+      "description": "User comments on news stories."
+    },
+    "/watch_time_logs/{logId}": {
+      "schema": { "$ref": "#/entities/WatchTimeEntry" },
+      "description": "Private watch-time activity logs readable by owner or SuperAdmin."
+    },
+    "/user_streaks/{streakId}": {
+      "schema": { "$ref": "#/entities/UserStreak" },
+      "description": "User daily active streak records keyed by UID, readable by owner or SuperAdmin."
+    },
+    "/app_config/{configId}": {
+      "schema": { "$ref": "#/entities/AppConfig" },
+      "description": "Global CityVoice configuration including killswitch and admin-editable Terms & Conditions."
     }
   }
 }

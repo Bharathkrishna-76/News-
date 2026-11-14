@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
@@ -92,6 +93,8 @@ fun PublicFeedScreen(
     val allComments by viewModel.allComments.collectAsState()
     val currentUserStreak by viewModel.currentUserStreak.collectAsState()
     val streakBanner by viewModel.streakMilestoneBanner.collectAsState()
+    val inAppNotifications by viewModel.inAppNotifications.collectAsState()
+    val unreadNotificationCount by viewModel.unreadNotificationCount.collectAsState()
     val currentUser = Firebase.auth.currentUser
     
     val credentialManager = remember { androidx.credentials.CredentialManager.create(context) }
@@ -99,11 +102,32 @@ fun PublicFeedScreen(
     var isSigningInGoogle by remember { mutableStateOf(false) }
     var showProfileEditDialog by remember { mutableStateOf(false) }
     var showStreakDialog by remember { mutableStateOf(false) }
+    var showNotificationsDialog by remember { mutableStateOf(false) }
 
     if (showStreakDialog) {
         UserStreakDetailsDialog(
             streak = currentUserStreak,
             onDismiss = { showStreakDialog = false }
+        )
+    }
+
+    if (showNotificationsDialog) {
+        NotificationsCenterDialog(
+            notifications = inAppNotifications,
+            unreadCount = unreadNotificationCount,
+            onOpenNotification = { notif ->
+                viewModel.markNotificationRead(notif.articleId)
+                showNotificationsDialog = false
+                val target = viewModel.findArticleById(notif.articleId)
+                if (target != null) {
+                    onArticleClick(target)
+                } else {
+                    android.widget.Toast.makeText(context, "Story is no longer available.", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            },
+            onMarkAllRead = { viewModel.markAllNotificationsRead() },
+            onClearAll = { viewModel.clearAllNotifications() },
+            onDismiss = { showNotificationsDialog = false }
         )
     }
 
@@ -137,6 +161,9 @@ fun PublicFeedScreen(
     var showSecretPinDialog by remember { mutableStateOf(false) }
     var dismissedUpdateSession by remember { mutableStateOf(false) }
     var showAppUpdateModal by remember { mutableStateOf(false) }
+    val hasAcceptedTerms by viewModel.hasAcceptedTerms.collectAsState()
+    var termsChecked by remember(hasAcceptedTerms) { mutableStateOf(hasAcceptedTerms) }
+    var showFullTermsPreview by remember { mutableStateOf(!hasAcceptedTerms) }
     var showStartupSignInDialog by remember { mutableStateOf(Firebase.auth.currentUser == null) }
 
     LaunchedEffect(Firebase.auth.currentUser) {
@@ -144,6 +171,9 @@ fun PublicFeedScreen(
     }
 
     if (showStartupSignInDialog) {
+        val effectiveTerms = appConfig.termsAndConditionsNote.ifBlank {
+            com.example.model.AppConfig.DEFAULT_TERMS_AND_CONDITIONS
+        }
         AlertDialog(
             onDismissRequest = { /* mandatory */ },
             properties = androidx.compose.ui.window.DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
@@ -157,7 +187,21 @@ fun PublicFeedScreen(
                     ) {
                         Icon(Icons.Default.Lock, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
                     }
-                    Text("Google Sign-In Required", fontWeight = FontWeight.ExtraBold)
+                    Column {
+                        Text(
+                            text = if (!hasAcceptedTerms) "Welcome to ${appConfig.appName}" else "Google Sign-In Required",
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 18.sp
+                        )
+                        if (!hasAcceptedTerms) {
+                            Text(
+                                text = "Terms & Conditions • First-Time Login",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = PrimaryIndigo,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
                 }
             },
             text = {
@@ -167,14 +211,95 @@ fun PublicFeedScreen(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
-                        text = "Welcome to CityVoice. Please sign in with Google to access live news, discussions, and updates.",
+                        text = if (!hasAcceptedTerms) {
+                            "Before signing in with Google for the first time, please review and accept our Terms & Conditions."
+                        } else {
+                            "Please sign in with Google to access live news, discussions, and updates."
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
                     )
+
+                    if (!hasAcceptedTerms || showFullTermsPreview) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Description,
+                                        contentDescription = null,
+                                        tint = PrimaryIndigo,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "Terms & Conditions",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = PrimaryIndigo
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 100.dp, max = 180.dp)
+                                        .verticalScroll(rememberScrollState())
+                                ) {
+                                    Text(
+                                        text = effectiveTerms,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+                                        lineHeight = 18.sp,
+                                        modifier = Modifier.testTag("terms_conditions_note_text")
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (!hasAcceptedTerms) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { termsChecked = !termsChecked }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = termsChecked,
+                                onCheckedChange = { termsChecked = it },
+                                modifier = Modifier.testTag("terms_accept_checkbox")
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "I have read and agree to the ${appConfig.appName} Terms & Conditions.",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    } else {
+                        TextButton(
+                            onClick = { showFullTermsPreview = !showFullTermsPreview },
+                            modifier = Modifier.align(Alignment.Start)
+                        ) {
+                            Text(
+                                text = if (showFullTermsPreview) "Hide Terms & Conditions" else "View Terms & Conditions",
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+
                     if (isSigningInGoogle) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        CircularProgressIndicator(modifier = Modifier.size(36.dp), color = PrimaryIndigo)
                         Spacer(modifier = Modifier.height(4.dp))
+                        CircularProgressIndicator(modifier = Modifier.size(36.dp), color = PrimaryIndigo)
                         Text("Signing in with Google...", style = MaterialTheme.typography.bodySmall, color = PrimaryIndigo)
                     }
                 }
@@ -182,6 +307,7 @@ fun PublicFeedScreen(
             confirmButton = {
                 Button(
                     onClick = {
+                        viewModel.acceptTermsAndConditions()
                         isSigningInGoogle = true
                         com.example.util.GoogleSignInHelper.signIn(
                             context = context,
@@ -208,11 +334,15 @@ fun PublicFeedScreen(
                         .testTag("startup_google_signin_button"),
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = PrimaryIndigo),
-                    enabled = !isSigningInGoogle
+                    enabled = !isSigningInGoogle && termsChecked
                 ) {
                     Icon(Icons.Default.Login, contentDescription = null, modifier = Modifier.size(20.dp))
                     Spacer(modifier = Modifier.width(10.dp))
-                    Text("Sign in with Google", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Text(
+                        text = if (termsChecked) "Accept & Sign in with Google" else "Accept Terms to Sign In",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp
+                    )
                 }
             }
         )
@@ -401,24 +531,25 @@ fun PublicFeedScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .statusBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
                 ) {
-                    // Google News & Dailyhunt Top Branding Row
+                    val user = Firebase.auth.currentUser
+                    val userEmail = user?.email?.trim()?.lowercase().orEmpty()
+                    val isSuperAdmin = userEmail == "echo.cloud76@gmail.com"
+                    val isStaff = isSuperAdmin || (currentUserProfile != null && (currentUserProfile!!.isAdmin || currentUserProfile!!.isReporter))
+
+                    // Row 1: Brand Logo + Name (flexible weight) & Right Action Buttons (protected fixed widths)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // Brand Logo - only staff can trigger portal gateway
-                        val user = Firebase.auth.currentUser
-                        val userEmail = user?.email?.trim()?.lowercase().orEmpty()
-                        val isSuperAdmin = userEmail == "echo.cloud76@gmail.com"
-                        val isStaff = isSuperAdmin || (currentUserProfile != null && (currentUserProfile!!.isAdmin || currentUserProfile!!.isReporter))
-
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(16.dp))
+                                .weight(1f)
+                                .padding(end = 8.dp)
+                                .clip(RoundedCornerShape(14.dp))
                                 .then(
                                     if (isStaff) {
                                         Modifier.clickable { onNavigateToAdmin() }
@@ -430,7 +561,7 @@ fun PublicFeedScreen(
                                 .testTag("app_branding_logo")
                         ) {
                             Surface(
-                                modifier = Modifier.size(38.dp),
+                                modifier = Modifier.requiredSize(38.dp),
                                 shape = RoundedCornerShape(12.dp),
                                 color = PrimaryIndigo,
                                 shadowElevation = 3.dp
@@ -454,15 +585,18 @@ fun PublicFeedScreen(
                                 }
                             }
 
-                            Spacer(modifier = Modifier.width(10.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
 
-                            Column {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(
                                         text = appConfig.appName,
                                         style = MaterialTheme.typography.titleLarge,
                                         fontWeight = FontWeight.ExtraBold,
-                                        letterSpacing = (-0.5).sp
+                                        letterSpacing = (-0.5).sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Box(
@@ -472,127 +606,79 @@ fun PublicFeedScreen(
                                             .clip(CircleShape)
                                             .background(LiveBroadcastRed)
                                     )
-                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Spacer(modifier = Modifier.width(3.dp))
                                     Text(
                                         text = "LIVE",
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = LiveBroadcastRed
+                                        color = LiveBroadcastRed,
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
-                                    if (isStaff) {
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Badge(containerColor = PrimaryIndigo.copy(alpha = 0.2f)) {
-                                            Text(
-                                                text = if (isSuperAdmin) "ADMIN" else "REPORTER",
-                                                color = PrimaryIndigo,
-                                                fontSize = 9.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                modifier = Modifier.padding(horizontal = 4.dp)
-                                            )
-                                        }
-                                    }
                                 }
                                 Text(
-                                    text = if (isStaff) "Tap logo for Studio Portal • $todayFormatted" else "$todayFormatted • Daily Edition",
+                                    text = if (isStaff) "Tap for Studio Portal" else "$todayFormatted • Daily Edition",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (isStaff) PrimaryIndigo else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    fontWeight = if (isStaff) FontWeight.SemiBold else FontWeight.Normal
+                                    fontWeight = if (isStaff) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
 
-                        // Right actions: Weather Capsule & Settings
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            // Google News Weather Widget Pill (ANIMATED)
-                            val weatherRotation by infiniteTransition.animateFloat(
-                                initialValue = 0f,
-                                targetValue = 15f,
-                                animationSpec = infiniteRepeatable(
-                                    animation = tween(2000, easing = androidx.compose.animation.core.LinearEasing),
-                                    repeatMode = RepeatMode.Reverse
-                                ),
-                                label = "weather_rotate"
-                            )
-
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                                border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)),
-                                modifier = Modifier.clickable { viewModel.fetchDeviceLocation(context) }
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.LocationOn,
-                                        contentDescription = "Location",
-                                        tint = SecondaryTeal,
-                                        modifier = Modifier.size(13.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(3.dp))
-                                    Text(
-                                        text = userLocationName,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = weatherIcon,
-                                        fontSize = 14.sp,
-                                        modifier = Modifier.graphicsLayer { rotationZ = weatherRotation }
-                                    )
-                                    Spacer(modifier = Modifier.width(3.dp))
-                                    Text(
-                                        text = userTemperature,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.scale(pulseScale)
-                                    )
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.width(6.dp))
-
+                        // Protected Right Actions: Streak Pill + Notifications Bell + Settings
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             UserStreakPill(
                                 streak = currentUserStreak,
                                 onClick = { showStreakDialog = true }
                             )
 
-                            Spacer(modifier = Modifier.width(6.dp))
-
-                            // Profile Button
                             FilledTonalIconButton(
-                                onClick = { activeNavTab = FeedNavigationTab.PROFILE },
+                                onClick = { showNotificationsDialog = true },
                                 modifier = Modifier
-                                    .size(38.dp)
-                                    .testTag("profile_top_button"),
+                                    .requiredSize(40.dp)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("notifications_bell_button"),
                                 shape = RoundedCornerShape(12.dp),
                                 colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                    containerColor = if (activeNavTab == FeedNavigationTab.PROFILE) PrimaryIndigo.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                                    containerColor = if (unreadNotificationCount > 0) PrimaryIndigo.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
                                 )
                             ) {
-                                Icon(
-                                    imageVector = if (activeNavTab == FeedNavigationTab.PROFILE) Icons.Filled.AccountCircle else Icons.Outlined.AccountCircle,
-                                    contentDescription = "User Profile",
-                                    tint = if (activeNavTab == FeedNavigationTab.PROFILE) PrimaryIndigo else MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(20.dp)
-                                )
+                                BadgedBox(
+                                    badge = {
+                                        if (unreadNotificationCount > 0) {
+                                            Badge(containerColor = LiveBroadcastRed) {
+                                                Text(
+                                                    text = if (unreadNotificationCount > 9) "9+" else "$unreadNotificationCount",
+                                                    fontSize = 9.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                        }
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = if (unreadNotificationCount > 0) Icons.Filled.NotificationsActive else Icons.Outlined.Notifications,
+                                        contentDescription = "News Notifications",
+                                        tint = if (unreadNotificationCount > 0) PrimaryIndigo else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
                             }
 
-                            Spacer(modifier = Modifier.width(6.dp))
-
-                            // Settings Button
                             FilledTonalIconButton(
                                 onClick = { showSettingsDialog = true },
                                 modifier = Modifier
-                                    .size(38.dp)
+                                    .requiredSize(40.dp)
+                                    .minimumInteractiveComponentSize()
                                     .testTag("settings_button"),
                                 shape = RoundedCornerShape(12.dp),
                                 colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
                                 )
                             ) {
                                 Icon(
@@ -600,6 +686,111 @@ fun PublicFeedScreen(
                                     contentDescription = "Settings",
                                     tint = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    // Row 2: Role/Edition Info & Animated Weather Capsule (plenty of horizontal space on all devices)
+                    val weatherRotation by infiniteTransition.animateFloat(
+                        initialValue = 0f,
+                        targetValue = 15f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(2000, easing = androidx.compose.animation.core.LinearEasing),
+                            repeatMode = RepeatMode.Reverse
+                        ),
+                        label = "weather_rotate"
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp)
+                        ) {
+                            if (isStaff) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = PrimaryIndigo.copy(alpha = 0.14f),
+                                    modifier = Modifier.clickable { onNavigateToAdmin() }
+                                ) {
+                                    Text(
+                                        text = if (isSuperAdmin) "ADMIN" else "REPORTER",
+                                        color = PrimaryIndigo,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = todayFormatted,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            } else {
+                                Text(
+                                    text = "Verified Local & Public News",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                            border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)),
+                            modifier = Modifier
+                                .clickable { viewModel.fetchDeviceLocation(context) }
+                                .testTag("weather_pill")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.LocationOn,
+                                    contentDescription = "Location",
+                                    tint = SecondaryTeal,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text(
+                                    text = userLocationName,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 110.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = weatherIcon,
+                                    fontSize = 13.sp,
+                                    modifier = Modifier.graphicsLayer { rotationZ = weatherRotation }
+                                )
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text(
+                                    text = userTemperature,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.scale(pulseScale)
                                 )
                             }
                         }
@@ -748,24 +939,28 @@ fun PublicFeedScreen(
                     userProfile = currentUserProfile,
                     currentUser = currentUser,
                     onSignInWithGoogle = {
-                        isSigningInGoogle = true
-                        com.example.util.GoogleSignInHelper.signIn(
-                            context = context,
-                            credentialManager = credentialManager,
-                            scope = scope,
-                            onSuccess = { user ->
-                                isSigningInGoogle = false
-                                viewModel.loadUserProfile(user)
-                                android.widget.Toast.makeText(context, "✅ Successfully Done! Signed in as ${user.displayName ?: user.email}.", android.widget.Toast.LENGTH_SHORT).show()
-                            },
-                            onError = { err ->
-                                isSigningInGoogle = false
-                                android.widget.Toast.makeText(context, err, android.widget.Toast.LENGTH_LONG).show()
-                            },
-                            onCancelled = {
-                                isSigningInGoogle = false
-                            }
-                        )
+                        if (!hasAcceptedTerms) {
+                            showStartupSignInDialog = true
+                        } else {
+                            isSigningInGoogle = true
+                            com.example.util.GoogleSignInHelper.signIn(
+                                context = context,
+                                credentialManager = credentialManager,
+                                scope = scope,
+                                onSuccess = { user ->
+                                    isSigningInGoogle = false
+                                    viewModel.loadUserProfile(user)
+                                    android.widget.Toast.makeText(context, "✅ Successfully Done! Signed in as ${user.displayName ?: user.email}.", android.widget.Toast.LENGTH_SHORT).show()
+                                },
+                                onError = { err ->
+                                    isSigningInGoogle = false
+                                    android.widget.Toast.makeText(context, err, android.widget.Toast.LENGTH_LONG).show()
+                                },
+                                onCancelled = {
+                                    isSigningInGoogle = false
+                                }
+                            )
+                        }
                     },
                     onEditProfile = { showProfileEditDialog = true },
                     onOpenAdmin = onNavigateToAdmin,
@@ -1140,8 +1335,13 @@ fun PublicFeedScreen(
                                     isLiked = isLiked,
                                     onBookmarkClick = { viewModel.toggleBookmark(article.id) },
                                     onLikeClick = {
-                                        val nowLiked = viewModel.toggleLike(article.id, article.title)
-                                        android.widget.Toast.makeText(context, if (nowLiked) "❤️ Liked report" else "Like removed", android.widget.Toast.LENGTH_SHORT).show()
+                                        if (Firebase.auth.currentUser == null) {
+                                            android.widget.Toast.makeText(context, "Please sign in with Google to like reports.", android.widget.Toast.LENGTH_SHORT).show()
+                                            showStartupSignInDialog = true
+                                        } else {
+                                            val nowLiked = viewModel.toggleLike(article.id, article.title)
+                                            android.widget.Toast.makeText(context, if (nowLiked) "❤️ Liked report" else "Like removed", android.widget.Toast.LENGTH_SHORT).show()
+                                        }
                                     },
                                     onShareClick = { shareArticle(article) },
                                     onWatchVideo = { watchVideo(article) },
@@ -1156,8 +1356,13 @@ fun PublicFeedScreen(
                                     isLiked = isLiked,
                                     onBookmarkClick = { viewModel.toggleBookmark(article.id) },
                                     onLikeClick = {
-                                        val nowLiked = viewModel.toggleLike(article.id, article.title)
-                                        android.widget.Toast.makeText(context, if (nowLiked) "❤️ Liked report" else "Like removed", android.widget.Toast.LENGTH_SHORT).show()
+                                        if (Firebase.auth.currentUser == null) {
+                                            android.widget.Toast.makeText(context, "Please sign in with Google to like reports.", android.widget.Toast.LENGTH_SHORT).show()
+                                            showStartupSignInDialog = true
+                                        } else {
+                                            val nowLiked = viewModel.toggleLike(article.id, article.title)
+                                            android.widget.Toast.makeText(context, if (nowLiked) "❤️ Liked report" else "Like removed", android.widget.Toast.LENGTH_SHORT).show()
+                                        }
                                     },
                                     onShareClick = { shareArticle(article) },
                                     onClick = { onArticleClick(article) }

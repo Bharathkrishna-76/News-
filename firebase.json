@@ -1,20 +1,22 @@
 {
-  "firestore": {
-    "rules": "firestore.rules",
-    "databases": [
-      {
-        "databaseId": "(default)",
-        "rules": "firestore.rules"
-      },
-      {
-        "databaseId": "ai-studio-android-cbd4c337-b738-42d2-aa2e-ee2ac467e95b",
-        "rules": "firestore.rules"
-      },
-      {
-        "databaseId": "ai-studio-android-news-f1c9bb78-0604-4e1c-ad59-235c488c6ee3",
-        "rules": "firestore.rules"
-      }
-    ]
+  "firestore": [
+    {
+      "database": "ai-studio-android-cbd4c337-b738-42d2-aa2e-ee2ac467e95b",
+      "rules": "firestore.rules"
+    }
+  ],
+  "emulators": {
+    "firestore": {
+      "host": "127.0.0.1",
+      "port": 8085
+    },
+    "auth": {
+      "host": "127.0.0.1",
+      "port": 9099
+    },
+    "ui": {
+      "enabled": false
+    }
   },
   "hosting": {
     "public": ".",
@@ -36,4 +38,3 @@
     ]
   }
 }
-

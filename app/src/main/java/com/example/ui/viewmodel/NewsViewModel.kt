@@ -27,6 +27,15 @@ import java.util.Locale
 class NewsViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = NewsRepository(application)
     private var reportersJob: Job? = null
+    private var cloudObserversJob: Job? = null
+    private val authStateListener = com.google.firebase.auth.FirebaseAuth.AuthStateListener { firebaseAuth ->
+        val user = firebaseAuth.currentUser
+        if (user != null) {
+            startCloudObservers(user)
+        } else {
+            stopCloudObservers()
+        }
+    }
 
     private val _deletedArticleIds = MutableStateFlow<Set<String>>(repository.getLocalDeletedArticleIds())
     val deletedArticleIds: StateFlow<Set<String>> = _deletedArticleIds
@@ -74,9 +83,7 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun getCurrentLikeUserKey(): String {
         val u = Firebase.auth.currentUser
-        return u?.uid?.takeIf { it.isNotBlank() }
-            ?: u?.email?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
-            ?: "device_reader"
+        return u?.uid?.takeIf { it.isNotBlank() } ?: "device_reader"
     }
 
     private val _bookmarkedIds = MutableStateFlow<Set<String>>(emptySet())
@@ -127,6 +134,112 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
     private val _streakMilestoneBanner = MutableStateFlow<String?>(null)
     val streakMilestoneBanner: StateFlow<String?> = _streakMilestoneBanner
 
+    private val _hasAcceptedTerms = MutableStateFlow(repository.hasAcceptedTerms())
+    val hasAcceptedTerms: StateFlow<Boolean> = _hasAcceptedTerms
+
+    private val _inAppNotifications = MutableStateFlow<List<com.example.model.InAppNewsNotification>>(emptyList())
+    val inAppNotifications: StateFlow<List<com.example.model.InAppNewsNotification>> = _inAppNotifications
+
+    private val _activeInAppNotification = MutableStateFlow<com.example.model.InAppNewsNotification?>(null)
+    val activeInAppNotification: StateFlow<com.example.model.InAppNewsNotification?> = _activeInAppNotification
+
+    private val _unreadNotificationCount = MutableStateFlow(0)
+    val unreadNotificationCount: StateFlow<Int> = _unreadNotificationCount
+
+    private val locallyPublishedIdsThisSession = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private var hasReceivedLiveArticleSnapshot = false
+
+    private fun currentNotifUserKey(): String =
+        Firebase.auth.currentUser?.uid?.takeIf { it.isNotBlank() } ?: "device_reader"
+
+    private fun refreshNotificationStatesFromHistory(userKey: String, history: List<com.example.model.InAppNewsNotification>) {
+        _inAppNotifications.value = history
+        _unreadNotificationCount.value = history.count { !it.isRead }
+    }
+
+    private fun processIncomingArticlesForNotifications(articles: List<com.example.model.NewsArticle>) {
+        val userKey = currentNotifUserKey()
+        val existingHistory = if (_inAppNotifications.value.isNotEmpty()) {
+            _inAppNotifications.value
+        } else {
+            repository.getNotificationHistory(userKey)
+        }
+        val delta = com.example.model.NewsNotificationTracker.processIncomingArticles(
+            articles = articles,
+            deletedIds = _deletedArticleIds.value,
+            existingKnownIds = repository.getKnownNotificationArticleIds(userKey),
+            existingHistory = existingHistory,
+            baselineMillis = repository.getNotificationBaselineMillis(userKey),
+            hasReceivedLiveSnapshot = hasReceivedLiveArticleSnapshot,
+            locallyPublishedIds = locallyPublishedIdsThisSession
+        )
+        hasReceivedLiveArticleSnapshot = true
+
+        repository.saveNotificationState(
+            userKey = userKey,
+            baselineMillis = delta.updatedBaselineMillis,
+            knownIds = delta.updatedKnownIds,
+            history = delta.updatedHistory
+        )
+        refreshNotificationStatesFromHistory(userKey, delta.updatedHistory)
+
+        val newestAlert = delta.newlyTriggered.firstOrNull()
+        if (newestAlert != null) {
+            _activeInAppNotification.value = newestAlert
+            try {
+                val label = if (newestAlert.isBreaking) "🚨 BREAKING: ${newestAlert.title}" else "📰 New Report: ${newestAlert.title}"
+                val body = "By ${newestAlert.authorName} • ${newestAlert.summary.ifBlank { "Tap to read on CityVoice" }}"
+                com.example.util.AppNotificationHelper.showNewsNotification(
+                    context = getApplication(),
+                    title = label,
+                    message = body,
+                    articleId = newestAlert.articleId
+                )
+            } catch (_: Exception) {}
+        }
+    }
+
+    fun dismissActiveInAppNotification() {
+        _activeInAppNotification.value = null
+    }
+
+    fun markNotificationRead(articleId: String) {
+        val userKey = currentNotifUserKey()
+        val updated = _inAppNotifications.value.map {
+            if (it.articleId == articleId) it.copy(isRead = true) else it
+        }
+        if (_activeInAppNotification.value?.articleId == articleId) {
+            _activeInAppNotification.value = null
+        }
+        repository.saveNotificationHistoryOnly(userKey, updated)
+        refreshNotificationStatesFromHistory(userKey, updated)
+    }
+
+    fun markAllNotificationsRead() {
+        val userKey = currentNotifUserKey()
+        val updated = _inAppNotifications.value.map { it.copy(isRead = true) }
+        _activeInAppNotification.value = null
+        repository.saveNotificationHistoryOnly(userKey, updated)
+        refreshNotificationStatesFromHistory(userKey, updated)
+    }
+
+    fun clearAllNotifications() {
+        val userKey = currentNotifUserKey()
+        _activeInAppNotification.value = null
+        repository.saveNotificationHistoryOnly(userKey, emptyList())
+        refreshNotificationStatesFromHistory(userKey, emptyList())
+    }
+
+    fun findArticleById(articleId: String): NewsArticle? {
+        if (articleId.isBlank()) return null
+        return _articles.value.find { it.id == articleId }
+    }
+
+    fun acceptTermsAndConditions() {
+        repository.setTermsAccepted(true)
+        _hasAcceptedTerms.value = true
+    }
+
     // Theme mode: "SYSTEM", "DARK", "LIGHT"
     private val _themeMode = MutableStateFlow("SYSTEM")
     val themeMode: StateFlow<String> = _themeMode
@@ -145,44 +258,68 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
     private var locationListener: android.location.LocationListener? = null
 
     init {
-        // Non-blocking background initial seed check
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                repository.seedInitialDataIfNeeded()
-            } catch (e: Exception) {
-                // Ignore seeding errors
+        val initialHistory = repository.getNotificationHistory(currentNotifUserKey())
+        refreshNotificationStatesFromHistory(currentNotifUserKey(), initialHistory)
+        Firebase.auth.addAuthStateListener(authStateListener)
+        val initialUser = Firebase.auth.currentUser
+        if (initialUser != null) {
+            startCloudObservers(initialUser)
+        } else {
+            recordDailyActivity(incrementStoryRead = false)
+        }
+    }
+
+    private fun stopCloudObservers() {
+        cloudObserversJob?.cancel()
+        cloudObserversJob = null
+        reportersJob?.cancel()
+        reportersJob = null
+        hasReceivedLiveArticleSnapshot = false
+        _activeInAppNotification.value = null
+        _reportersList.value = emptyList()
+        _watchTimeLogs.value = emptyList()
+        _allUserStreaks.value = emptyList()
+        _allComments.value = emptyList()
+        latestFirestoreArticles = emptyList()
+        rebuildArticlesList()
+    }
+
+    private fun startCloudObservers(user: FirebaseUser) {
+        cloudObserversJob?.cancel()
+        hasReceivedLiveArticleSnapshot = false
+        val persistedHistory = repository.getNotificationHistory(user.uid)
+        refreshNotificationStatesFromHistory(user.uid, persistedHistory)
+        cloudObserversJob = viewModelScope.launch {
+            launch(Dispatchers.IO) {
+                try {
+                    repository.seedInitialDataIfNeeded()
+                } catch (_: Exception) {}
             }
-        }
 
-        // 1. Observe Deleted Article IDs across all devices
-        viewModelScope.launch {
-            repository.observeDeletedArticleIds()
-                .collect { deletedSet ->
-                    _deletedArticleIds.value = deletedSet
-                    rebuildArticlesList()
-                }
-        }
+            launch {
+                repository.observeDeletedArticleIds()
+                    .collect { deletedSet ->
+                        _deletedArticleIds.value = deletedSet
+                        rebuildArticlesList()
+                    }
+            }
 
-        // 2. Observe Articles from Firestore in parallel without blocking UI
-        viewModelScope.launch {
-            repository.observeArticles()
-                .catch { e ->
-                    Log.w("NewsViewModel", "Firestore observe offline or error: ${e.message}")
-                    _isLoading.value = false
-                    rebuildArticlesList()
-                }
-                .collect { list ->
-                    latestFirestoreArticles = list
-                    rebuildArticlesList()
-                }
-        }
+            launch {
+                repository.observeArticles()
+                    .catch { e ->
+                        Log.w("NewsViewModel", "Firestore observe offline or error: ${e.message}")
+                        _isLoading.value = false
+                        rebuildArticlesList()
+                    }
+                    .collect { list ->
+                        latestFirestoreArticles = list
+                        rebuildArticlesList()
+                        processIncomingArticlesForNotifications(list)
+                    }
+            }
 
-        // Fallback one-shot fetch on startup in case snapshot cache is stale
-        refreshArticles()
+            refreshArticles()
 
-        viewModelScope.launch {
-
-            // 3. Observe App Config across all mobile devices
             launch {
                 var prevSuspended: Boolean? = null
                 repository.observeAppConfig()
@@ -191,7 +328,6 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
                         _appConfig.value = config
                         prevSuspended = config.isAppSuspended
 
-                        // Notify device if status transitioned to suspended or active
                         if (wasSuspended != null && !wasSuspended && config.isAppSuspended) {
                             com.example.util.AppNotificationHelper.showSuspensionNotification(
                                 getApplication(),
@@ -208,10 +344,6 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
                     }
             }
 
-            // Observe Reporters list
-            refreshReporters()
-
-            // Observe All Comments for Feedback tab
             launch {
                 repository.observeComments()
                     .collect { list ->
@@ -219,7 +351,6 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
                     }
             }
 
-            // Observe Real Watch Time Analytics Logs
             launch {
                 repository.observeWatchTimeLogs()
                     .collect { logs ->
@@ -229,7 +360,6 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
 
             refreshWatchTimeLogs()
 
-            // Observe All User Active Streaks for Admin Dashboard
             launch {
                 repository.observeAllUserStreaks()
                     .collect { streaks ->
@@ -246,12 +376,7 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             refreshUserStreaks()
-            recordDailyActivity(incrementStoryRead = false)
-
-            // Check current auth user on start
-            Firebase.auth.currentUser?.let { user ->
-                loadUserProfile(user)
-            }
+            loadUserProfile(user)
         }
     }
 
@@ -506,6 +631,7 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
                 updatedAt = nowTimestamp
             )
             // Keep in pending buffer and prepend to local state immediately
+            locallyPublishedIdsThisSession.add(articleWithId.id)
             pendingLocalArticles[articleWithId.id] = articleWithId
             latestFirestoreArticles = (listOf(articleWithId) + latestFirestoreArticles).distinctBy { it.id }
             rebuildArticlesList()
@@ -515,9 +641,10 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
                 refreshArticles()
                 try {
                     com.example.util.AppNotificationHelper.showNewsNotification(
-                        getApplication(),
-                        "📰 News Published: ${articleWithId.title}",
-                        articleWithId.summary.ifBlank { articleWithId.content.take(120) }
+                        context = getApplication(),
+                        title = "📰 News Published: ${articleWithId.title}",
+                        message = articleWithId.summary.ifBlank { articleWithId.content.take(120) },
+                        articleId = articleWithId.id
                     )
                 } catch (_: Exception) {}
                 onSuccess()
@@ -532,7 +659,8 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateArticle(article: NewsArticle, onSuccess: () -> Unit, onError: (String) -> Unit) {
         viewModelScope.launch {
-            val currentList = _articles.value.toMutableList()
+            val previousArticles = _articles.value
+            val currentList = previousArticles.toMutableList()
             val index = currentList.indexOfFirst { it.id == article.id }
             if (index != -1) {
                 currentList[index] = article
@@ -540,17 +668,20 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
             }
             try {
                 repository.updateArticle(article)
+                refreshArticles()
                 onSuccess()
             } catch (e: Exception) {
-                Log.w("NewsViewModel", "Remote update notice: ${e.message}; local state updated")
-                onSuccess()
+                Log.e("NewsViewModel", "Remote update failed: ${e.message}", e)
+                _articles.value = previousArticles
+                onError(e.localizedMessage ?: "Failed to update news report. Check network/authorization.")
             }
         }
     }
 
     fun deleteArticle(articleId: String, onSuccess: () -> Unit, onError: (String) -> Unit) {
         viewModelScope.launch {
-            val updated = _deletedArticleIds.value.toMutableSet()
+            val previousDeleted = _deletedArticleIds.value
+            val updated = previousDeleted.toMutableSet()
             updated.add(articleId)
             _deletedArticleIds.value = updated
 
@@ -563,9 +694,10 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
                 rebuildArticlesList()
                 onSuccess()
             } catch (e: Exception) {
-                Log.w("NewsViewModel", "Remote delete notice: ${e.message}; local state updated")
+                Log.e("NewsViewModel", "Remote delete failed: ${e.message}", e)
+                _deletedArticleIds.value = previousDeleted
                 rebuildArticlesList()
-                onSuccess()
+                onError(e.localizedMessage ?: "Failed to delete news report. Check authorization.")
             }
         }
     }
@@ -927,6 +1059,11 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         super.onCleared()
+        try {
+            Firebase.auth.removeAuthStateListener(authStateListener)
+        } catch (_: Exception) {}
+        cloudObserversJob?.cancel()
+        reportersJob?.cancel()
         cleanupLocationListener()
     }
 

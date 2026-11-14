@@ -46,7 +46,8 @@ fun UserStreakPill(
             color = if (activeToday) FlameCoral.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
         ),
         modifier = modifier
-            .heightIn(min = 38.dp)
+            .requiredHeightIn(min = 38.dp)
+            .wrapContentWidth()
             .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
             .testTag("user_streak_pill")
@@ -66,6 +67,8 @@ fun UserStreakPill(
                 text = "${days}d",
                 fontSize = 12.sp,
                 fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+                softWrap = false,
                 color = if (activeToday) FlameCoral else MaterialTheme.colorScheme.onSurface
             )
         }

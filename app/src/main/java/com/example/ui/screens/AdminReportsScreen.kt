@@ -76,6 +76,7 @@ fun AdminReportsScreen(
     val isAdmin = currentUser?.email.equals("echo.cloud76@gmail.com", ignoreCase = true)
     val isDeactivated = currentUserProfile != null && !currentUserProfile!!.isActive && !isAdmin
     val isExpired = currentUserProfile != null && currentUserProfile!!.isLicenseExpired && !isAdmin
+    val isUnauthorizedReader = currentUserProfile != null && currentUserProfile!!.isReader && !isAdmin
 
     var selectedAdminTab by remember { mutableIntStateOf(0) } // 0: Reports, 1: Reporters, 2: Comments, 3: App Branding
     var showAddDialog by remember { mutableStateOf(false) }
@@ -233,7 +234,7 @@ fun AdminReportsScreen(
             )
         },
         floatingActionButton = {
-            if (!isDeactivated && !isExpired && selectedAdminTab == 0) {
+            if (!isDeactivated && !isExpired && !isUnauthorizedReader && selectedAdminTab == 0) {
                 ExtendedFloatingActionButton(
                     onClick = { showAddDialog = true },
                     containerColor = PrimaryIndigo,
@@ -300,7 +301,7 @@ fun AdminReportsScreen(
                         }
                     }
                 }
-                isDeactivated || (currentUserProfile == null && !isAdmin) -> {
+                isDeactivated || isUnauthorizedReader -> {
                     // Blocked reporter view
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Card(
@@ -715,9 +716,6 @@ fun AdminReportsScreen(
                         showPublishSuccessDialog = true
                         snackbarMessage = "✅ Successfully Done! Report published and live across all devices."
                         android.widget.Toast.makeText(context, "✅ Successfully Done! News published.", android.widget.Toast.LENGTH_SHORT).show()
-                        try {
-                            com.example.util.AppNotificationHelper.showNewsNotification(context, "News Published", "Your report '${newArticle.title}' is now live on ${appConfig.appName}.")
-                        } catch (_: Exception) {}
                     },
                     onError = { err ->
                         onDone()
@@ -811,13 +809,6 @@ fun AdminReportsScreen(
                 Button(
                     onClick = { 
                         showPublishSuccessDialog = false
-                        try {
-                            com.example.util.AppNotificationHelper.showNewsNotification(
-                                context,
-                                "📰 News Published Successfully",
-                                "Your story '$publishedArticleTitle' is now live on ${appConfig.appName}."
-                            )
-                        } catch (_: Exception) {}
                         android.widget.Toast.makeText(context, "✅ Successfully Posted! Notification sent to all devices.", android.widget.Toast.LENGTH_SHORT).show()
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen),
@@ -2387,6 +2378,7 @@ fun AdminAppConfigTab(
     var updateBroadcastActive by remember(appConfig.updateBroadcastActive) { mutableStateOf(appConfig.updateBroadcastActive) }
     var isAppSuspended by remember(appConfig.isAppSuspended) { mutableStateOf(appConfig.isAppSuspended) }
     var suspensionMessage by remember(appConfig.suspensionMessage) { mutableStateOf(appConfig.suspensionMessage) }
+    var termsAndConditionsNote by remember(appConfig.termsAndConditionsNote) { mutableStateOf(appConfig.termsAndConditionsNote) }
 
     var isUploadingLogo by remember { mutableStateOf(false) }
 
@@ -2422,12 +2414,17 @@ fun AdminAppConfigTab(
         updateBroadcastActive = appConfig.updateBroadcastActive
         isAppSuspended = appConfig.isAppSuspended
         suspensionMessage = appConfig.suspensionMessage
+        termsAndConditionsNote = appConfig.termsAndConditionsNote
     }
 
     val fontsList = listOf("Default", "Kannada", "Anek Kannada", "Noto Serif Kannada", "Hubballi", "Baloo", "Poppins", "Playfair", "Roboto Mono", "Serif", "Monospace", "Cursive")
 
-    fun triggerSave() {
-        val updated = appConfig.copy(
+    fun buildUpdatedConfig(
+        overrideSuspended: Boolean = isAppSuspended,
+        overrideForce: Boolean = isUpdateForce,
+        overrideBroadcast: Boolean = updateBroadcastActive
+    ): AppConfig {
+        return appConfig.copy(
             appName = appName,
             tagline = tagline,
             aboutText = aboutText,
@@ -2443,12 +2440,16 @@ fun AdminAppConfigTab(
             updateTitle = updateTitle,
             updateNotes = updateNotes,
             updateApkUrl = updateApkUrl,
-            isUpdateForce = isUpdateForce,
-            updateBroadcastActive = updateBroadcastActive,
-            isAppSuspended = isAppSuspended,
-            suspensionMessage = suspensionMessage
+            isUpdateForce = overrideForce,
+            updateBroadcastActive = overrideBroadcast,
+            isAppSuspended = overrideSuspended,
+            suspensionMessage = suspensionMessage,
+            termsAndConditionsNote = termsAndConditionsNote.ifBlank { AppConfig.DEFAULT_TERMS_AND_CONDITIONS }
         )
-        onSaveConfig(updated)
+    }
+
+    fun triggerSave() {
+        onSaveConfig(buildUpdatedConfig())
     }
 
     Column(
@@ -2698,6 +2699,69 @@ fun AdminAppConfigTab(
             shape = RoundedCornerShape(12.dp)
         )
 
+        // 📜 Admin Editable First-Time Login Terms & Conditions Note
+        Card(
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = SecondaryTeal.copy(alpha = 0.07f)),
+            border = BorderStroke(1.dp, SecondaryTeal.copy(alpha = 0.35f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Default.Description, contentDescription = null, tint = SecondaryTeal)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column {
+                            Text(
+                                text = "📜 Terms & Conditions Note",
+                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            Text(
+                                text = "Displayed to first-time users before Google Sign-In",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    TextButton(
+                        onClick = { termsAndConditionsNote = AppConfig.DEFAULT_TERMS_AND_CONDITIONS }
+                    ) {
+                        Text("Reset Default", fontSize = 11.sp)
+                    }
+                }
+
+                OutlinedTextField(
+                    value = termsAndConditionsNote,
+                    onValueChange = { termsAndConditionsNote = it },
+                    label = { Text("First-Time Login Terms & Conditions") },
+                    placeholder = { Text("Enter terms & conditions users must accept before Google Sign-In...") },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 140.dp, max = 220.dp)
+                        .testTag("admin_terms_note_input"),
+                    shape = RoundedCornerShape(12.dp)
+                )
+
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    Button(
+                        onClick = { triggerSave() },
+                        colors = ButtonDefaults.buttonColors(containerColor = SecondaryTeal),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.testTag("admin_save_terms_button")
+                    ) {
+                        Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Save Terms Note", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+
         Spacer(modifier = Modifier.height(14.dp))
 
         // 🚀 In-App Update & Broadcast Release Manager
@@ -2880,28 +2944,8 @@ fun AdminAppConfigTab(
                 ) {
                     Button(
                         onClick = {
-                            val updated = appConfig.copy(
-                                appName = appName,
-                                tagline = tagline,
-                                aboutText = aboutText,
-                                helpContactEmail = helpEmail,
-                                helpContactPhone = helpPhone,
-                                helplineAddress = helplineAddress,
-                                secretPin = secretPin,
-                                appVersion = appVersion,
-                                customLogoUrl = customLogoUrl,
-                                defaultFontFamily = defaultFontFamily,
-                                scrollingMarqueeText = scrollingMarqueeText,
-                                latestVersion = latestVersion,
-                                updateTitle = updateTitle,
-                                updateNotes = updateNotes,
-                                updateApkUrl = updateApkUrl,
-                                isUpdateForce = isUpdateForce,
-                                updateBroadcastActive = true,
-                                isAppSuspended = isAppSuspended,
-                                suspensionMessage = suspensionMessage
-                            )
-                            onSaveConfig(updated)
+                            updateBroadcastActive = true
+                            onSaveConfig(buildUpdatedConfig(overrideBroadcast = true))
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = PrimaryIndigo),
                         shape = RoundedCornerShape(12.dp),
@@ -2916,28 +2960,7 @@ fun AdminAppConfigTab(
                         OutlinedButton(
                             onClick = {
                                 updateBroadcastActive = false
-                                val updated = appConfig.copy(
-                                    appName = appName,
-                                    tagline = tagline,
-                                    aboutText = aboutText,
-                                    helpContactEmail = helpEmail,
-                                    helpContactPhone = helpPhone,
-                                    helplineAddress = helplineAddress,
-                                    secretPin = secretPin,
-                                    appVersion = appVersion,
-                                    customLogoUrl = customLogoUrl,
-                                    defaultFontFamily = defaultFontFamily,
-                                    scrollingMarqueeText = scrollingMarqueeText,
-                                    latestVersion = latestVersion,
-                                    updateTitle = updateTitle,
-                                    updateNotes = updateNotes,
-                                    updateApkUrl = updateApkUrl,
-                                    isUpdateForce = isUpdateForce,
-                                    updateBroadcastActive = false,
-                                    isAppSuspended = isAppSuspended,
-                                    suspensionMessage = suspensionMessage
-                                )
-                                onSaveConfig(updated)
+                                onSaveConfig(buildUpdatedConfig(overrideBroadcast = false))
                             },
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(1f)
@@ -2995,28 +3018,13 @@ fun AdminAppConfigTab(
                                 isUpdateForce = false
                                 updateBroadcastActive = false
                             }
-                            val updated = appConfig.copy(
-                                appName = appName,
-                                tagline = tagline,
-                                aboutText = aboutText,
-                                helpContactEmail = helpEmail,
-                                helpContactPhone = helpPhone,
-                                helplineAddress = helplineAddress,
-                                secretPin = secretPin,
-                                appVersion = appVersion,
-                                customLogoUrl = customLogoUrl,
-                                defaultFontFamily = defaultFontFamily,
-                                scrollingMarqueeText = scrollingMarqueeText,
-                                latestVersion = latestVersion,
-                                updateTitle = updateTitle,
-                                updateNotes = updateNotes,
-                                updateApkUrl = updateApkUrl,
-                                isUpdateForce = if (newValue) false else isUpdateForce,
-                                updateBroadcastActive = if (newValue) false else updateBroadcastActive,
-                                isAppSuspended = newValue,
-                                suspensionMessage = suspensionMessage
+                            onSaveConfig(
+                                buildUpdatedConfig(
+                                    overrideSuspended = newValue,
+                                    overrideForce = if (newValue) false else isUpdateForce,
+                                    overrideBroadcast = if (newValue) false else updateBroadcastActive
+                                )
                             )
-                            onSaveConfig(updated)
                         },
                         colors = SwitchDefaults.colors(checkedThumbColor = Color.Red, checkedTrackColor = Color.Red.copy(alpha = 0.3f))
                     )
@@ -3025,35 +3033,10 @@ fun AdminAppConfigTab(
                 if (isAppSuspended) {
                     OutlinedTextField(
                         value = suspensionMessage,
-                        onValueChange = { 
-                            suspensionMessage = it
-                            // Auto-update config on message change for consistency
-                            val updated = appConfig.copy(
-                                appName = appName,
-                                tagline = tagline,
-                                aboutText = aboutText,
-                                helpContactEmail = helpEmail,
-                                helpContactPhone = helpPhone,
-                                helplineAddress = helplineAddress,
-                                secretPin = secretPin,
-                                appVersion = appVersion,
-                                customLogoUrl = customLogoUrl,
-                                defaultFontFamily = defaultFontFamily,
-                                scrollingMarqueeText = scrollingMarqueeText,
-                                latestVersion = latestVersion,
-                                updateTitle = updateTitle,
-                                updateNotes = updateNotes,
-                                updateApkUrl = updateApkUrl,
-                                isUpdateForce = isUpdateForce,
-                                updateBroadcastActive = updateBroadcastActive,
-                                isAppSuspended = isAppSuspended,
-                                suspensionMessage = it
-                            )
-                            onSaveConfig(updated)
-                        },
+                        onValueChange = { suspensionMessage = it },
                         label = { Text("Maintenance / Suspension Announcement") },
                         placeholder = { Text("App is temporarily undergoing scheduled maintenance...") },
-                        modifier = Modifier.fillMaxWidth().height(80.dp),
+                        modifier = Modifier.fillMaxWidth().height(88.dp),
                         shape = RoundedCornerShape(12.dp)
                     )
                 }
@@ -3068,28 +3051,13 @@ fun AdminAppConfigTab(
                                 isUpdateForce = false
                                 updateBroadcastActive = false
                             }
-                            val updated = appConfig.copy(
-                                appName = appName,
-                                tagline = tagline,
-                                aboutText = aboutText,
-                                helpContactEmail = helpEmail,
-                                helpContactPhone = helpPhone,
-                                helplineAddress = helplineAddress,
-                                secretPin = secretPin,
-                                appVersion = appVersion,
-                                customLogoUrl = customLogoUrl,
-                                defaultFontFamily = defaultFontFamily,
-                                scrollingMarqueeText = scrollingMarqueeText,
-                                latestVersion = latestVersion,
-                                updateTitle = updateTitle,
-                                updateNotes = updateNotes,
-                                updateApkUrl = updateApkUrl,
-                                isUpdateForce = if (isAppSuspended) false else isUpdateForce,
-                                updateBroadcastActive = if (isAppSuspended) false else updateBroadcastActive,
-                                isAppSuspended = isAppSuspended,
-                                suspensionMessage = suspensionMessage
+                            onSaveConfig(
+                                buildUpdatedConfig(
+                                    overrideSuspended = isAppSuspended,
+                                    overrideForce = if (isAppSuspended) false else isUpdateForce,
+                                    overrideBroadcast = if (isAppSuspended) false else updateBroadcastActive
+                                )
                             )
-                            onSaveConfig(updated)
                         },
                         colors = ButtonDefaults.buttonColors(
                             containerColor = if (isAppSuspended) Color.Red else SuccessGreen
@@ -3115,30 +3083,7 @@ fun AdminAppConfigTab(
         Spacer(modifier = Modifier.height(10.dp))
 
         Button(
-            onClick = {
-                val updated = appConfig.copy(
-                    appName = appName,
-                    tagline = tagline,
-                    aboutText = aboutText,
-                    helpContactEmail = helpEmail,
-                    helpContactPhone = helpPhone,
-                    helplineAddress = helplineAddress,
-                    secretPin = secretPin,
-                    appVersion = appVersion,
-                    customLogoUrl = customLogoUrl,
-                    defaultFontFamily = defaultFontFamily,
-                    scrollingMarqueeText = scrollingMarqueeText,
-                    latestVersion = latestVersion,
-                    updateTitle = updateTitle,
-                    updateNotes = updateNotes,
-                    updateApkUrl = updateApkUrl,
-                    isUpdateForce = isUpdateForce,
-                    updateBroadcastActive = updateBroadcastActive,
-                    isAppSuspended = isAppSuspended,
-                    suspensionMessage = suspensionMessage
-                )
-                onSaveConfig(updated)
-            },
+            onClick = { triggerSave() },
             modifier = Modifier.fillMaxWidth().height(50.dp),
             shape = RoundedCornerShape(14.dp)
         ) {

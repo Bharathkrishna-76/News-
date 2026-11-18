@@ -1,12 +1,8 @@
 package com.example.ui.screens
 
-import android.app.Activity
 import android.content.Context
 import android.util.Log
 import androidx.credentials.CredentialManager
-import androidx.credentials.CustomCredential
-import androidx.credentials.GetCredentialRequest
-import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -32,14 +28,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.ui.viewmodel.NewsViewModel
-import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
-import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
-import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
-import com.google.firebase.auth.GoogleAuthProvider
-import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 
@@ -212,19 +202,18 @@ fun AdminAuthScreen(
                             viewModel.acceptTermsAndConditions()
                             isLoading = true
                             errorMessage = null
-                            performGoogleSignIn(
+                            com.example.util.GoogleSignInHelper.signIn(
                                 context = context,
                                 credentialManager = credentialManager,
                                 scope = coroutineScope,
-                                onAuthSuccess = {
-                                    val user = Firebase.auth.currentUser
-                                    val email = user?.email?.trim()?.lowercase() ?: ""
+                                onSuccess = { user ->
+                                    val email = user.email?.trim()?.lowercase() ?: ""
                                     val isAdmin = email == "echo.cloud76@gmail.com"
                                     
                                     coroutineScope.launch {
                                         if (isAdmin) {
                                             viewModel.loadUserProfile(user)
-                                            showLoginNotification(context, "Administrator Logged In", "Welcome SuperAdmin (${user?.email})")
+                                            showLoginNotification(context, "Administrator Logged In", "Welcome SuperAdmin (${user.email})")
                                             isLoading = false
                                             onAuthSuccess()
                                         } else {
@@ -233,7 +222,7 @@ fun AdminAuthScreen(
                                                 val app = FirebaseApp.getInstance()
                                                 val firestore = FirebaseFirestore.getInstance(app, dbId)
 
-                                                val uidDoc = firestore.collection("users").document(user?.uid ?: "").get().await()
+                                                val uidDoc = firestore.collection("users").document(user.uid).get().await()
                                                 val userRole = uidDoc.getString("role").orEmpty()
                                                 val isStaffInDoc = uidDoc.exists() && (userRole.equals("ADMIN", ignoreCase = true) || userRole.equals("REPORTER", ignoreCase = true))
 
@@ -246,7 +235,8 @@ fun AdminAuthScreen(
                                                     try { firestore.collection("users").whereEqualTo("email", email).get().await() } catch (_: Exception) { null }
                                                 } else null
 
-                                                val incomingIntentUri = (context as? Activity)?.intent?.data
+                                                val activity = with(com.example.util.GoogleSignInHelper) { context.findActivity() }
+                                                val incomingIntentUri = activity?.intent?.data
                                                 val hasInviteUrl = incomingIntentUri?.scheme == "cityvoice" &&
                                                         incomingIntentUri.host == "invite" &&
                                                         (incomingIntentUri.getQueryParameter("email")?.equals(email, ignoreCase = true) == true || incomingIntentUri.getQueryParameter("token")?.isNotBlank() == true)
@@ -260,29 +250,31 @@ fun AdminAuthScreen(
                                                 
                                                 if (isWhitelisted) {
                                                     viewModel.loadUserProfile(user)
-                                                    showLoginNotification(context, "Newsroom Access Granted", "Welcome ${user?.displayName ?: "Reporter"} (${email})")
+                                                    showLoginNotification(context, "Newsroom Access Granted", "Welcome ${user.displayName ?: "Reporter"} (${email})")
                                                     android.widget.Toast.makeText(context, "✅ Successfully Done! Logged in as ${if (isAdmin) "Administrator" else "Reporter"}.", android.widget.Toast.LENGTH_SHORT).show()
                                                     isLoading = false
                                                     onAuthSuccess()
                                                 } else {
-                                                    Firebase.auth.signOut()
+                                                    viewModel.detachObserversBeforeSignOut()
+                                                    com.example.util.GoogleSignInHelper.signOutAsync(credentialManager, coroutineScope)
                                                     isLoading = false
                                                     errorMessage = "🚫 Access Denied: Your Google account ($email) has not been invited by the Newsroom Administrator. Only official administrator invites can access the editorial desk. Contact echo.cloud76@gmail.com for access."
                                                 }
                                             } catch (e: Exception) {
                                                 Log.w("AdminAuth", "Auth check failed: ${e.message}")
-                                                Firebase.auth.signOut()
+                                                viewModel.detachObserversBeforeSignOut()
+                                                com.example.util.GoogleSignInHelper.signOutAsync(credentialManager, coroutineScope)
                                                 isLoading = false
                                                 errorMessage = "Security verification failed: ${e.localizedMessage ?: "Account not authorized"}"
                                             }
                                         }
                                     }
                                 },
-                                onAuthError = { err ->
+                                onError = { err ->
                                     isLoading = false
                                     errorMessage = err
                                 },
-                                onAuthCancelled = {
+                                onCancelled = {
                                     isLoading = false
                                 }
                             )
@@ -305,52 +297,6 @@ fun AdminAuthScreen(
         }
     }
 }
-
-fun performGoogleSignIn(
-    context: Context,
-    credentialManager: CredentialManager,
-    scope: CoroutineScope,
-    onAuthSuccess: () -> Unit,
-    onAuthError: (String) -> Unit,
-    onAuthCancelled: () -> Unit
-) {
-    val clientId = try {
-        context.getString(R.string.default_web_client_id).trim()
-    } catch (_: Exception) {
-        ""
-    }
-
-    if (clientId.isBlank()) {
-        onAuthError("Google Sign-In configuration missing: default_web_client_id not found")
-        return
-    }
-
-    val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
-    val request = GetCredentialRequest.Builder().addCredentialOption(signInOption).build()
-
-    scope.launch {
-        try {
-            val result = credentialManager.getCredential(context as Activity, request)
-            val credential = result.credential
-            if (credential is CustomCredential && credential.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
-                val googleIdToken = GoogleIdTokenCredential.createFrom(credential.data).idToken
-                val authCredential = GoogleAuthProvider.getCredential(googleIdToken, null)
-                Firebase.auth.signInWithCredential(authCredential).await()
-                onAuthSuccess()
-            } else {
-                onAuthError("Unexpected credential type received")
-            }
-        } catch (e: GetCredentialCancellationException) {
-            Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
-            onAuthCancelled()
-        } catch (e: Exception) {
-            Log.e("Auth", "Google Sign-In failed", e)
-            onAuthError(e.localizedMessage ?: "Sign in failed")
-        }
-    }
-}
-
-const val TYPE_GOOGLE_ID_TOKEN_CREDENTIAL = "com.google.android.libraries.identity.googleid.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL"
 
 fun showLoginNotification(context: Context, title: String, message: String) {
     try {

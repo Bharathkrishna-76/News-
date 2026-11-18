@@ -167,11 +167,17 @@ fun AppUpdateDialog(
                 // Update Now Button
                 Button(
                     onClick = {
-                        val targetUrl = appConfig.updateApkUrl.ifBlank {
-                            "https://ais-pre-i5p5xu2oaqof7x5ryrp3v3-479721705625.asia-southeast1.run.app/CityVoice.apk"
+                        val targetUrl = appConfig.resolvedUpdateApkUrl()
+                        if (targetUrl.isBlank()) {
+                            android.widget.Toast.makeText(
+                                context,
+                                "Administrator has not uploaded a valid APK download link yet.",
+                                android.widget.Toast.LENGTH_LONG
+                            ).show()
+                        } else {
+                            val started = com.example.util.DownloadHelper.downloadApk(context, targetUrl)
+                            if (started && !isForced) onDismiss()
                         }
-                        com.example.util.DownloadHelper.downloadApk(context, targetUrl)
-                        if (!isForced) onDismiss()
                     },
                     modifier = Modifier
                         .fillMaxWidth()

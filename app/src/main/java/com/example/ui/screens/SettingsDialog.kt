@@ -114,7 +114,8 @@ fun SettingsDialog(
                             title = "System Default",
                             subtitle = "Matches device dark / light mode",
                             icon = Icons.Outlined.BrightnessAuto,
-                            isSelected = currentThemeMode == "SYSTEM",
+                            isSelected = currentThemeMode.equals("SYSTEM", ignoreCase = true) ||
+                                (!currentThemeMode.equals("DARK", ignoreCase = true) && !currentThemeMode.equals("LIGHT", ignoreCase = true)),
                             onClick = { onThemeChange("SYSTEM") }
                         )
 
@@ -127,7 +128,7 @@ fun SettingsDialog(
                             title = "Dark Theme",
                             subtitle = "Deep OLED contrast with soft glow",
                             icon = Icons.Outlined.DarkMode,
-                            isSelected = currentThemeMode == "DARK",
+                            isSelected = currentThemeMode.equals("DARK", ignoreCase = true),
                             onClick = { onThemeChange("DARK") }
                         )
 
@@ -140,7 +141,7 @@ fun SettingsDialog(
                             title = "Light Theme",
                             subtitle = "Clean daylight appearance",
                             icon = Icons.Outlined.LightMode,
-                            isSelected = currentThemeMode == "LIGHT",
+                            isSelected = currentThemeMode.equals("LIGHT", ignoreCase = true),
                             onClick = { onThemeChange("LIGHT") }
                         )
                     }
@@ -151,6 +152,7 @@ fun SettingsDialog(
                 // Section 2: App Updates & Release Version
                 var isCheckingUpdate by remember { mutableStateOf(false) }
                 var updateCheckResult by remember { mutableStateOf<String?>(null) }
+                val isUpdateReady = appConfig.isUpdateReadyForUser(com.example.BuildConfig.VERSION_NAME)
 
                 Text(
                     text = "APP UPDATES & RELEASES",
@@ -180,19 +182,23 @@ fun SettingsDialog(
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "Latest on Firebase: v${appConfig.latestVersion}",
+                                    text = if (isUpdateReady) {
+                                        "Available on Cloud: v${appConfig.latestVersion}"
+                                    } else {
+                                        "Cloud Release: v${appConfig.latestVersion.ifBlank { com.example.BuildConfig.VERSION_NAME }}"
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
 
-                            if (appConfig.updateBroadcastActive) {
+                            if (isUpdateReady) {
                                 Badge(containerColor = MaterialTheme.colorScheme.error) {
                                     Text("UPDATE READY", fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 4.dp))
                                 }
                             } else {
                                 Badge(containerColor = PrimaryIndigo.copy(alpha = 0.15f)) {
-                                    Text("OFFICIAL", color = PrimaryIndigo, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 4.dp))
+                                    Text("UP TO DATE", color = PrimaryIndigo, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 4.dp))
                                 }
                             }
                         }
@@ -223,16 +229,15 @@ fun SettingsDialog(
                             OutlinedButton(
                                 onClick = {
                                     isCheckingUpdate = true
-                                    updateCheckResult = "Checking Firebase cloud..."
-                                    
-                                    fun normalizeVersion(v: String): String = v.trim().lowercase().removePrefix("v")
-                                    val latestNormal = normalizeVersion(appConfig.latestVersion)
-                                    val currentNormal = normalizeVersion(com.example.BuildConfig.VERSION_NAME)
-                                    
-                                    if (appConfig.updateBroadcastActive && latestNormal != currentNormal) {
-                                        updateCheckResult = "🚀 New Update v${appConfig.latestVersion} is available to install!"
-                                    } else {
-                                        updateCheckResult = "✅ You have the latest version (v${com.example.BuildConfig.VERSION_NAME})"
+                                    updateCheckResult = when {
+                                        isUpdateReady ->
+                                            "🚀 New Update v${appConfig.latestVersion} is available to install!"
+                                        appConfig.updateBroadcastActive &&
+                                            AppConfig.isVersionNewer(appConfig.latestVersion, com.example.BuildConfig.VERSION_NAME) &&
+                                            !appConfig.hasUploadedApkUrl ->
+                                            "⏳ Update v${appConfig.latestVersion} is announced, waiting for Administrator to upload an APK."
+                                        else ->
+                                            "✅ You have the latest version (v${com.example.BuildConfig.VERSION_NAME}). No update APK uploaded by Admin."
                                     }
                                     isCheckingUpdate = false
                                 },
@@ -246,18 +251,32 @@ fun SettingsDialog(
 
                             Button(
                                 onClick = {
-                                    val targetUrl = appConfig.updateApkUrl.ifBlank {
-                                        "https://ais-pre-i5p5xu2oaqof7x5ryrp3v3-479721705625.asia-southeast1.run.app/CityVoice.apk"
+                                    if (!isUpdateReady) {
+                                        updateCheckResult = "ℹ️ No new APK update has been uploaded by the Administrator yet."
+                                        android.widget.Toast.makeText(
+                                            context,
+                                            "No new APK update uploaded by Administrator yet.",
+                                            android.widget.Toast.LENGTH_SHORT
+                                        ).show()
+                                    } else {
+                                        val targetUrl = appConfig.resolvedUpdateApkUrl()
+                                        com.example.util.DownloadHelper.downloadApk(context, targetUrl)
                                     }
-                                    com.example.util.DownloadHelper.downloadApk(context, targetUrl)
                                 },
                                 shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = PrimaryIndigo),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (isUpdateReady) PrimaryIndigo else MaterialTheme.colorScheme.surfaceVariant,
+                                    contentColor = if (isUpdateReady) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                                ),
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(15.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("Update App", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Text(
+                                    if (isUpdateReady) "Update App" else "No Update",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
                         }
                     }

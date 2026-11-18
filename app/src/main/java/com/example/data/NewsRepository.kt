@@ -33,6 +33,7 @@ import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 
 class NewsRepository(
     private val db: FirebaseFirestore,
@@ -55,6 +56,28 @@ class NewsRepository(
     // Primary SuperAdmin email
     val primaryAdminEmail = "echo.cloud76@gmail.com"
 
+    companion object {
+        const val THEME_SYSTEM = "SYSTEM"
+        const val THEME_DARK = "DARK"
+        const val THEME_LIGHT = "LIGHT"
+
+        fun normalizeThemeMode(mode: String?): String {
+            return when (mode?.trim()?.uppercase()) {
+                THEME_DARK -> THEME_DARK
+                THEME_LIGHT -> THEME_LIGHT
+                else -> THEME_SYSTEM
+            }
+        }
+
+        fun resolveIsDarkTheme(themeMode: String?, isSystemInDark: Boolean): Boolean {
+            return when (normalizeThemeMode(themeMode)) {
+                THEME_DARK -> true
+                THEME_LIGHT -> false
+                else -> isSystemInDark
+            }
+        }
+    }
+
     fun hasAcceptedTerms(): Boolean {
         val sp = appContext?.getSharedPreferences("cityvoice_prefs", Context.MODE_PRIVATE) ?: return false
         return sp.getBoolean("terms_accepted_v1", false)
@@ -63,6 +86,18 @@ class NewsRepository(
     fun setTermsAccepted(accepted: Boolean) {
         val sp = appContext?.getSharedPreferences("cityvoice_prefs", Context.MODE_PRIVATE) ?: return
         sp.edit().putBoolean("terms_accepted_v1", accepted).apply()
+    }
+
+    fun getSavedThemeMode(): String {
+        val sp = appContext?.getSharedPreferences("cityvoice_prefs", Context.MODE_PRIVATE) ?: return THEME_SYSTEM
+        return normalizeThemeMode(sp.getString("theme_mode", THEME_SYSTEM))
+    }
+
+    fun saveThemeMode(mode: String): String {
+        val normalized = normalizeThemeMode(mode)
+        val sp = appContext?.getSharedPreferences("cityvoice_prefs", Context.MODE_PRIVATE)
+        sp?.edit()?.putString("theme_mode", normalized)?.commit()
+        return normalized
     }
 
     // --- In-App News Notification Persistence (Per User Key) ---
@@ -127,12 +162,50 @@ class NewsRepository(
 
     // --- News Articles ---
 
+    private fun parseTimestampFlexible(
+        doc: com.google.firebase.firestore.DocumentSnapshot,
+        field: String,
+        data: Map<String, Any?>
+    ): com.google.firebase.Timestamp? {
+        val raw = data[field] ?: return null
+        return when (raw) {
+            is com.google.firebase.Timestamp -> raw
+            is java.util.Date -> com.google.firebase.Timestamp(raw)
+            is Number -> {
+                val n = raw.toLong()
+                if (n <= 0L) null else if (n < 10_000_000_000L) {
+                    com.google.firebase.Timestamp(n, 0)
+                } else {
+                    com.google.firebase.Timestamp(n / 1000L, ((n % 1000L) * 1_000_000L).toInt())
+                }
+            }
+            is String -> {
+                val num = raw.trim().toLongOrNull()
+                if (num != null && num > 0L) {
+                    if (num < 10_000_000_000L) com.google.firebase.Timestamp(num, 0)
+                    else com.google.firebase.Timestamp(num / 1000L, ((num % 1000L) * 1_000_000L).toInt())
+                } else {
+                    null
+                }
+            }
+            else -> try {
+                doc.getTimestamp(field, com.google.firebase.firestore.DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+
     private fun parseNewsArticleDoc(doc: com.google.firebase.firestore.DocumentSnapshot): NewsArticle? {
         return try {
-            val data = doc.data ?: return null
-            val createdTs = doc.getTimestamp("createdAt")
-            val updatedTs = doc.getTimestamp("updatedAt")
-            val clientMillis = (data["clientTimestampMillis"] as? Number)?.toLong() ?: 0L
+            val data = doc.getData(com.google.firebase.firestore.DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                ?: doc.data
+                ?: return null
+            val createdTs = parseTimestampFlexible(doc, "createdAt", data)
+            val updatedTs = parseTimestampFlexible(doc, "updatedAt", data)
+            val clientMillis = (data["clientTimestampMillis"] as? Number)?.toLong()
+                ?: (data["clientTimestampMillis"] as? String)?.toLongOrNull()
+                ?: 0L
             NewsArticle(
                 id = doc.id,
                 title = (data["title"] as? String).orEmpty(),
@@ -218,11 +291,21 @@ class NewsRepository(
         }
     }
 
-    suspend fun getArticlesOnce(): List<NewsArticle> {
+    suspend fun getArticlesOnce(preferServer: Boolean = false): List<NewsArticle> {
         val merged = mutableListOf<NewsArticle>()
         for (fs in getAllFirestoreInstances()) {
             try {
-                val snapshot = fs.collection("news_articles").get().await()
+                val snapshot = if (preferServer) {
+                    try {
+                        fs.collection("news_articles")
+                            .get(com.google.firebase.firestore.Source.SERVER)
+                            .await()
+                    } catch (_: Exception) {
+                        fs.collection("news_articles").get().await()
+                    }
+                } else {
+                    fs.collection("news_articles").get().await()
+                }
                 merged.addAll(snapshot.documents.mapNotNull { parseNewsArticleDoc(it) })
             } catch (e: Exception) {
                 Log.w("NewsRepo", "One-shot article fetch notice: ${e.message}")
@@ -252,21 +335,36 @@ class NewsRepository(
         }
     }
 
+    private fun resolveCloudImageUrl(rawUrl: String): String {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isBlank()) return ""
+        if (trimmed.startsWith("file://") || trimmed.startsWith("/")) {
+            return com.example.util.ImageStorageHelper.fileToDataUri(trimmed)
+                ?: throw IllegalArgumentException("Could not encode local image for cloud sync. Please re-select the photo.")
+        }
+        if (trimmed.startsWith("content://")) {
+            val ctx = appContext
+                ?: throw IllegalArgumentException("Could not access local photo URI. Please re-select the photo.")
+            return com.example.util.ImageStorageHelper.uriToDataUri(ctx, android.net.Uri.parse(trimmed))
+                ?: throw IllegalArgumentException("Could not encode selected photo for cloud sync. Please try another photo.")
+        }
+        return com.example.util.ImageStorageHelper.normalizeImageUrl(trimmed)
+    }
+
     suspend fun addArticle(article: NewsArticle) {
         val uid = requireUserId()
         verifyActiveReporterPermission(uid)
 
-        val resolvedImageUrl = if (article.imageUrl.startsWith("file://") || article.imageUrl.startsWith("/")) {
-            com.example.util.ImageStorageHelper.fileToDataUri(article.imageUrl) ?: article.imageUrl
-        } else {
-            article.imageUrl
+        val resolvedImageUrl = withContext(Dispatchers.IO) {
+            resolveCloudImageUrl(article.imageUrl)
         }
 
-        // Auto-extract YouTube thumbnail if YouTube URL is provided
+        // Only store youtubeThumbnailUrl when the article actually has a YouTube link;
+        // never duplicate an embedded Base64 photo here (saves 50% doc size & avoids stale overrides).
         val autoThumbnail = if (article.youtubeUrl.isNotBlank()) {
-            NewsArticle.extractYouTubeThumbnail(article.youtubeUrl).ifBlank { resolvedImageUrl }
+            NewsArticle.extractYouTubeThumbnail(article.youtubeUrl)
         } else {
-            resolvedImageUrl
+            ""
         }
 
         val nowMillis = if (article.clientTimestampMillis > 0L) article.clientTimestampMillis else System.currentTimeMillis()
@@ -342,16 +440,14 @@ class NewsRepository(
         verifyActiveReporterPermission(uid)
         require(article.id.isNotBlank()) { "Article ID must not be blank" }
 
-        val resolvedImageUrl = if (article.imageUrl.startsWith("file://") || article.imageUrl.startsWith("/")) {
-            com.example.util.ImageStorageHelper.fileToDataUri(article.imageUrl) ?: article.imageUrl
-        } else {
-            article.imageUrl
+        val resolvedImageUrl = withContext(Dispatchers.IO) {
+            resolveCloudImageUrl(article.imageUrl)
         }
 
         val autoThumbnail = if (article.youtubeUrl.isNotBlank()) {
-            NewsArticle.extractYouTubeThumbnail(article.youtubeUrl).ifBlank { resolvedImageUrl }
+            NewsArticle.extractYouTubeThumbnail(article.youtubeUrl)
         } else {
-            resolvedImageUrl
+            ""
         }
 
         val updates = mapOf(
@@ -865,8 +961,8 @@ class NewsRepository(
         val docRef = usersCollection.document(uid)
         val snapshot = docRef.get().await()
 
-        val googlePhoto = user.photoUrl?.toString().orEmpty()
-        val googleName = user.displayName.orEmpty()
+        val googlePhoto = user.photoUrl?.toString().orEmpty().trim().take(1000)
+        val googleName = user.displayName.orEmpty().trim().take(100)
 
         if (snapshot.exists()) {
             val existing = snapshot.toObject(UserProfile::class.java)
@@ -883,54 +979,60 @@ class NewsRepository(
                 }
 
                 // Always check if there is an active invite or updated license from administrator
-                try {
-                    val inviteDocId = "invite_" + email.replace("@", "_at_").replace(".", "_")
-                    val directInviteDoc = usersCollection.document(inviteDocId).get().await()
-                    val inviteData = if (directInviteDoc.exists()) directInviteDoc else {
-                        val inviteQuery = usersCollection.whereEqualTo("email", email).get().await()
-                        if (!inviteQuery.isEmpty) inviteQuery.documents.firstOrNull { it.id != uid } else null
-                    }
-                    if (inviteData != null && inviteData.exists()) {
-                        val invitedProfile = inviteData.toObject(UserProfile::class.java)
-                        if (invitedProfile != null) {
-                            val updates = mutableMapOf<String, Any>()
-                            var newExp = existing.licenseExpiresAtMillis
-                            var newDays = existing.licenseDays
-                            var needsUpdate = false
+                if (email.isNotBlank()) {
+                    try {
+                        val inviteDocId = "invite_" + email.replace("@", "_at_").replace(".", "_")
+                        val directInviteDoc = usersCollection.document(inviteDocId).get().await()
+                        val inviteData = if (directInviteDoc.exists()) directInviteDoc else {
+                            val inviteQuery = usersCollection.whereEqualTo("email", email).get().await()
+                            if (!inviteQuery.isEmpty) inviteQuery.documents.firstOrNull { it.id != uid } else null
+                        }
+                        if (inviteData != null && inviteData.exists()) {
+                            val invitedProfile = inviteData.toObject(UserProfile::class.java)
+                            if (invitedProfile != null) {
+                                val updates = mutableMapOf<String, Any>()
+                                var newExp = existing.licenseExpiresAtMillis
+                                var newDays = existing.licenseDays
+                                var needsUpdate = false
 
-                            if (invitedProfile.licenseDays > 0 && (invitedProfile.licenseDays != existing.licenseDays || invitedProfile.licenseExpiresAtMillis > existing.licenseExpiresAtMillis)) {
-                                newDays = invitedProfile.licenseDays
-                                newExp = if (invitedProfile.licenseExpiresAtMillis > 0L) invitedProfile.licenseExpiresAtMillis
-                                         else System.currentTimeMillis() + (newDays.toLong() * 24 * 60 * 60 * 1000L)
-                                updates["licenseDays"] = newDays
-                                updates["licenseExpiresAtMillis"] = newExp
-                                updates["isActive"] = invitedProfile.isActive
-                                updates["status"] = if (invitedProfile.isActive) "ACTIVE" else "BLOCKED"
-                                updates["updatedAt"] = FieldValue.serverTimestamp()
-                                needsUpdate = true
-                            }
-                            if (invitedProfile.role.isNotBlank() && invitedProfile.role != existing.role && !existing.isAdmin) {
-                                updates["role"] = invitedProfile.role
-                                needsUpdate = true
-                            }
-
-                            if (needsUpdate) {
-                                docRef.set(updates, SetOptions.merge()).await()
-                                if (inviteData.id != uid) {
-                                    try { inviteData.reference.delete().await() } catch (_: Exception) {}
+                                if (invitedProfile.licenseDays >= 0 && (invitedProfile.licenseDays != existing.licenseDays || invitedProfile.licenseExpiresAtMillis > existing.licenseExpiresAtMillis)) {
+                                    newDays = invitedProfile.licenseDays.coerceAtLeast(0)
+                                    newExp = if (invitedProfile.licenseExpiresAtMillis > 0L) invitedProfile.licenseExpiresAtMillis
+                                             else if (newDays > 0) System.currentTimeMillis() + (newDays.toLong() * 24 * 60 * 60 * 1000L)
+                                             else 0L
+                                    updates["licenseDays"] = newDays
+                                    updates["licenseExpiresAtMillis"] = newExp
+                                    updates["isActive"] = invitedProfile.isActive
+                                    updates["status"] = if (invitedProfile.isActive) "ACTIVE" else "BLOCKED"
+                                    updates["updatedAt"] = FieldValue.serverTimestamp()
+                                    needsUpdate = true
                                 }
-                                return existing.copy(
-                                    licenseDays = newDays,
-                                    licenseExpiresAtMillis = newExp,
-                                    isActive = invitedProfile.isActive,
-                                    status = if (invitedProfile.isActive) "ACTIVE" else "BLOCKED",
-                                    role = if (updates.containsKey("role")) updates["role"].toString() else existing.role
-                                )
+                                if (invitedProfile.role.isNotBlank() && invitedProfile.role != existing.role && !existing.isAdmin &&
+                                    invitedProfile.role in listOf(UserRole.REPORTER.name, UserRole.READER.name)
+                                ) {
+                                    updates["role"] = invitedProfile.role
+                                    updates["updatedAt"] = FieldValue.serverTimestamp()
+                                    needsUpdate = true
+                                }
+
+                                if (needsUpdate) {
+                                    docRef.update(updates).await()
+                                    if (inviteData.id != uid) {
+                                        try { inviteData.reference.delete().await() } catch (_: Exception) {}
+                                    }
+                                    return existing.copy(
+                                        licenseDays = newDays,
+                                        licenseExpiresAtMillis = newExp,
+                                        isActive = invitedProfile.isActive,
+                                        status = if (invitedProfile.isActive) "ACTIVE" else "BLOCKED",
+                                        role = if (updates.containsKey("role")) updates["role"].toString() else existing.role
+                                    )
+                                }
                             }
                         }
+                    } catch (e: Exception) {
+                        Log.i("NewsRepo", "Invite sync note: ${e.message}")
                     }
-                } catch (e: Exception) {
-                    Log.i("NewsRepo", "Invite sync note: ${e.message}")
                 }
 
                 // Return profile even if blocked/expired so UI clearly shows Block/Expired lockout screen
@@ -947,54 +1049,67 @@ class NewsRepository(
         var invitedIsActive = true
         var inviteRefToDelete: com.google.firebase.firestore.DocumentReference? = null
 
-        try {
-            val inviteDocId = "invite_" + email.replace("@", "_at_").replace(".", "_")
-            val directInviteDoc = usersCollection.document(inviteDocId).get().await()
-            val inviteData = if (directInviteDoc.exists()) directInviteDoc else {
-                val inviteQuery = usersCollection.whereEqualTo("email", email).get().await()
-                if (!inviteQuery.isEmpty) inviteQuery.documents.firstOrNull { it.id != uid } else null
-            }
+        if (email.isNotBlank()) {
+            try {
+                val inviteDocId = "invite_" + email.replace("@", "_at_").replace(".", "_")
+                val directInviteDoc = usersCollection.document(inviteDocId).get().await()
+                val inviteData = if (directInviteDoc.exists()) directInviteDoc else {
+                    val inviteQuery = usersCollection.whereEqualTo("email", email).get().await()
+                    if (!inviteQuery.isEmpty) inviteQuery.documents.firstOrNull { it.id != uid } else null
+                }
 
-            if (inviteData != null && inviteData.exists()) {
-                val invitedProfile = inviteData.toObject(UserProfile::class.java)
-                if (invitedProfile != null) {
-                    assignedRole = if (invitedProfile.role.isNotBlank() && !invitedProfile.role.equals(UserRole.ADMIN.name, ignoreCase = true)) {
-                        invitedProfile.role
-                    } else {
-                        UserRole.REPORTER.name
-                    }
-                    initialLicenseDays = if (invitedProfile.licenseDays > 0) invitedProfile.licenseDays else 30
-                    computedExpiry = if (invitedProfile.licenseExpiresAtMillis > 0L) {
-                        invitedProfile.licenseExpiresAtMillis
-                    } else {
-                        System.currentTimeMillis() + (initialLicenseDays.toLong() * 24 * 60 * 60 * 1000L)
-                    }
-                    invitedDisplayName = invitedProfile.displayName
-                    invitedIsActive = invitedProfile.isActive
-                    if (inviteData.id != uid) {
-                        inviteRefToDelete = inviteData.reference
+                if (inviteData != null && inviteData.exists()) {
+                    val invitedProfile = inviteData.toObject(UserProfile::class.java)
+                    if (invitedProfile != null) {
+                        assignedRole = if (invitedProfile.role.equals(UserRole.REPORTER.name, ignoreCase = true)) {
+                            UserRole.REPORTER.name
+                        } else {
+                            UserRole.READER.name
+                        }
+                        initialLicenseDays = invitedProfile.licenseDays.coerceAtLeast(0)
+                        computedExpiry = when {
+                            invitedProfile.licenseExpiresAtMillis > 0L -> invitedProfile.licenseExpiresAtMillis
+                            initialLicenseDays > 0 -> System.currentTimeMillis() + (initialLicenseDays.toLong() * 24 * 60 * 60 * 1000L)
+                            else -> 0L
+                        }
+                        invitedDisplayName = invitedProfile.displayName.trim()
+                        invitedIsActive = invitedProfile.isActive
+                        if (inviteData.id != uid) {
+                            inviteRefToDelete = inviteData.reference
+                        }
                     }
                 }
+            } catch (e: Exception) {
+                Log.i("NewsRepo", "Invite query check notice: ${e.message}")
             }
-        } catch (e: Exception) {
-            Log.i("NewsRepo", "Invite query check notice: ${e.message}")
         }
 
         if (isSuperAdmin) {
             assignedRole = UserRole.ADMIN.name
+            initialLicenseDays = 0
             computedExpiry = 0L // Admin never expires
             invitedIsActive = true
         }
 
-        val defaultName = if (assignedRole == UserRole.ADMIN.name) "Administrator" else if (assignedRole == UserRole.REPORTER.name) "Reporter" else "Citizen Reader"
+        val defaultName = when (assignedRole) {
+            UserRole.ADMIN.name -> "Administrator"
+            UserRole.REPORTER.name -> "Reporter"
+            else -> "Citizen Reader"
+        }
+        val safeEmail = email.ifBlank { "$uid@cityvoice.app" }.take(150)
+        val safeDisplayName = googleName
+            .ifBlank { invitedDisplayName }
+            .ifBlank { safeEmail.substringBefore("@") }
+            .ifBlank { defaultName }
+            .take(100)
         val resolvedStatus = when {
             !invitedIsActive -> "BLOCKED"
             else -> "ACTIVE"
         }
         val newProfile = UserProfile(
             id = uid,
-            email = email,
-            displayName = googleName.ifBlank { invitedDisplayName.ifBlank { defaultName } },
+            email = safeEmail,
+            displayName = safeDisplayName,
             role = assignedRole,
             photoUrl = googlePhoto,
             isActive = invitedIsActive,
@@ -1383,28 +1498,43 @@ class NewsRepository(
         val uid = profile.id.ifBlank { auth.currentUser?.uid ?: "" }
         if (uid.isBlank()) return // Saved locally for reader
 
-        val payload = mapOf(
-            "displayName" to profile.displayName,
-            "city" to profile.city,
-            "district" to profile.district,
-            "phoneNumber" to profile.phoneNumber,
-            "email" to profile.email,
+        val cleanDisplayName = profile.displayName.trim()
+            .ifBlank { auth.currentUser?.displayName?.trim().orEmpty() }
+            .ifBlank { "Citizen Reader" }
+            .take(100)
+        val cleanEmail = profile.email.trim().lowercase()
+            .ifBlank { auth.currentUser?.email?.trim()?.lowercase().orEmpty() }
+            .take(150)
+        val updatePayload = mapOf(
+            "displayName" to cleanDisplayName,
+            "city" to profile.city.trim().take(80),
+            "district" to profile.district.trim().take(80),
+            "phoneNumber" to profile.phoneNumber.trim().take(30),
+            "email" to cleanEmail,
             "updatedAt" to FieldValue.serverTimestamp()
         )
         try {
-            coroutineScope {
-                val instances = getAllFirestoreInstances()
-                instances.map { f ->
-                    async(Dispatchers.IO) {
-                        try {
-                            f.collection("users").document(uid)
-                                .set(payload, SetOptions.merge())
-                                .await()
-                        } catch (e: Exception) {
-                            Log.w("NewsRepo", "Failed to update user profile on instance: ${e.message}")
-                        }
-                    }
-                }.forEach { it.await() }
+            val docRef = db.collection("users").document(uid)
+            val snap = docRef.get().await()
+            if (snap.exists()) {
+                docRef.update(updatePayload).await()
+            } else {
+                val createPayload = mapOf(
+                    "email" to cleanEmail.ifBlank { "$uid@cityvoice.app" },
+                    "displayName" to cleanDisplayName,
+                    "role" to if (isUserAdmin(cleanEmail)) UserRole.ADMIN.name else UserRole.READER.name,
+                    "photoUrl" to auth.currentUser?.photoUrl?.toString().orEmpty().take(1000),
+                    "isActive" to true,
+                    "status" to "ACTIVE",
+                    "city" to profile.city.trim().take(80),
+                    "district" to profile.district.trim().take(80),
+                    "phoneNumber" to profile.phoneNumber.trim().take(30),
+                    "licenseDays" to 0,
+                    "licenseExpiresAtMillis" to 0L,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                docRef.set(createPayload).await()
             }
         } catch (e: Exception) {
             Log.e("NewsRepo", "Failed to update user profile", e)
@@ -1581,10 +1711,10 @@ class NewsRepository(
         }
 
         val rawAppVersion = findField(data, "appVersion", "app_version")
-        val appVersion = rawAppVersion?.toString()?.trim()?.ifBlank { "v3.2.7" } ?: "v3.2.7"
+        val appVersion = rawAppVersion?.toString()?.trim()?.ifBlank { "v3.2.12" } ?: "v3.2.12"
 
         val rawLatestVersion = findField(data, "latestVersion", "latest_version", "version")
-        val latestVersion = rawLatestVersion?.toString()?.trim()?.ifBlank { "3.2.7" } ?: "3.2.7"
+        val latestVersion = rawLatestVersion?.toString()?.trim()?.ifBlank { "3.2.12" } ?: "3.2.12"
 
         val rawUpdateTitle = findField(data, "updateTitle", "update_title")
         val updateTitle = rawUpdateTitle?.toString() ?: ""
@@ -1593,7 +1723,8 @@ class NewsRepository(
         val updateNotes = rawUpdateNotes?.toString() ?: ""
 
         val rawUpdateApkUrl = findField(data, "updateApkUrl", "update_apk_url", "apkUrl", "downloadUrl")
-        val updateApkUrl = rawUpdateApkUrl?.toString() ?: ""
+        val rawApkUrlStr = rawUpdateApkUrl?.toString()?.trim().orEmpty()
+        val updateApkUrl = if (rawApkUrlStr.equals(AppConfig.LEGACY_PREVIEW_APK_URL, ignoreCase = true)) "" else rawApkUrlStr
 
         val rawSecretPin = findField(data, "secretPin", "secret_pin", "adminPin", "pin")
         val secretPin = rawSecretPin?.toString()?.trim() ?: "7676"
@@ -1662,15 +1793,17 @@ class NewsRepository(
             helpContactEmail = sp.getString("helpContactEmail", "") ?: "",
             helpContactPhone = sp.getString("helpContactPhone", "") ?: "",
             helplineAddress = sp.getString("helplineAddress", "") ?: "",
-            appVersion = sp.getString("appVersion", "v3.2.7") ?: "v3.2.7",
+            appVersion = sp.getString("appVersion", "v3.2.12") ?: "v3.2.12",
             secretPin = sp.getString("secretPin", "7676") ?: "7676",
             customLogoUrl = sp.getString("customLogoUrl", "") ?: "",
             defaultFontFamily = sp.getString("defaultFontFamily", "Default") ?: "Default",
             scrollingMarqueeText = cleanBrand(sp.getString("scrollingMarqueeText", "") ?: ""),
-            latestVersion = sp.getString("latestVersion", "3.2.7") ?: "3.2.7",
+            latestVersion = sp.getString("latestVersion", "3.2.12") ?: "3.2.12",
             updateTitle = cleanBrand(sp.getString("updateTitle", "🚀 CityVoice Latest Version Update") ?: ""),
             updateNotes = cleanBrand(sp.getString("updateNotes", "") ?: ""),
-            updateApkUrl = sp.getString("updateApkUrl", "") ?: "",
+            updateApkUrl = (sp.getString("updateApkUrl", "") ?: "").let {
+                if (it.equals(AppConfig.LEGACY_PREVIEW_APK_URL, ignoreCase = true)) "" else it
+            },
             isUpdateForce = sp.getBoolean("isUpdateForce", false),
             updateBroadcastActive = sp.getBoolean("updateBroadcastActive", false),
             isAppSuspended = sp.getBoolean("isAppSuspended", false),
@@ -1778,25 +1911,21 @@ class NewsRepository(
 
     // --- Image Handling ---
 
-    suspend fun uploadImage(context: Context, uri: Uri): String {
-        val localUrl = com.example.util.ImageStorageHelper.saveImageLocally(context, uri)
-        try {
-            val user = auth.currentUser
-            if (user != null) {
-                val storageRef = FirebaseStorage.getInstance().reference.child("news_images/${System.currentTimeMillis()}.jpg")
-                val localFile = java.io.File(android.net.Uri.parse(localUrl).path ?: "")
-                if (localFile.exists()) {
-                    val bytes = localFile.readBytes()
-                    return kotlinx.coroutines.withTimeout(6000L) {
-                        storageRef.putBytes(bytes).await()
-                        storageRef.downloadUrl.await().toString()
-                    }
-                }
-            }
-        } catch (e: Throwable) {
-            Log.w("NewsRepo", "Remote storage unavailable, embedding compressed Data URI for cross-device sync: ${e.message}")
+    suspend fun uploadImage(context: Context, uri: Uri): String = withContext(Dispatchers.IO) {
+        val dataUri = com.example.util.ImageStorageHelper.uriToDataUri(context, uri)
+        if (!dataUri.isNullOrBlank()) {
+            return@withContext dataUri
         }
-        return com.example.util.ImageStorageHelper.fileToDataUri(localUrl) ?: localUrl
+        val localUrl = com.example.util.ImageStorageHelper.saveImageLocally(context, uri)
+        val fallbackDataUri = if (localUrl.isNotBlank()) {
+            com.example.util.ImageStorageHelper.fileToDataUri(localUrl)
+        } else {
+            null
+        }
+        if (!fallbackDataUri.isNullOrBlank()) {
+            return@withContext fallbackDataUri
+        }
+        throw IllegalStateException("Could not process selected image. Please choose another JPG/PNG photo.")
     }
 
     // --- Seed Initial Data (Multilingual: Kannada, English, Telugu, Hindi, YouTube Video) ---
@@ -1964,11 +2093,11 @@ class NewsRepository(
                 val updatePayload = mapOf(
                     "appName" to "CityVoice",
                     "tagline" to "Live Local News & Public Voice",
-                    "appVersion" to "v3.2.7",
-                    "latestVersion" to "3.2.7",
+                    "appVersion" to "v3.2.12",
+                    "latestVersion" to "3.2.12",
                     "updateTitle" to "🚀 CityVoice Latest Version Update",
-                    "updateNotes" to "• Enhanced security rules & Terms & Conditions before Google Sign-In\n• Live Open-Meteo weather integration\n• Automatic image compression under 300KB",
-                    "updateApkUrl" to "https://ais-pre-i5p5xu2oaqof7x5ryrp3v3-479721705625.asia-southeast1.run.app/CityVoice.apk",
+                    "updateNotes" to "• Seamless Google Sign-In & Sign-Up without account errors\n• Full historical & latest news feeds visible immediately for new users\n• Persistent Dark / Light / System theme & verified App Updates",
+                    "updateApkUrl" to "",
                     "isUpdateForce" to false,
                     "updateBroadcastActive" to false,
                     "isAppSuspended" to cached.isAppSuspended,

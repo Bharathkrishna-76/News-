@@ -50,12 +50,13 @@ fun ArticleEditorDialog(
     var newsType by remember { mutableStateOf(article?.newsType ?: "FEED") } // "FEED", "BREAKING", "SCROLLING_TICKER"
     var fontFamily by remember { mutableStateOf(article?.fontFamily ?: "Default") } // "Default", "Serif", "Monospace", "Cursive"
     var location by remember { mutableStateOf(article?.location ?: "City Center") }
-    var imageUrl by remember { mutableStateOf(article?.imageUrl ?: "https://images.unsplash.com/photo-1504711434969-e33886168f5c?q=80&w=1000&auto=format&fit=crop") }
+    var imageUrl by remember { mutableStateOf(article?.imageUrl ?: "") }
     var youtubeUrl by remember { mutableStateOf(article?.youtubeUrl ?: "") }
     var isBreaking by remember { mutableStateOf(article?.isBreaking ?: false) }
     var showComments by remember { mutableStateOf(article?.showComments ?: true) }
     var showLikes by remember { mutableStateOf(article?.showLikes ?: true) }
     var showViews by remember { mutableStateOf(article?.showViews ?: true) }
+    var isUploading by remember { mutableStateOf(false) }
     var isPublishing by remember { mutableStateOf(false) }
     var titleError by remember { mutableStateOf(false) }
     var contentError by remember { mutableStateOf(false) }
@@ -296,8 +297,8 @@ fun ArticleEditorDialog(
                                     .height(130.dp)
                                     .clip(RoundedCornerShape(10.dp))
                             ) {
-                                AsyncImage(
-                                    model = autoYoutubeThumb,
+                                CityVoiceImage(
+                                    source = autoYoutubeThumb,
                                     contentDescription = null,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize()
@@ -317,7 +318,6 @@ fun ArticleEditorDialog(
                     }
                 }
 
-                var isUploading by remember { mutableStateOf(false) }
                 val imagePicker = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.PickVisualMedia()
                 ) { uri: Uri? ->
@@ -328,14 +328,12 @@ fun ArticleEditorDialog(
                             isUploading = false
                             android.widget.Toast.makeText(context, "Cover photo attached successfully", android.widget.Toast.LENGTH_SHORT).show()
                         }, onError = { err ->
-                            try {
-                                val savedLocal = com.example.util.ImageStorageHelper.saveImageLocally(context, pickedUri)
-                                imageUrl = com.example.util.ImageStorageHelper.fileToDataUri(savedLocal) ?: savedLocal
-                            } catch (_: Throwable) {
-                                imageUrl = pickedUri.toString()
-                            }
                             isUploading = false
-                            android.widget.Toast.makeText(context, "Photo attached locally", android.widget.Toast.LENGTH_SHORT).show()
+                            android.widget.Toast.makeText(
+                                context,
+                                err.ifBlank { "Could not process selected photo. Please try another image." },
+                                android.widget.Toast.LENGTH_LONG
+                            ).show()
                         })
                     }
                 }
@@ -380,8 +378,8 @@ fun ArticleEditorDialog(
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(Color.Black.copy(alpha = 0.05f))
                             ) {
-                                AsyncImage(
-                                    model = com.example.util.ImageStorageHelper.resolveImageModel(imageUrl),
+                                CityVoiceImage(
+                                    source = imageUrl,
                                     contentDescription = "Cover photo preview",
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize()
@@ -624,7 +622,7 @@ fun ArticleEditorDialog(
 
                     isPublishing = true
                     val currentAuthor = viewModel.currentUserProfile.value?.displayName?.ifBlank { "CityVoice Reporter" } ?: "CityVoice Reporter"
-                    val finalThumb = if (autoYoutubeThumb.isNotBlank()) autoYoutubeThumb else imageUrl
+                    val finalThumb = if (autoYoutubeThumb.isNotBlank()) autoYoutubeThumb else ""
                     val newObj = article?.copy(
                         title = trimmedTitle,
                         summary = summary.trim(),
@@ -635,8 +633,8 @@ fun ArticleEditorDialog(
                         newsType = newsType,
                         fontFamily = fontFamily,
                         location = location,
-                        imageUrl = imageUrl,
-                        youtubeUrl = youtubeUrl,
+                        imageUrl = imageUrl.trim(),
+                        youtubeUrl = youtubeUrl.trim(),
                         youtubeThumbnailUrl = finalThumb,
                         isBreaking = isBreaking || newsType == "BREAKING",
                         showComments = showComments,
@@ -652,8 +650,8 @@ fun ArticleEditorDialog(
                         newsType = newsType,
                         fontFamily = fontFamily,
                         location = location,
-                        imageUrl = imageUrl,
-                        youtubeUrl = youtubeUrl,
+                        imageUrl = imageUrl.trim(),
+                        youtubeUrl = youtubeUrl.trim(),
                         youtubeThumbnailUrl = finalThumb,
                         isBreaking = isBreaking || newsType == "BREAKING",
                         showComments = showComments,
@@ -667,10 +665,14 @@ fun ArticleEditorDialog(
                 },
                 modifier = Modifier.testTag("save_article_button"),
                 shape = RoundedCornerShape(12.dp),
-                enabled = !isPublishing
+                enabled = !isPublishing && !isUploading
             ) {
                 if (isPublishing) {
                     CircularProgressIndicator(modifier = Modifier.size(16.dp), color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 2.dp)
+                } else if (isUploading) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 2.dp)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Uploading Photo...")
                 } else {
                     Icon(Icons.Default.Publish, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))

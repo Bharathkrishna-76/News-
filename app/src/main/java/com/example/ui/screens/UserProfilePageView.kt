@@ -12,6 +12,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -291,11 +292,14 @@ fun UserProfilePageView(
                     ) {
                         // Profile Avatar (Google Photo or Initial)
                         if (!photoUrl.isNullOrBlank()) {
-                            AsyncImage(
-                                model = ImageRequest.Builder(context)
+                            val avatarRequest = remember(photoUrl, context) {
+                                ImageRequest.Builder(context)
                                     .data(photoUrl)
                                     .crossfade(true)
-                                    .build(),
+                                    .build()
+                            }
+                            AsyncImage(
+                                model = avatarRequest,
                                 contentDescription = "Profile Photo",
                                 modifier = Modifier
                                     .size(80.dp)

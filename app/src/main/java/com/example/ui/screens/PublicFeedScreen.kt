@@ -95,7 +95,10 @@ fun PublicFeedScreen(
     val streakBanner by viewModel.streakMilestoneBanner.collectAsState()
     val inAppNotifications by viewModel.inAppNotifications.collectAsState()
     val unreadNotificationCount by viewModel.unreadNotificationCount.collectAsState()
-    val currentUser = Firebase.auth.currentUser
+    val userLocationName by viewModel.userLocationName.collectAsState()
+    val userTemperature by viewModel.userTemperature.collectAsState()
+    val weatherIcon by viewModel.weatherIcon.collectAsState()
+    val currentUser by viewModel.currentUser.collectAsState()
     
     val credentialManager = remember { androidx.credentials.CredentialManager.create(context) }
     val scope = rememberCoroutineScope()
@@ -103,6 +106,19 @@ fun PublicFeedScreen(
     var showProfileEditDialog by remember { mutableStateOf(false) }
     var showStreakDialog by remember { mutableStateOf(false) }
     var showNotificationsDialog by remember { mutableStateOf(false) }
+    var showWeatherCityDialog by remember { mutableStateOf(false) }
+
+    if (showWeatherCityDialog) {
+        WeatherCityPickerDialog(
+            currentCity = userLocationName,
+            onSelectCity = { chosenCity ->
+                viewModel.selectWeatherCity(chosenCity)
+                showWeatherCityDialog = false
+                android.widget.Toast.makeText(context, "Weather updated for $chosenCity", android.widget.Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = { showWeatherCityDialog = false }
+        )
+    }
 
     if (showStreakDialog) {
         UserStreakDetailsDialog(
@@ -164,10 +180,32 @@ fun PublicFeedScreen(
     val hasAcceptedTerms by viewModel.hasAcceptedTerms.collectAsState()
     var termsChecked by remember(hasAcceptedTerms) { mutableStateOf(hasAcceptedTerms) }
     var showFullTermsPreview by remember { mutableStateOf(!hasAcceptedTerms) }
-    var showStartupSignInDialog by remember { mutableStateOf(Firebase.auth.currentUser == null) }
+    var attemptedAutoSignIn by remember { mutableStateOf(false) }
+    var showStartupSignInDialog by remember(currentUser) { mutableStateOf(currentUser == null) }
 
-    LaunchedEffect(Firebase.auth.currentUser) {
-        showStartupSignInDialog = Firebase.auth.currentUser == null
+    LaunchedEffect(currentUser, hasAcceptedTerms) {
+        if (currentUser != null) {
+            showStartupSignInDialog = false
+        } else if (hasAcceptedTerms && !attemptedAutoSignIn) {
+            attemptedAutoSignIn = true
+            isSigningInGoogle = true
+            com.example.util.GoogleSignInHelper.attemptAutoSignIn(
+                context = context,
+                credentialManager = credentialManager,
+                scope = scope,
+                onSuccess = { user ->
+                    isSigningInGoogle = false
+                    showStartupSignInDialog = false
+                    viewModel.loadUserProfile(user)
+                },
+                onUnauthenticated = {
+                    isSigningInGoogle = false
+                    showStartupSignInDialog = true
+                }
+            )
+        } else {
+            showStartupSignInDialog = true
+        }
     }
 
     if (showStartupSignInDialog) {
@@ -348,21 +386,7 @@ fun PublicFeedScreen(
         )
     }
 
-    fun normalizeVersion(v: String): String = v.trim().lowercase().removePrefix("v")
-    fun isVersionNewer(latest: String, current: String): Boolean {
-        val cleanLatest = normalizeVersion(latest)
-        val cleanCurrent = normalizeVersion(current)
-        if (cleanLatest == cleanCurrent) return false
-        val latestParts = cleanLatest.split('.').mapNotNull { it.toIntOrNull() }
-        val currentParts = cleanCurrent.split('.').mapNotNull { it.toIntOrNull() }
-        for (i in 0 until maxOf(latestParts.size, currentParts.size)) {
-            val l = latestParts.getOrElse(i) { 0 }
-            val c = currentParts.getOrElse(i) { 0 }
-            if (l > c) return true
-            if (l < c) return false
-        }
-        return cleanLatest != cleanCurrent
-    }
+    fun normalizeVersion(v: String): String = AppConfig.normalizeVersion(v)
 
     val currentAppVersion = com.example.BuildConfig.VERSION_NAME
     val prefs = remember { context.getSharedPreferences("cityvoice_prefs", android.content.Context.MODE_PRIVATE) }
@@ -375,12 +399,12 @@ fun PublicFeedScreen(
         activeNavTab = FeedNavigationTab.HEADLINES
     }
 
-    LaunchedEffect(appConfig.updateBroadcastActive, appConfig.latestVersion, appConfig.isAppSuspended) {
+    LaunchedEffect(appConfig.updateBroadcastActive, appConfig.latestVersion, appConfig.isAppSuspended, appConfig.updateApkUrl) {
         val latestNormal = normalizeVersion(appConfig.latestVersion)
-        val isNewer = isVersionNewer(appConfig.latestVersion, currentAppVersion)
-        if (!appConfig.isAppSuspended && appConfig.updateBroadcastActive && isNewer && dismissedVersion != latestNormal) {
+        val isReady = appConfig.isUpdateReadyForUser(currentAppVersion)
+        if (isReady && dismissedVersion != latestNormal) {
             showAppUpdateModal = true
-        } else if (appConfig.isAppSuspended) {
+        } else if (!isReady) {
             showAppUpdateModal = false
         }
     }
@@ -413,11 +437,7 @@ fun PublicFeedScreen(
         }
     }
 
-    // Live Weather & Device Location (observed from ViewModel)
-    val userLocationName by viewModel.userLocationName.collectAsState()
-    val userTemperature by viewModel.userTemperature.collectAsState()
-    val weatherIcon by viewModel.weatherIcon.collectAsState()
-
+    // Live Weather (manual city selection — zero device location access)
     LaunchedEffect(Unit) {
         viewModel.fetchLiveWeather()
     }
@@ -474,18 +494,6 @@ fun PublicFeedScreen(
         SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(Date())
     }
 
-    // Live pulsating beacon
-    val infiniteTransition = rememberInfiniteTransition(label = "pulse_live")
-    val pulseScale by infiniteTransition.animateFloat(
-        initialValue = 0.85f,
-        targetValue = 1.3f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(850),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulse_scale"
-    )
-
     fun shareArticle(article: NewsArticle) {
         val shareText = "${article.title}\n\n${article.summary.ifBlank { article.content.take(150) }}...\n\nRead more on ${appConfig.appName}"
         val sendIntent = Intent().apply {
@@ -533,7 +541,7 @@ fun PublicFeedScreen(
                         .statusBarsPadding()
                         .padding(horizontal = 14.dp, vertical = 8.dp)
                 ) {
-                    val user = Firebase.auth.currentUser
+                    val user = currentUser
                     val userEmail = user?.email?.trim()?.lowercase().orEmpty()
                     val isSuperAdmin = userEmail == "echo.cloud76@gmail.com"
                     val isStaff = isSuperAdmin || (currentUserProfile != null && (currentUserProfile!!.isAdmin || currentUserProfile!!.isReporter))
@@ -568,10 +576,11 @@ fun PublicFeedScreen(
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     if (appConfig.customLogoUrl.isNotBlank()) {
-                                        AsyncImage(
-                                            model = com.example.util.ImageStorageHelper.resolveImageModel(appConfig.customLogoUrl),
+                                        CityVoiceImage(
+                                            source = appConfig.customLogoUrl,
                                             contentDescription = "Logo",
                                             contentScale = ContentScale.Crop,
+                                            showBrandedFallbackOnError = false,
                                             modifier = Modifier.fillMaxSize()
                                         )
                                     } else {
@@ -599,13 +608,7 @@ fun PublicFeedScreen(
                                         modifier = Modifier.weight(1f, fill = false)
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Box(
-                                        modifier = Modifier
-                                            .size(7.dp)
-                                            .scale(pulseScale)
-                                            .clip(CircleShape)
-                                            .background(LiveBroadcastRed)
-                                    )
+                                    LivePulseDot()
                                     Spacer(modifier = Modifier.width(3.dp))
                                     Text(
                                         text = "LIVE",
@@ -694,16 +697,6 @@ fun PublicFeedScreen(
                     Spacer(modifier = Modifier.height(6.dp))
 
                     // Row 2: Role/Edition Info & Animated Weather Capsule (plenty of horizontal space on all devices)
-                    val weatherRotation by infiniteTransition.animateFloat(
-                        initialValue = 0f,
-                        targetValue = 15f,
-                        animationSpec = infiniteRepeatable(
-                            animation = tween(2000, easing = androidx.compose.animation.core.LinearEasing),
-                            repeatMode = RepeatMode.Reverse
-                        ),
-                        label = "weather_rotate"
-                    )
-
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -753,7 +746,7 @@ fun PublicFeedScreen(
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
                             border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)),
                             modifier = Modifier
-                                .clickable { viewModel.fetchDeviceLocation(context) }
+                                .clickable { showWeatherCityDialog = true }
                                 .testTag("weather_pill")
                         ) {
                             Row(
@@ -761,8 +754,8 @@ fun PublicFeedScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.LocationOn,
-                                    contentDescription = "Location",
+                                    imageVector = Icons.Outlined.LocationCity,
+                                    contentDescription = "Weather City",
                                     tint = SecondaryTeal,
                                     modifier = Modifier.size(13.dp)
                                 )
@@ -777,20 +770,9 @@ fun PublicFeedScreen(
                                     modifier = Modifier.widthIn(max = 110.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = weatherIcon,
-                                    fontSize = 13.sp,
-                                    modifier = Modifier.graphicsLayer { rotationZ = weatherRotation }
-                                )
-                                Spacer(modifier = Modifier.width(3.dp))
-                                Text(
-                                    text = userTemperature,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier.scale(pulseScale)
+                                AnimatedWeatherStatus(
+                                    weatherIcon = weatherIcon,
+                                    userTemperature = userTemperature
                                 )
                             }
                         }
@@ -965,9 +947,11 @@ fun PublicFeedScreen(
                     onEditProfile = { showProfileEditDialog = true },
                     onOpenAdmin = onNavigateToAdmin,
                     onSignOut = {
-                        Firebase.auth.signOut()
-                        viewModel.loadUserProfile(null)
-                        android.widget.Toast.makeText(context, "Signed out successfully", android.widget.Toast.LENGTH_SHORT).show()
+                        viewModel.detachObserversBeforeSignOut()
+                        com.example.util.GoogleSignInHelper.signOutAsync(credentialManager, scope) {
+                            viewModel.loadUserProfile(null)
+                            android.widget.Toast.makeText(context, "Signed out successfully", android.widget.Toast.LENGTH_SHORT).show()
+                        }
                     },
                     isSigningIn = isSigningInGoogle,
                     likedCount = likedIds.size,
@@ -1029,11 +1013,8 @@ fun PublicFeedScreen(
                     }
                 }
 
-                // In-App Update Top Floating Alert Banner (when broadcast is active AND version differs)
-                val isUpdateAvailable = !appConfig.isAppSuspended && 
-                        appConfig.updateBroadcastActive && 
-                        normalizeVersion(appConfig.latestVersion) != normalizeVersion(currentAppVersion) &&
-                        !dismissedUpdateSession
+                // In-App Update Top Floating Alert Banner (only when broadcast is active, version is newer, AND admin uploaded an APK)
+                val isUpdateAvailable = appConfig.isUpdateReadyForUser(currentAppVersion) && !dismissedUpdateSession
 
                 if (isUpdateAvailable) {
                     Surface(
@@ -1314,7 +1295,7 @@ fun PublicFeedScreen(
                                     isLiked = isLiked,
                                     onBookmarkClick = { viewModel.toggleBookmark(article.id) },
                                     onLikeClick = {
-                                        if (Firebase.auth.currentUser == null) {
+                                        if (currentUser == null) {
                                             android.widget.Toast.makeText(context, "Please sign in with Google to like reports.", android.widget.Toast.LENGTH_SHORT).show()
                                             showStartupSignInDialog = true
                                         } else {
@@ -1335,7 +1316,7 @@ fun PublicFeedScreen(
                                     isLiked = isLiked,
                                     onBookmarkClick = { viewModel.toggleBookmark(article.id) },
                                     onLikeClick = {
-                                        if (Firebase.auth.currentUser == null) {
+                                        if (currentUser == null) {
                                             android.widget.Toast.makeText(context, "Please sign in with Google to like reports.", android.widget.Toast.LENGTH_SHORT).show()
                                             showStartupSignInDialog = true
                                         } else {
@@ -1356,7 +1337,7 @@ fun PublicFeedScreen(
                                     isLiked = isLiked,
                                     onBookmarkClick = { viewModel.toggleBookmark(article.id) },
                                     onLikeClick = {
-                                        if (Firebase.auth.currentUser == null) {
+                                        if (currentUser == null) {
                                             android.widget.Toast.makeText(context, "Please sign in with Google to like reports.", android.widget.Toast.LENGTH_SHORT).show()
                                             showStartupSignInDialog = true
                                         } else {
@@ -1418,15 +1399,55 @@ fun PublicFeedScreen(
 // 🌟 Google News & Dailyhunt Premium Components
 // ---------------------------------------------------------------------------
 
-fun buildImageRequest(context: Context, data: Any?): coil.request.ImageRequest {
-    val resolvedData = if (data is String) com.example.util.ImageStorageHelper.resolveImageModel(data) else data
-    return coil.request.ImageRequest.Builder(context)
-        .data(resolvedData)
-        .crossfade(true)
-        .setHeader("User-Agent", "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36")
-        .diskCachePolicy(coil.request.CachePolicy.ENABLED)
-        .memoryCachePolicy(coil.request.CachePolicy.ENABLED)
-        .build()
+@Composable
+private fun LivePulseDot() {
+    val infiniteTransition = rememberInfiniteTransition(label = "pulse_live")
+    val pulseScale by infiniteTransition.animateFloat(
+        initialValue = 0.85f,
+        targetValue = 1.3f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(850),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "pulse_scale"
+    )
+    Box(
+        modifier = Modifier
+            .size(7.dp)
+            .scale(pulseScale)
+            .clip(CircleShape)
+            .background(LiveBroadcastRed)
+    )
+}
+
+@Composable
+private fun AnimatedWeatherStatus(weatherIcon: String, userTemperature: String) {
+    val infiniteTransition = rememberInfiniteTransition(label = "weather_anim")
+    val weatherRotation by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 15f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(2000, easing = androidx.compose.animation.core.LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "weather_rotate"
+    )
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text = weatherIcon,
+            fontSize = 13.sp,
+            modifier = Modifier.graphicsLayer { rotationZ = weatherRotation }
+        )
+        Spacer(modifier = Modifier.width(3.dp))
+        Text(
+            text = userTemperature,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.ExtraBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            softWrap = false
+        )
+    }
 }
 
 @Composable
@@ -1526,8 +1547,8 @@ fun GoogleNewsLeadHeroCard(
                         .fillMaxWidth()
                         .height(210.dp)
                 ) {
-                    AsyncImage(
-                        model = buildImageRequest(LocalContext.current, thumbnail),
+                    CityVoiceImage(
+                        source = thumbnail,
                         contentDescription = article.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
@@ -1836,8 +1857,8 @@ fun GoogleNewsCompactRowCard(
                             .size(92.dp)
                             .clip(RoundedCornerShape(14.dp))
                     ) {
-                        AsyncImage(
-                            model = buildImageRequest(LocalContext.current, thumbnail),
+                        CityVoiceImage(
+                            source = thumbnail,
                             contentDescription = article.title,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
@@ -1989,8 +2010,8 @@ fun DailyhuntVideoCard(
                     .fillMaxWidth()
                     .height(180.dp)
             ) {
-                AsyncImage(
-                    model = buildImageRequest(LocalContext.current, thumbnail),
+                CityVoiceImage(
+                    source = thumbnail,
                     contentDescription = article.title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
@@ -2360,3 +2381,76 @@ fun AppSuspendedView(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun WeatherCityPickerDialog(
+    currentCity: String,
+    onSelectCity: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var customCity by remember(currentCity) { mutableStateOf(currentCity) }
+    val presetCities = remember {
+        listOf(
+            "Bengaluru", "Mysuru", "Mangaluru", "Hubballi",
+            "Belagavi", "Davanagere", "Shivamogga", "Kalaburagi",
+            "Tumakuru", "Udupi", "Ballari", "Hyderabad", "Chennai", "Mumbai"
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Outlined.LocationCity, contentDescription = null, tint = SecondaryTeal)
+                Text("Select Weather City", fontWeight = FontWeight.Bold)
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Choose your city manually for live weather updates. No device or background location is ever accessed.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                OutlinedTextField(
+                    value = customCity,
+                    onValueChange = { customCity = it },
+                    label = { Text("City Name") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("weather_city_input"),
+                    shape = RoundedCornerShape(12.dp)
+                )
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    presetCities.forEach { city ->
+                        FilterChip(
+                            selected = customCity.equals(city, ignoreCase = true),
+                            onClick = { customCity = city },
+                            label = { Text(city, fontSize = 11.sp) }
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSelectCity(customCity.trim().ifBlank { "Bengaluru" }) },
+                colors = ButtonDefaults.buttonColors(containerColor = PrimaryIndigo),
+                modifier = Modifier.testTag("weather_city_save_button")
+            ) {
+                Text("Update Weather", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
+}

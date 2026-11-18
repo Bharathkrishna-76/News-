@@ -440,3 +440,126 @@ test("Comments, Watch Time Logs, and User Streaks enforce ownership and strict q
   await assertSucceeds(aliceDb.collection("user_streaks").where("userId", "==", ALICE_UID).get());
   await assertSucceeds(adminDb.collection("user_streaks").get());
 });
+
+// --- 7. NEW USER SIGNUP VISIBILITY OF OLD FEED & MULTI-DOT INVITES ---
+
+test("New user signing up immediately sees all pre-published old feed articles and multi-dot reporter invite activates cleanly", async () => {
+  const adminDb = adminContext().firestore();
+  const newUserUid = "new_signup_user_901";
+  const newUserEmail = "new.user.reader@example.com";
+  const newUserDb = verifiedContext(newUserUid, newUserEmail).firestore();
+
+  // Admin published articles BEFORE the new user ever existed
+  await assertSucceeds(
+    adminDb.collection("news_articles").doc("old_story_1").set({
+      title: "Historical Archive Report",
+      content: "Published weeks before new user joined.",
+      summary: "Archive summary",
+      category: "Civic",
+      language: "English",
+      newsType: "FEED",
+      authorName: "CityVoice Admin",
+      authorId: ADMIN_UID,
+      viewsCount: 42,
+      likesCount: 7,
+      totalWatchTimeSeconds: 180,
+      watchSessionsCount: 10,
+      likedBy: [],
+      createdAt: tsNow(),
+      updatedAt: tsNow(),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("news_articles").doc("old_story_2").set({
+      title: "City Bridge Opening",
+      content: "Second pre-existing feed item.",
+      summary: "Bridge opens",
+      category: "Local",
+      language: "English",
+      newsType: "BREAKING",
+      isBreaking: true,
+      authorName: "CityVoice Admin",
+      authorId: ADMIN_UID,
+      viewsCount: 15,
+      likesCount: 2,
+      totalWatchTimeSeconds: 60,
+      watchSessionsCount: 3,
+      likedBy: [],
+      createdAt: tsNow(),
+      updatedAt: tsNow(),
+    })
+  );
+
+  // Brand-new reader registers their own profile and immediately lists all news_articles
+  await assertSucceeds(
+    newUserDb.collection("users").doc(newUserUid).set({
+      email: newUserEmail,
+      displayName: "New Reader",
+      role: "READER",
+      isActive: true,
+      status: "ACTIVE",
+      licenseDays: 0,
+      licenseExpiresAtMillis: 0,
+      createdAt: tsNow(),
+      updatedAt: tsNow(),
+    })
+  );
+
+  const feedSnapshot = await assertSucceeds(newUserDb.collection("news_articles").get());
+  const ids = feedSnapshot.docs.map((d) => d.id);
+  if (!ids.includes("old_story_1") || !ids.includes("old_story_2")) {
+    throw new Error(`Expected both old_story_1 and old_story_2, got: ${ids.join(", ")}`);
+  }
+
+  // Reader still cannot seed or tamper with news_articles
+  await assertFails(
+    newUserDb.collection("news_articles").doc("seed_hack").set({
+      title: "Unauthorized Seed",
+      content: "Should be denied",
+      category: "Local",
+      language: "English",
+      newsType: "FEED",
+      authorName: "New Reader",
+      authorId: newUserUid,
+      createdAt: tsNow(),
+      updatedAt: tsNow(),
+    })
+  );
+
+  // Multi-dot email invite activation check
+  const multiDotUid = "rep_multidot_uid";
+  const multiDotEmail = "john.doe.jr@sub.test.com";
+  const multiDotInviteId = "invite_john_doe_jr_at_sub_test_com";
+  const multiDotDb = verifiedContext(multiDotUid, multiDotEmail).firestore();
+
+  await assertSucceeds(
+    adminDb.collection("users").doc(multiDotInviteId).set({
+      email: multiDotEmail,
+      displayName: "John Doe Jr",
+      role: "REPORTER",
+      isActive: true,
+      status: "INVITED",
+      invitedBy: ADMIN_EMAIL,
+      licenseDays: 30,
+      licenseExpiresAtMillis: 0,
+      inviteToken: "inv_multidot",
+      createdAt: tsNow(),
+      updatedAt: tsNow(),
+    })
+  );
+  await assertSucceeds(
+    multiDotDb.collection("users").doc(multiDotUid).set({
+      email: multiDotEmail,
+      displayName: "John Doe Jr",
+      role: "REPORTER",
+      isActive: true,
+      status: "ACTIVE",
+      licenseDays: 30,
+      licenseExpiresAtMillis: Date.now() + 30 * 86400000,
+      createdAt: tsNow(),
+      updatedAt: tsNow(),
+    })
+  );
+  await assertSucceeds(multiDotDb.collection("users").doc(multiDotInviteId).delete());
+});
+

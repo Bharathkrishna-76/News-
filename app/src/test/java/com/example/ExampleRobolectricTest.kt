@@ -183,8 +183,10 @@ class NewsModelUnitTest {
   fun testAppConfigDefaultTermsAndBranding() {
     val cfg = com.example.model.AppConfig()
     assertEquals("CityVoice", cfg.appName)
-    assertEquals("v3.2.7", cfg.appVersion)
-    assertEquals("3.2.7", cfg.latestVersion)
+    assertEquals("v3.2.12", cfg.appVersion)
+    assertEquals("3.2.12", cfg.latestVersion)
+    assertEquals("", cfg.updateApkUrl)
+    assertEquals(false, cfg.hasUploadedApkUrl)
     assertTrue(cfg.termsAndConditionsNote.contains("CityVoice"))
     assertTrue(cfg.termsAndConditionsNote.contains("Google"))
     assertTrue(cfg.termsAndConditionsNote.contains("advertisements", ignoreCase = true))
@@ -308,5 +310,119 @@ class NewsModelUnitTest {
     )
     assertEquals(1, reopenDelta.newlyTriggered.size)
     assertEquals("article_admin_4", reopenDelta.newlyTriggered.first().articleId)
+  }
+
+  @Test
+  fun testManualCityWeatherPresetsContainMajorCities() {
+    val coords = com.example.ui.viewmodel.NewsViewModel.CITY_COORDINATES
+    assertTrue(coords.containsKey("bengaluru"))
+    assertTrue(coords.containsKey("mysuru"))
+    assertTrue(coords.containsKey("mangaluru"))
+    assertTrue(coords.containsKey("hubballi"))
+  }
+
+  @Test
+  fun testImageNormalizationAndYoutubeShortsExtraction() {
+    val helper = com.example.util.ImageStorageHelper
+    assertEquals(
+      "https://drive.google.com/uc?export=view&id=1AbCdEfGhIjK",
+      helper.normalizeImageUrl("  https://drive.google.com/file/d/1AbCdEfGhIjK/view?usp=sharing  ")
+    )
+    assertEquals(
+      "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+      NewsArticle.extractYouTubeThumbnail("https://www.youtube.com/shorts/dQw4w9WgXcQ")
+    )
+    assertEquals(
+      "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+      NewsArticle.extractYouTubeThumbnail("https://www.youtube.com/live/dQw4w9WgXcQ?feature=share")
+    )
+    assertEquals("", helper.normalizeImageUrl("  null "))
+    val fallbackArticle = NewsArticle(title = "Test", imageUrl = "   null  ")
+    assertEquals(NewsArticle.DEFAULT_NEWS_IMAGE_URL, fallbackArticle.effectiveThumbnail)
+    assertEquals(
+      "https://drive.google.com/uc?export=view&id=1AbCdEfGhIjK",
+      helper.resolveImageModel("https://drive.google.com/open?id=1AbCdEfGhIjK")
+    )
+  }
+
+  @Test
+  fun testThemeModeNormalizationAndResolution() {
+    val repoClass = com.example.data.NewsRepository
+    assertEquals("DARK", repoClass.normalizeThemeMode(" dark "))
+    assertEquals("LIGHT", repoClass.normalizeThemeMode("Light"))
+    assertEquals("SYSTEM", repoClass.normalizeThemeMode("unknown"))
+    assertEquals("SYSTEM", repoClass.normalizeThemeMode(null))
+
+    assertTrue(repoClass.resolveIsDarkTheme("DARK", isSystemInDark = false))
+    assertEquals(false, repoClass.resolveIsDarkTheme("LIGHT", isSystemInDark = true))
+    assertTrue(repoClass.resolveIsDarkTheme("SYSTEM", isSystemInDark = true))
+    assertEquals(false, repoClass.resolveIsDarkTheme("SYSTEM", isSystemInDark = false))
+  }
+
+  @Test
+  fun testUpdateReadyRequiresAdminUploadedApkAndNewerVersion() {
+    // 1. Default config has no uploaded APK and broadcast off -> never ready
+    val defaultCfg = com.example.model.AppConfig()
+    assertEquals(false, defaultCfg.isUpdateReadyForUser("3.2.11"))
+
+    // 2. Broadcast active with legacy preview URL only -> blocked (not admin-uploaded)
+    val legacyPreviewCfg = com.example.model.AppConfig(
+      latestVersion = "3.2.12",
+      updateBroadcastActive = true,
+      updateApkUrl = com.example.model.AppConfig.LEGACY_PREVIEW_APK_URL
+    )
+    assertEquals(false, legacyPreviewCfg.hasUploadedApkUrl)
+    assertEquals("", legacyPreviewCfg.resolvedUpdateApkUrl())
+    assertEquals(false, legacyPreviewCfg.isUpdateReadyForUser("3.2.11"))
+
+    // 3. Broadcast active with blank URL -> blocked
+    val blankUrlCfg = com.example.model.AppConfig(
+      latestVersion = "3.2.12",
+      updateBroadcastActive = true,
+      updateApkUrl = "   "
+    )
+    assertEquals(false, blankUrlCfg.isUpdateReadyForUser("3.2.11"))
+
+    // 4. Older/equal version -> blocked even with uploaded URL
+    val olderCfg = com.example.model.AppConfig(
+      latestVersion = "3.2.10",
+      updateBroadcastActive = true,
+      updateApkUrl = "https://example.com/CityVoice-v3.2.10.apk"
+    )
+    assertEquals(false, olderCfg.isUpdateReadyForUser("3.2.11"))
+
+    // 5. Valid uploaded Drive/HTTPS APK + newer version + active broadcast -> ready & auto-converted
+    val readyCfg = com.example.model.AppConfig(
+      latestVersion = "3.2.12",
+      updateBroadcastActive = true,
+      updateApkUrl = "https://drive.google.com/file/d/1XyZ987AbC/view?usp=sharing"
+    )
+    assertTrue(readyCfg.isUpdateReadyForUser("3.2.11"))
+    assertEquals(
+      "https://drive.usercontent.google.com/download?id=1XyZ987AbC&confirm=t&export=download",
+      readyCfg.resolvedUpdateApkUrl()
+    )
+  }
+
+  @Test
+  fun testEffectiveThumbnailPrefersUploadedImageOverStaleDefaultYoutubeThumb() {
+    val uploadedDataUri = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q=="
+    val nonVideoWithStaleThumb = NewsArticle(
+      id = "art_uploaded",
+      title = "Uploaded Feed Photo",
+      imageUrl = uploadedDataUri,
+      youtubeUrl = "",
+      youtubeThumbnailUrl = NewsArticle.DEFAULT_NEWS_IMAGE_URL
+    )
+    assertEquals(uploadedDataUri, nonVideoWithStaleThumb.effectiveThumbnail)
+
+    val emptyImagesFallback = NewsArticle(
+      id = "art_default",
+      title = "Text Only Story",
+      imageUrl = "",
+      youtubeUrl = "",
+      youtubeThumbnailUrl = ""
+    )
+    assertEquals(NewsArticle.DEFAULT_NEWS_IMAGE_URL, emptyImagesFallback.effectiveThumbnail)
   }
 }

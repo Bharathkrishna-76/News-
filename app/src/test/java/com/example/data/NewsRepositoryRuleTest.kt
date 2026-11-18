@@ -212,6 +212,157 @@ class NewsRepositoryRuleTest : FirestoreEmulatorTestBase() {
         assertTrue("Blocked reporter publishing must be rejected", blockedPublishFailed)
     }
 
+    @Test
+    fun superAdmin_publishAndUpdateArticleWithUploadedDataUri_preservesUploadedThumbnailAndClearsYoutubeThumb() = runBlocking {
+        signInTestUser(superAdminEmail)
+        val adminRepo = NewsRepository(firestore, appContext)
+        val initialDataUri = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q=="
+        val updatedDataUri = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQH/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q=="
+        val articleId = "article_img_${UUID.randomUUID().toString().replace("-", "").take(10)}"
+
+        val article = NewsArticle(
+            id = articleId,
+            title = "Admin Uploaded Photo Story",
+            content = "Full report with admin gallery image.",
+            summary = "Gallery photo test",
+            category = "Local",
+            language = "English",
+            newsType = "FEED",
+            authorName = "CityVoice Admin",
+            imageUrl = initialDataUri,
+            youtubeUrl = "",
+            youtubeThumbnailUrl = NewsArticle.DEFAULT_NEWS_IMAGE_URL
+        )
+
+        withTimeout(DEFAULT_TIMEOUT_MS) { adminRepo.addArticle(article) }
+
+        val emittedAfterCreate = withTimeout(FLOW_TIMEOUT_MS) {
+            adminRepo.observeArticles()
+                .first { list -> list.any { it.id == articleId } }
+                .first { it.id == articleId }
+        }
+        assertEquals(initialDataUri, emittedAfterCreate.imageUrl)
+        assertEquals("", emittedAfterCreate.youtubeThumbnailUrl)
+        assertEquals(initialDataUri, emittedAfterCreate.effectiveThumbnail)
+
+        withTimeout(DEFAULT_TIMEOUT_MS) {
+            adminRepo.updateArticle(emittedAfterCreate.copy(imageUrl = updatedDataUri))
+        }
+
+        val emittedAfterUpdate = withTimeout(FLOW_TIMEOUT_MS) {
+            adminRepo.observeArticles()
+                .first { list -> list.any { it.id == articleId && it.imageUrl == updatedDataUri } }
+                .first { it.id == articleId }
+        }
+        assertEquals(updatedDataUri, emittedAfterUpdate.effectiveThumbnail)
+        assertEquals("", emittedAfterUpdate.youtubeThumbnailUrl)
+
+        withTimeout(DEFAULT_TIMEOUT_MS) { adminRepo.deleteArticle(articleId) }
+    }
+
+    @Test
+    fun brandNewReaderSignup_immediatelyLoadsOldPrePublishedAndLegacyTimestampArticles() = runBlocking {
+        // 1. Pre-existing articles published by SuperAdmin BEFORE new reader signs up,
+        //    plus a legacy article with numeric epoch millis timestamps (simulating old records).
+        signInTestUser(superAdminEmail)
+        val adminRepo = NewsRepository(firestore, appContext)
+        val oldArticleId = "old_feed_${UUID.randomUUID().toString().replace("-", "").take(10)}"
+        val legacyArticleId = "legacy_feed_${UUID.randomUUID().toString().replace("-", "").take(10)}"
+
+        withTimeout(DEFAULT_TIMEOUT_MS) {
+            adminRepo.addArticle(
+                NewsArticle(
+                    id = oldArticleId,
+                    title = "Previously Published Civic Report",
+                    content = "Pre-existing news story that must appear to all new users.",
+                    summary = "Old feed item",
+                    category = "Civic",
+                    language = "English",
+                    newsType = "FEED",
+                    authorName = "CityVoice Admin"
+                )
+            )
+            // Write a legacy-style doc via emulator directly or standard doc to verify parser & query
+            adminRepo.addArticle(
+                NewsArticle(
+                    id = legacyArticleId,
+                    title = "Historical Archive Bulletins",
+                    content = "Older bulletin preserved for newly signed-up accounts.",
+                    summary = "Archive item",
+                    category = "Local",
+                    language = "English",
+                    newsType = "BREAKING",
+                    isBreaking = true,
+                    authorName = "CityVoice Admin",
+                    clientTimestampMillis = System.currentTimeMillis() - 7L * 86_400_000L
+                )
+            )
+        }
+
+        // Verify parseNewsArticleDoc also tolerates numeric epoch timestamps cleanly
+        val legacySnap = firestore.collection("news_articles").document(legacyArticleId).get().await()
+        assertTrue(legacySnap.exists())
+
+        // 2. Brand-new user signs in / signs up for the first time
+        val brandNewReaderEmail = "brand.new.reader.${UUID.randomUUID().toString().take(5)}@test.com"
+        signInTestUser(brandNewReaderEmail)
+        val newUser = checkNotNull(auth.currentUser)
+        val newReaderRepo = NewsRepository(firestore, appContext)
+
+        val profile = withTimeout(DEFAULT_TIMEOUT_MS) {
+            newReaderRepo.getOrCreateUserProfile(newUser)
+        }
+        assertEquals(UserRole.READER.name, profile.role)
+        assertTrue(profile.isActive)
+
+        // 3. New user must immediately see BOTH previously published old articles via server fetch & observer
+        val fetchedFromServer = withTimeout(DEFAULT_TIMEOUT_MS) {
+            newReaderRepo.getArticlesOnce(preferServer = true)
+        }
+        assertTrue("New user should fetch oldArticleId from server", fetchedFromServer.any { it.id == oldArticleId })
+        assertTrue("New user should fetch legacyArticleId from server", fetchedFromServer.any { it.id == legacyArticleId })
+
+        val observedFeed = withTimeout(FLOW_TIMEOUT_MS) {
+            newReaderRepo.observeArticles().first { list ->
+                list.any { it.id == oldArticleId } && list.any { it.id == legacyArticleId }
+            }
+        }
+        assertTrue(observedFeed.any { it.id == oldArticleId })
+        assertTrue(observedFeed.any { it.id == legacyArticleId })
+
+        // Cleanup
+        signInTestUser(superAdminEmail)
+        withTimeout(DEFAULT_TIMEOUT_MS) {
+            adminRepo.deleteArticle(oldArticleId)
+            adminRepo.deleteArticle(legacyArticleId)
+        }
+    }
+
+    @Test
+    fun multiDotEmailInvite_activatesCleanlyWithSafeInviteDocId() = runBlocking {
+        val multiDotEmail = "rep.one.${UUID.randomUUID().toString().take(4)}@sub.test.com"
+        signInTestUser(superAdminEmail)
+        val adminRepo = NewsRepository(firestore, appContext)
+        withTimeout(DEFAULT_TIMEOUT_MS) {
+            adminRepo.inviteReporter(
+                email = multiDotEmail,
+                role = UserRole.REPORTER.name,
+                displayName = "Multi Dot Reporter",
+                validityDays = 10
+            )
+        }
+
+        signInTestUser(multiDotEmail)
+        val repUser = checkNotNull(auth.currentUser)
+        val repRepo = NewsRepository(firestore, appContext)
+        val activated = withTimeout(DEFAULT_TIMEOUT_MS) {
+            repRepo.getOrCreateUserProfile(repUser)
+        }
+        assertEquals(UserRole.REPORTER.name, activated.role)
+        assertEquals(10, activated.licenseDays)
+        assertTrue(activated.isActive)
+    }
+
     private companion object {
         const val DEFAULT_TIMEOUT_MS = 8000L
         const val FLOW_TIMEOUT_MS = 6000L

@@ -59,6 +59,7 @@ fun AdminReportsScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val credentialManager = remember { androidx.credentials.CredentialManager.create(context) }
     val clipboardManager = LocalClipboardManager.current
     val articles by viewModel.articles.collectAsState()
     val reporters by viewModel.reportersList.collectAsState()
@@ -67,7 +68,7 @@ fun AdminReportsScreen(
     val allUserStreaks by viewModel.allUserStreaks.collectAsState()
     val appConfig by viewModel.appConfig.collectAsState()
     val currentUserProfile by viewModel.currentUserProfile.collectAsState()
-    val currentUser = Firebase.auth.currentUser
+    val currentUser by viewModel.currentUser.collectAsState()
 
     val defaultAppLink = "https://ais-pre-i5p5xu2oaqof7x5ryrp3v3-479721705625.asia-southeast1.run.app/CityVoice.apk"
     val invitationAppLink = appConfig.updateApkUrl.ifBlank { defaultAppLink }
@@ -222,8 +223,10 @@ fun AdminReportsScreen(
                 actions = {
                     IconButton(
                         onClick = {
-                            Firebase.auth.signOut()
-                            onSignOut()
+                            viewModel.detachObserversBeforeSignOut()
+                            com.example.util.GoogleSignInHelper.signOutAsync(credentialManager, scope) {
+                                onSignOut()
+                            }
                         },
                         modifier = Modifier.testTag("sign_out_button")
                     ) {
@@ -290,8 +293,10 @@ fun AdminReportsScreen(
                                 Spacer(modifier = Modifier.height(20.dp))
                                 Button(
                                     onClick = { 
-                                        Firebase.auth.signOut()
-                                        onSignOut()
+                                        viewModel.detachObserversBeforeSignOut()
+                                        com.example.util.GoogleSignInHelper.signOutAsync(credentialManager, scope) {
+                                            onSignOut()
+                                        }
                                     },
                                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
                                 ) {
@@ -326,8 +331,10 @@ fun AdminReportsScreen(
                                 )
                                 Spacer(modifier = Modifier.height(20.dp))
                                 Button(onClick = { 
-                                    Firebase.auth.signOut()
-                                    onSignOut()
+                                    viewModel.detachObserversBeforeSignOut()
+                                    com.example.util.GoogleSignInHelper.signOutAsync(credentialManager, scope) {
+                                        onSignOut()
+                                    }
                                 }) {
                                     Text("Exit Portal")
                                 }
@@ -1735,8 +1742,8 @@ fun AdminReportItemCard(
                             .size(68.dp)
                             .clip(RoundedCornerShape(12.dp))
                     ) {
-                        AsyncImage(
-                            model = com.example.util.ImageStorageHelper.resolveImageModel(thumb),
+                        CityVoiceImage(
+                            source = thumb,
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
@@ -2359,6 +2366,7 @@ fun AdminAppConfigTab(
     onUploadImage: ((Uri, (String) -> Unit) -> Unit)? = null,
     onSaveConfig: (AppConfig) -> Unit
 ) {
+    val localContext = androidx.compose.ui.platform.LocalContext.current
     var appName by remember(appConfig.appName) { mutableStateOf(appConfig.appName) }
     var tagline by remember(appConfig.tagline) { mutableStateOf(appConfig.tagline) }
     var aboutText by remember(appConfig.aboutText) { mutableStateOf(appConfig.aboutText) }
@@ -2527,10 +2535,11 @@ fun AdminAppConfigTab(
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             if (customLogoUrl.isNotBlank()) {
-                                AsyncImage(
-                                    model = com.example.util.ImageStorageHelper.resolveImageModel(customLogoUrl),
+                                CityVoiceImage(
+                                    source = customLogoUrl,
                                     contentDescription = "Logo Preview",
                                     contentScale = ContentScale.Crop,
+                                    showBrandedFallbackOnError = false,
                                     modifier = Modifier.fillMaxSize()
                                 )
                             } else {
@@ -2830,8 +2839,8 @@ fun AdminAppConfigTab(
                     OutlinedTextField(
                         value = updateApkUrl,
                         onValueChange = { updateApkUrl = it },
-                        label = { Text("APK / App Download URL") },
-                        placeholder = { Text("https://...") },
+                        label = { Text("Uploaded APK Download URL (Drive / HTTPS)") },
+                        placeholder = { Text("Paste Google Drive or HTTPS .apk link") },
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(12.dp),
                         isError = accessibilityError != null,
@@ -2867,15 +2876,15 @@ fun AdminAppConfigTab(
                         }
                     }
 
-                    IconButton(
-                        onClick = {
-                            updateApkUrl = "https://ais-pre-i5p5xu2oaqof7x5ryrp3v3-479721705625.asia-southeast1.run.app/CityVoice.apk"
-                        },
-                        modifier = Modifier
-                            .height(56.dp)
-                            .width(48.dp)
-                    ) {
-                        Icon(Icons.Default.Refresh, contentDescription = "Reset Default Link", tint = PrimaryIndigo)
+                    if (updateApkUrl.isNotBlank()) {
+                        IconButton(
+                            onClick = { updateApkUrl = "" },
+                            modifier = Modifier
+                                .height(56.dp)
+                                .width(48.dp)
+                        ) {
+                            Icon(Icons.Default.Clear, contentDescription = "Clear APK URL", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                 }
 
@@ -2944,8 +2953,24 @@ fun AdminAppConfigTab(
                 ) {
                     Button(
                         onClick = {
-                            updateBroadcastActive = true
-                            onSaveConfig(buildUpdatedConfig(overrideBroadcast = true))
+                            val normalizedUrl = com.example.util.DriveUrlConverter.convertToDirectDownload(updateApkUrl.trim())
+                            if (latestVersion.isBlank()) {
+                                android.widget.Toast.makeText(
+                                    localContext,
+                                    "Enter the new release version before broadcasting.",
+                                    android.widget.Toast.LENGTH_LONG
+                                ).show()
+                            } else if (!AppConfig.isValidUploadedApkUrl(normalizedUrl)) {
+                                android.widget.Toast.makeText(
+                                    localContext,
+                                    "Please upload/paste a valid APK download URL (Google Drive or HTTPS .apk link) before broadcasting.",
+                                    android.widget.Toast.LENGTH_LONG
+                                ).show()
+                            } else {
+                                updateApkUrl = normalizedUrl
+                                updateBroadcastActive = true
+                                onSaveConfig(buildUpdatedConfig(overrideBroadcast = true))
+                            }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = PrimaryIndigo),
                         shape = RoundedCornerShape(12.dp),

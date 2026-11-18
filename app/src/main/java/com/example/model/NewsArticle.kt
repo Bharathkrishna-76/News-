@@ -1,10 +1,15 @@
 package com.example.model
 
+import androidx.annotation.Keep
 import com.google.firebase.Timestamp
+import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.PropertyName
 import com.google.firebase.firestore.ServerTimestamp
 import java.io.Serializable
 import java.util.regex.Pattern
 
+@Keep
+@IgnoreExtraProperties
 data class NewsArticle(
     val id: String = "",
     val title: String = "",
@@ -20,7 +25,7 @@ data class NewsArticle(
     val youtubeUrl: String = "",
     val youtubeThumbnailUrl: String = "",
     val location: String = "City Center",
-    val isBreaking: Boolean = false,
+    @get:PropertyName("isBreaking") @PropertyName("isBreaking") val isBreaking: Boolean = false,
     val viewsCount: Long = 0L,
     val likesCount: Long = 0L,
     val totalWatchTimeSeconds: Long = 0L,
@@ -59,24 +64,28 @@ data class NewsArticle(
 
     val effectiveThumbnail: String
         get() {
-            if (youtubeThumbnailUrl.isNotBlank()) {
-                return youtubeThumbnailUrl.replace("img.youtube.com", "i.ytimg.com")
-            }
             if (youtubeUrl.isNotBlank()) {
                 val extracted = extractYouTubeThumbnail(youtubeUrl)
                 if (extracted.isNotBlank()) return extracted
+                val ytThumb = com.example.util.ImageStorageHelper.normalizeImageUrl(youtubeThumbnailUrl)
+                if (ytThumb.isNotBlank()) return ytThumb
             }
-            return if (imageUrl.isNotBlank()) imageUrl else "https://images.unsplash.com/photo-1504711434969-e33886168f5c?q=80&w=1000&auto=format&fit=crop"
+            val cleanImg = com.example.util.ImageStorageHelper.normalizeImageUrl(imageUrl)
+            if (cleanImg.isNotBlank()) return cleanImg
+            val legacyThumb = com.example.util.ImageStorageHelper.normalizeImageUrl(youtubeThumbnailUrl)
+            return legacyThumb.ifBlank { DEFAULT_NEWS_IMAGE_URL }
         }
 
     val isVideoArticle: Boolean
         get() = youtubeUrl.isNotBlank()
 
     companion object {
+        const val DEFAULT_NEWS_IMAGE_URL = "https://images.unsplash.com/photo-1504711434969-e33886168f5c?q=80&w=1000&auto=format&fit=crop"
+
         fun extractYouTubeId(url: String): String? {
             if (url.isBlank()) return null
-            val pattern = "(?:youtu\\.be\\/|youtube\\.com\\/(?:embed\\/|v\\/|watch\\?v=|watch\\?.+&v=))([\\w-]{11})"
-            val matcher = Pattern.compile(pattern, Pattern.CASE_INSENSITIVE).matcher(url)
+            val pattern = "(?:youtu\\.be\\/|youtube\\.com\\/(?:embed\\/|v\\/|shorts\\/|live\\/|watch\\?v=|watch\\?.+&v=))([\\w-]{11})"
+            val matcher = Pattern.compile(pattern, Pattern.CASE_INSENSITIVE).matcher(url.trim())
             return if (matcher.find()) matcher.group(1) else null
         }
 

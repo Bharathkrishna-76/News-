@@ -108,11 +108,7 @@ class MainActivity : ComponentActivity() {
 
             val themeMode by viewModel.themeMode.collectAsState()
             val systemDark = isSystemInDarkTheme()
-            val isDark = when (themeMode) {
-                "DARK" -> true
-                "LIGHT" -> false
-                else -> systemDark
-            }
+            val isDark = com.example.data.NewsRepository.resolveIsDarkTheme(themeMode, systemDark)
 
             CityVoiceTheme(darkTheme = isDark) {
                 Surface(

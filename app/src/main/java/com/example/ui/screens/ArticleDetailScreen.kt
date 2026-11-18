@@ -189,14 +189,8 @@ fun ArticleDetailScreen(
                             .height(230.dp)
                             .clip(RoundedCornerShape(24.dp))
                     ) {
-                        AsyncImage(
-                            model = coil.request.ImageRequest.Builder(LocalContext.current)
-                                .data(com.example.util.ImageStorageHelper.resolveImageModel(thumbnail))
-                                .crossfade(true)
-                                .setHeader("User-Agent", "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36")
-                                .diskCachePolicy(coil.request.CachePolicy.ENABLED)
-                                .memoryCachePolicy(coil.request.CachePolicy.ENABLED)
-                                .build(),
+                        CityVoiceImage(
+                            source = thumbnail,
                             contentDescription = article.title,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()

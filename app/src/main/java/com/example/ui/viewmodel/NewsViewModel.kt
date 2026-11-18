@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.tasks.await
 import java.util.Calendar
 import java.util.Locale
 
@@ -28,13 +29,21 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = NewsRepository(application)
     private var reportersJob: Job? = null
     private var cloudObserversJob: Job? = null
+    private val _currentUser = MutableStateFlow<FirebaseUser?>(Firebase.auth.currentUser)
+    val currentUser: StateFlow<FirebaseUser?> = _currentUser
+
     private val authStateListener = com.google.firebase.auth.FirebaseAuth.AuthStateListener { firebaseAuth ->
         val user = firebaseAuth.currentUser
+        _currentUser.value = user
         if (user != null) {
             startCloudObservers(user)
         } else {
             stopCloudObservers()
         }
+    }
+
+    fun detachObserversBeforeSignOut() {
+        stopCloudObservers()
     }
 
     private val _deletedArticleIds = MutableStateFlow<Set<String>>(repository.getLocalDeletedArticleIds())
@@ -240,11 +249,14 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
         _hasAcceptedTerms.value = true
     }
 
-    // Theme mode: "SYSTEM", "DARK", "LIGHT"
-    private val _themeMode = MutableStateFlow("SYSTEM")
+    // Theme mode: "SYSTEM", "DARK", "LIGHT" (persisted synchronously via SharedPreferences)
+    private val _themeMode = MutableStateFlow(repository.getSavedThemeMode())
     val themeMode: StateFlow<String> = _themeMode
 
-    // Live Weather & Location
+    // Live Weather (zero device/background location permissions — manual or profile city only)
+    private val weatherPrefs by lazy {
+        getApplication<Application>().getSharedPreferences("cityvoice_weather", Context.MODE_PRIVATE)
+    }
     private val _userLocationName = MutableStateFlow("Bengaluru")
     val userLocationName: StateFlow<String> = _userLocationName
 
@@ -254,10 +266,11 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
     private val _weatherIcon = MutableStateFlow("⛅")
     val weatherIcon: StateFlow<String> = _weatherIcon
 
-    private var hasFetchedLocation = false
-    private var locationListener: android.location.LocationListener? = null
-
     init {
+        val savedCity = weatherPrefs.getString("selected_city", "")?.trim().orEmpty()
+        if (savedCity.isNotBlank()) {
+            _userLocationName.value = savedCity
+        }
         val initialHistory = repository.getNotificationHistory(currentNotifUserKey())
         refreshNotificationStatesFromHistory(currentNotifUserKey(), initialHistory)
         Firebase.auth.addAuthStateListener(authStateListener)
@@ -287,9 +300,16 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
     private fun startCloudObservers(user: FirebaseUser) {
         cloudObserversJob?.cancel()
         hasReceivedLiveArticleSnapshot = false
+        _isLoading.value = latestFirestoreArticles.isEmpty()
         val persistedHistory = repository.getNotificationHistory(user.uid)
         refreshNotificationStatesFromHistory(user.uid, persistedHistory)
         cloudObserversJob = viewModelScope.launch {
+            // Ensure Firebase Auth ID token is ready before attaching Firestore listeners/queries
+            // so brand-new signups never hit a transient PERMISSION_DENIED token handoff race.
+            try {
+                user.getIdToken(false).await()
+            } catch (_: Exception) {}
+
             launch(Dispatchers.IO) {
                 try {
                     repository.seedInitialDataIfNeeded()
@@ -318,7 +338,36 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
                     }
             }
 
-            refreshArticles()
+            launch {
+                // Force a server-preferred fetch right after login so ALL previously published old feeds
+                // appear immediately for newly signed-up or newly signed-in users.
+                val firstPass = try {
+                    repository.getArticlesOnce(preferServer = true)
+                } catch (e: Exception) {
+                    Log.w("NewsViewModel", "Initial server feed sync note: ${e.message}")
+                    emptyList()
+                }
+                if (firstPass.isNotEmpty()) {
+                    latestFirestoreArticles = (firstPass + latestFirestoreArticles).distinctBy { it.id }
+                    rebuildArticlesList()
+                    processIncomingArticlesForNotifications(firstPass)
+                } else {
+                    // Brief follow-up retry in case Auth token propagation took a moment on cold signup
+                    kotlinx.coroutines.delay(1500L)
+                    val retryPass = try {
+                        repository.getArticlesOnce(preferServer = true)
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                    if (retryPass.isNotEmpty()) {
+                        latestFirestoreArticles = (retryPass + latestFirestoreArticles).distinctBy { it.id }
+                        rebuildArticlesList()
+                        processIncomingArticlesForNotifications(retryPass)
+                    } else {
+                        _isLoading.value = false
+                    }
+                }
+            }
 
             launch {
                 var prevSuspended: Boolean? = null
@@ -381,7 +430,8 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setThemeMode(mode: String) {
-        _themeMode.value = mode
+        val persisted = repository.saveThemeMode(mode)
+        _themeMode.value = persisted
     }
 
     fun setSearchQuery(query: String) {
@@ -603,13 +653,15 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshArticles() {
         viewModelScope.launch {
             try {
-                val fresh = repository.getArticlesOnce()
+                val fresh = repository.getArticlesOnce(preferServer = true)
                 if (fresh.isNotEmpty()) {
                     latestFirestoreArticles = (fresh + latestFirestoreArticles).distinctBy { it.id }
                     rebuildArticlesList()
                 }
             } catch (e: Exception) {
                 Log.w("NewsViewModel", "Manual refresh notice: ${e.message}")
+            } finally {
+                _isLoading.value = false
             }
         }
     }
@@ -660,11 +712,17 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
     fun updateArticle(article: NewsArticle, onSuccess: () -> Unit, onError: (String) -> Unit) {
         viewModelScope.launch {
             val previousArticles = _articles.value
+            val previousLatest = latestFirestoreArticles
             val currentList = previousArticles.toMutableList()
             val index = currentList.indexOfFirst { it.id == article.id }
             if (index != -1) {
                 currentList[index] = article
                 _articles.value = currentList
+            }
+            if (article.id.isNotBlank()) {
+                pendingLocalArticles[article.id] = article
+                latestFirestoreArticles = latestFirestoreArticles.map { if (it.id == article.id) article else it }
+                rebuildArticlesList()
             }
             try {
                 repository.updateArticle(article)
@@ -672,6 +730,8 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
                 onSuccess()
             } catch (e: Exception) {
                 Log.e("NewsViewModel", "Remote update failed: ${e.message}", e)
+                pendingLocalArticles.remove(article.id)
+                latestFirestoreArticles = previousLatest
                 _articles.value = previousArticles
                 onError(e.localizedMessage ?: "Failed to update news report. Check network/authorization.")
             }
@@ -951,12 +1011,29 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // --- Weather & Location ---
+    // --- Weather (Zero Location Access — Manual City / Profile City Only) ---
 
-    fun fetchLiveWeather(latitude: Double = 12.9716, longitude: Double = 77.5946) {
+    fun fetchLiveWeather(latitude: Double? = null, longitude: Double? = null) {
+        val targetLat: Double
+        val targetLon: Double
+        if (latitude != null && longitude != null) {
+            targetLat = latitude
+            targetLon = longitude
+        } else {
+            val savedLat = weatherPrefs.getFloat("selected_lat", Float.NaN)
+            val savedLon = weatherPrefs.getFloat("selected_lon", Float.NaN)
+            if (!savedLat.isNaN() && !savedLon.isNaN()) {
+                targetLat = savedLat.toDouble()
+                targetLon = savedLon.toDouble()
+            } else {
+                val preset = findPresetCoordinates(_userLocationName.value)
+                targetLat = preset?.first ?: 12.9716
+                targetLon = preset?.second ?: 77.5946
+            }
+        }
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                val urlStr = "https://api.open-meteo.com/v1/forecast?latitude=$latitude&longitude=$longitude&current_weather=true"
+                val urlStr = "https://api.open-meteo.com/v1/forecast?latitude=$targetLat&longitude=$targetLon&current_weather=true"
                 val connection = java.net.URL(urlStr).openConnection() as java.net.HttpURLConnection
                 connection.connectTimeout = 4000
                 connection.readTimeout = 4000
@@ -988,73 +1065,63 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun fetchDeviceLocation(context: Context, force: Boolean = false) {
-        if (hasFetchedLocation && !force) return
-        
-        fetchLiveWeather() // Default
-        
-        try {
-            val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as? android.location.LocationManager
-            val hasFine = androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
-            val hasCoarse = androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.ACCESS_COARSE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
-
-            if (hasFine || hasCoarse) {
-                val provider = when {
-                    locationManager?.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER) == true -> android.location.LocationManager.GPS_PROVIDER
-                    locationManager?.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER) == true -> android.location.LocationManager.NETWORK_PROVIDER
-                    else -> android.location.LocationManager.PASSIVE_PROVIDER
-                }
-                
-                val lastLoc = provider?.let { locationManager?.getLastKnownLocation(it) }
-                if (lastLoc != null) {
-                    processNewLocation(context, lastLoc)
-                }
-
-                if (provider != null && provider != android.location.LocationManager.PASSIVE_PROVIDER) {
-                    cleanupLocationListener()
-                    locationListener = object : android.location.LocationListener {
-                        override fun onLocationChanged(location: android.location.Location) {
-                            processNewLocation(context, location)
-                            cleanupLocationListener()
-                        }
-                        override fun onStatusChanged(p0: String?, p1: Int, p2: android.os.Bundle?) {}
-                        override fun onProviderEnabled(p0: String) {}
-                        override fun onProviderDisabled(p0: String) {}
-                    }
-                    locationManager?.requestLocationUpdates(provider, 0L, 0f, locationListener!!)
-                }
-            }
-        } catch (e: Exception) {
-            Log.e("NewsViewModel", "Location fetch error", e)
+    fun selectWeatherCity(cityName: String) {
+        val clean = cityName.trim()
+        if (clean.isBlank()) {
+            fetchLiveWeather()
+            return
         }
-        
-        hasFetchedLocation = true
-    }
+        val preset = findPresetCoordinates(clean)
+        if (preset != null) {
+            _userLocationName.value = clean
+            weatherPrefs.edit()
+                .putString("selected_city", clean)
+                .putFloat("selected_lat", preset.first.toFloat())
+                .putFloat("selected_lon", preset.second.toFloat())
+                .apply()
+            fetchLiveWeather(preset.first, preset.second)
+            return
+        }
 
-    private fun processNewLocation(context: Context, location: android.location.Location) {
-        fetchLiveWeather(location.latitude, location.longitude)
+        _userLocationName.value = clean
+        weatherPrefs.edit().putString("selected_city", clean).apply()
+
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                val geocoder = android.location.Geocoder(context, Locale.getDefault())
-                val addresses = geocoder.getFromLocation(location.latitude, location.longitude, 1)
-                val locality = addresses?.firstOrNull()?.let { it.locality ?: it.subAdminArea ?: it.adminArea }
-                if (!locality.isNullOrBlank()) {
-                    _userLocationName.value = locality
+                val encoded = java.net.URLEncoder.encode(clean, "UTF-8")
+                val urlStr = "https://geocoding-api.open-meteo.com/v1/search?name=$encoded&count=1&language=en&format=json"
+                val connection = java.net.URL(urlStr).openConnection() as java.net.HttpURLConnection
+                connection.connectTimeout = 4000
+                connection.readTimeout = 4000
+                if (connection.responseCode == 200) {
+                    val body = connection.inputStream.bufferedReader().use { it.readText() }
+                    val latMatch = Regex("\"latitude\":\\s*([0-9.-]+)").find(body)
+                    val lonMatch = Regex("\"longitude\":\\s*([0-9.-]+)").find(body)
+                    val nameMatch = Regex("\"name\":\\s*\"([^\"]+)\"").find(body)
+                    val lat = latMatch?.groupValues?.get(1)?.toDoubleOrNull()
+                    val lon = lonMatch?.groupValues?.get(1)?.toDoubleOrNull()
+                    val resolvedName = nameMatch?.groupValues?.get(1)?.takeIf { it.isNotBlank() } ?: clean
+                    if (lat != null && lon != null) {
+                        _userLocationName.value = resolvedName
+                        weatherPrefs.edit()
+                            .putString("selected_city", resolvedName)
+                            .putFloat("selected_lat", lat.toFloat())
+                            .putFloat("selected_lon", lon.toFloat())
+                            .apply()
+                        fetchLiveWeather(lat, lon)
+                        return@launch
+                    }
                 }
             } catch (_: Exception) {}
+            fetchLiveWeather()
         }
     }
 
-    fun cleanupLocationListener() {
-        locationListener?.let {
-            try {
-                val lm = getApplication<Application>().getSystemService(Context.LOCATION_SERVICE) as? android.location.LocationManager
-                lm?.removeUpdates(it)
-            } catch (e: Exception) {
-                Log.e("NewsViewModel", "Error removing location updates", e)
-            }
-            locationListener = null
-        }
+    private fun findPresetCoordinates(cityName: String): Pair<Double, Double>? {
+        val key = cityName.trim().lowercase()
+        return CITY_COORDINATES.entries.firstOrNull { (presetName, _) ->
+            key == presetName || key.contains(presetName)
+        }?.value
     }
 
     override fun onCleared() {
@@ -1064,10 +1131,35 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
         } catch (_: Exception) {}
         cloudObserversJob?.cancel()
         reportersJob?.cancel()
-        cleanupLocationListener()
     }
 
     companion object {
+        val CITY_COORDINATES: Map<String, Pair<Double, Double>> = mapOf(
+            "bengaluru" to (12.9716 to 77.5946),
+            "bangalore" to (12.9716 to 77.5946),
+            "mysuru" to (12.2958 to 76.6394),
+            "mysore" to (12.2958 to 76.6394),
+            "mangaluru" to (12.9141 to 74.8560),
+            "mangalore" to (12.9141 to 74.8560),
+            "hubballi" to (15.3647 to 75.1240),
+            "dharwad" to (15.4589 to 75.0078),
+            "belagavi" to (15.8497 to 74.4977),
+            "kalaburagi" to (17.3297 to 76.8343),
+            "davanagere" to (14.4644 to 75.9218),
+            "shivamogga" to (13.9299 to 75.5681),
+            "tumakuru" to (13.3379 to 77.1173),
+            "udupi" to (13.3409 to 74.7421),
+            "ballari" to (15.1394 to 76.9214),
+            "vijayapura" to (16.8302 to 75.7100),
+            "raichur" to (16.2120 to 77.3439),
+            "hassan" to (13.0072 to 76.0962),
+            "bidar" to (17.9104 to 77.5199),
+            "hyderabad" to (17.3850 to 78.4867),
+            "chennai" to (13.0827 to 80.2707),
+            "mumbai" to (19.0760 to 72.8777),
+            "delhi" to (28.6139 to 77.2090)
+        )
+
         fun getCuratedDefaultArticles(): List<NewsArticle> = listOf(
             NewsArticle(
                 id = "seed_1",

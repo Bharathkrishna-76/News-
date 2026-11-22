@@ -244,8 +244,8 @@ service cloud.firestore {
              isOptStr(data, 'helplineAddress', 300) &&
              isOptStr(data, 'appVersion', 40) &&
              isOptStr(data, 'secretPin', 20) &&
-             isOptStr(data, 'customLogoUrl', 750000) &&
-             isOptStr(data, 'defaultFontFamily', 40) &&
+             isOptStr(data, 'customLogoUrl', 950000) &&
+             isOptStr(data, 'defaultFontFamily', 80) &&
              isOptStr(data, 'scrollingMarqueeText', 1000) &&
              isOptStr(data, 'latestVersion', 40) &&
              isOptStr(data, 'updateTitle', 200) &&
@@ -257,6 +257,25 @@ service cloud.firestore {
              isOptStr(data, 'suspensionMessage', 1000) &&
              isValidStr(data.termsAndConditionsNote, 1, 10000) &&
              (!('updatedAtMillis' in data) || (data.updatedAtMillis is int && data.updatedAtMillis >= 0)) &&
+             isServerTime(data.updatedAt);
+    }
+
+    function isValidCustomFont(data) {
+      return data.keys().hasAll([
+               'name', 'fileName', 'format', 'fontDataBase64',
+               'fileSizeBytes', 'createdBy', 'createdAtMillis', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'name', 'fileName', 'format', 'fontDataBase64',
+               'fileSizeBytes', 'createdBy', 'createdAtMillis', 'updatedAt'
+             ]) &&
+             isValidStr(data.name, 1, 60) &&
+             isValidStr(data.fileName, 1, 120) &&
+             data.format in ['ttf', 'otf'] &&
+             data.fontDataBase64 is string && data.fontDataBase64.size() >= 16 && data.fontDataBase64.size() <= 750000 &&
+             data.fileSizeBytes is int && data.fileSizeBytes > 0 && data.fileSizeBytes <= 1500000 &&
+             isValidStr(data.createdBy, 1, 150) &&
+             data.createdAtMillis is int && data.createdAtMillis >= 0 &&
              isServerTime(data.updatedAt);
     }
 
@@ -431,6 +450,16 @@ service cloud.firestore {
                                isValidId(configId) &&
                                isValidAppConfig(incoming());
       allow delete: if false;
+    }
+
+    // 8. Brand Kit Custom Fonts (Signed-in Read, SuperAdmin Only Write)
+    match /custom_fonts/{fontId} {
+      allow get: if isSignedIn() && isValidId(fontId);
+      allow list: if isSignedIn();
+      allow create, update: if isSuperAdmin() &&
+                               isValidId(fontId) &&
+                               isValidCustomFont(incoming());
+      allow delete: if isValidId(fontId) && isSuperAdmin();
     }
   }
 }

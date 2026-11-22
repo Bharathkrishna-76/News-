@@ -121,6 +121,32 @@ test("SuperAdmin can update app_config (suspend & termsAndConditionsNote); Reade
       updatedAt: tsNow(),
     })
   );
+
+  // Pre-existing legacy fields in app_config/general must not block SuperAdmin canonical set() overwrite
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("app_config").doc("general").set({
+      appName: "CityVoice",
+      suspended: false,
+      downloadUrl: "https://old-legacy.example.com/app.apk",
+      createdAt: tsNow(),
+      termsAndConditionsNote: "Legacy Terms",
+    });
+  });
+
+  await assertSucceeds(
+    adminDb.collection("app_config").doc("general").set({
+      appName: "CityVoice",
+      tagline: "Live Local News",
+      latestVersion: "3.2.14",
+      updateApkUrl: "https://drive.usercontent.google.com/download?id=1HCrk1&confirm=t&export=download",
+      updateBroadcastActive: true,
+      isUpdateForce: false,
+      isAppSuspended: false,
+      termsAndConditionsNote: "Updated CityVoice Terms v3",
+      updatedAtMillis: Date.now(),
+      updatedAt: tsNow(),
+    })
+  );
 });
 
 // --- 4. USERS PII ISOLATION & INVITE ACTIVATION ---
@@ -561,5 +587,66 @@ test("New user signing up immediately sees all pre-published old feed articles a
     })
   );
   await assertSucceeds(multiDotDb.collection("users").doc(multiDotInviteId).delete());
+});
+
+// --- 8. BRAND KIT CUSTOM FONTS (.ttf / .otf) ---
+
+test("Custom brand fonts: SuperAdmin can upload/delete, signed-in readers can read, readers cannot mutate, and invalid payloads fail", async () => {
+  const adminDb = adminContext().firestore();
+  const aliceDb = verifiedContext(ALICE_UID, ALICE_EMAIL).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+
+  const fontDocId = "font_royal_headline_1760000";
+  const validFont = {
+    name: "Royal Headline Display Custom",
+    fileName: "royal_headline.ttf",
+    format: "ttf",
+    fontDataBase64: "gz:H4sIAAAAAAAAAwAAAAAAAAAAAA==",
+    fileSizeBytes: 24576,
+    createdBy: ADMIN_EMAIL,
+    createdAtMillis: Date.now(),
+    updatedAt: tsNow(),
+  };
+
+  // Unauthenticated caller rejected
+  await assertFails(unauthDb.collection("custom_fonts").get());
+
+  // Reader cannot upload custom font
+  await assertFails(aliceDb.collection("custom_fonts").doc(fontDocId).set(validFont));
+
+  // Invalid format rejected even for SuperAdmin
+  await assertFails(
+    adminDb.collection("custom_fonts").doc("font_bad_exe").set({
+      ...validFont,
+      format: "exe",
+    })
+  );
+
+  // SuperAdmin uploads valid custom font cleanly
+  await assertSucceeds(adminDb.collection("custom_fonts").doc(fontDocId).set(validFont));
+
+  // Reader can list and get uploaded custom fonts
+  const snap = await assertSucceeds(aliceDb.collection("custom_fonts").get());
+  if (!snap.docs.some((d) => d.id === fontDocId)) {
+    throw new Error("Expected reader to see uploaded custom font");
+  }
+  await assertSucceeds(aliceDb.collection("custom_fonts").doc(fontDocId).get());
+
+  // SuperAdmin can apply long custom font name (>40 chars, <=80 chars) as defaultFontFamily
+  await assertSucceeds(
+    adminDb.collection("app_config").doc("general").set({
+      appName: "CityVoice",
+      defaultFontFamily: "Royal Headline Display Custom Font Family Edition",
+      isAppSuspended: false,
+      termsAndConditionsNote: "Updated CityVoice Terms v4",
+      updatedAt: tsNow(),
+    })
+  );
+
+  // Reader cannot delete or update custom font
+  await assertFails(aliceDb.collection("custom_fonts").doc(fontDocId).delete());
+
+  // SuperAdmin can delete custom font
+  await assertSucceeds(adminDb.collection("custom_fonts").doc(fontDocId).delete());
 });
 

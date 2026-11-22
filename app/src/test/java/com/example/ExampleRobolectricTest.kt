@@ -183,8 +183,8 @@ class NewsModelUnitTest {
   fun testAppConfigDefaultTermsAndBranding() {
     val cfg = com.example.model.AppConfig()
     assertEquals("CityVoice", cfg.appName)
-    assertEquals("v3.2.12", cfg.appVersion)
-    assertEquals("3.2.12", cfg.latestVersion)
+    assertEquals("v3.2.15", cfg.appVersion)
+    assertEquals("3.2.15", cfg.latestVersion)
     assertEquals("", cfg.updateApkUrl)
     assertEquals(false, cfg.hasUploadedApkUrl)
     assertTrue(cfg.termsAndConditionsNote.contains("CityVoice"))
@@ -310,6 +310,34 @@ class NewsModelUnitTest {
     )
     assertEquals(1, reopenDelta.newlyTriggered.size)
     assertEquals("article_admin_4", reopenDelta.newlyTriggered.first().articleId)
+
+    // 6. Deleting an article via deletedIds OR removing it from live feed removes its notification from history
+    val afterTombstoneDeleteDelta = com.example.model.NewsNotificationTracker.processIncomingArticles(
+      articles = listOf(selfPublished, newBreaking, oldArticle),
+      deletedIds = setOf("article_admin_4"),
+      existingKnownIds = reopenDelta.updatedKnownIds,
+      existingHistory = reopenDelta.updatedHistory,
+      baselineMillis = reopenDelta.updatedBaselineMillis,
+      hasReceivedLiveSnapshot = true,
+      locallyPublishedIds = emptySet(),
+      nowMillis = t0 + 130_000L
+    )
+    assertEquals(false, afterTombstoneDeleteDelta.updatedHistory.any { it.articleId == "article_admin_4" })
+    assertTrue(afterTombstoneDeleteDelta.removedArticleIds.contains("article_admin_4"))
+
+    // Also if article_live_2 vanishes from live snapshot without tombstone, it is pruned too
+    val afterDirectRemovalDelta = com.example.model.NewsNotificationTracker.processIncomingArticles(
+      articles = listOf(selfPublished, oldArticle),
+      deletedIds = setOf("article_admin_4"),
+      existingKnownIds = afterTombstoneDeleteDelta.updatedKnownIds,
+      existingHistory = afterTombstoneDeleteDelta.updatedHistory,
+      baselineMillis = afterTombstoneDeleteDelta.updatedBaselineMillis,
+      hasReceivedLiveSnapshot = true,
+      locallyPublishedIds = emptySet(),
+      nowMillis = t0 + 140_000L
+    )
+    assertEquals(false, afterDirectRemovalDelta.updatedHistory.any { it.articleId == "article_live_2" })
+    assertTrue(afterDirectRemovalDelta.removedArticleIds.contains("article_live_2"))
   }
 
   @Test
@@ -367,7 +395,7 @@ class NewsModelUnitTest {
 
     // 2. Broadcast active with legacy preview URL only -> blocked (not admin-uploaded)
     val legacyPreviewCfg = com.example.model.AppConfig(
-      latestVersion = "3.2.12",
+      latestVersion = "3.2.15",
       updateBroadcastActive = true,
       updateApkUrl = com.example.model.AppConfig.LEGACY_PREVIEW_APK_URL
     )
@@ -377,7 +405,7 @@ class NewsModelUnitTest {
 
     // 3. Broadcast active with blank URL -> blocked
     val blankUrlCfg = com.example.model.AppConfig(
-      latestVersion = "3.2.12",
+      latestVersion = "3.2.15",
       updateBroadcastActive = true,
       updateApkUrl = "   "
     )
@@ -393,7 +421,7 @@ class NewsModelUnitTest {
 
     // 5. Valid uploaded Drive/HTTPS APK + newer version + active broadcast -> ready & auto-converted
     val readyCfg = com.example.model.AppConfig(
-      latestVersion = "3.2.12",
+      latestVersion = "3.2.15",
       updateBroadcastActive = true,
       updateApkUrl = "https://drive.google.com/file/d/1XyZ987AbC/view?usp=sharing"
     )
@@ -424,5 +452,49 @@ class NewsModelUnitTest {
       youtubeThumbnailUrl = ""
     )
     assertEquals(NewsArticle.DEFAULT_NEWS_IMAGE_URL, emptyImagesFallback.effectiveThumbnail)
+  }
+
+  @Test
+  fun testDriveUrlConverterNormalizesAllDriveFormatsAndRejectsInvalidSchemes() {
+    val expected = "https://drive.usercontent.google.com/download?id=1HCrk1qBpbDWANnL1fRNgM1ViUZYkU_oe&confirm=t&export=download"
+
+    assertEquals(
+      expected,
+      com.example.util.DriveUrlConverter.convertToDirectDownload(
+        "https://drive.google.com/file/d/1HCrk1qBpbDWANnL1fRNgM1ViUZYkU_oe/view?usp=sharing"
+      )
+    )
+    assertEquals(
+      expected,
+      com.example.util.DriveUrlConverter.convertToDirectDownload(
+        "https://drive.google.com/open?id=1HCrk1qBpbDWANnL1fRNgM1ViUZYkU_oe"
+      )
+    )
+    assertEquals(
+      expected,
+      com.example.util.DriveUrlConverter.convertToDirectDownload(
+        "https://docs.google.com/file/d/1HCrk1qBpbDWANnL1fRNgM1ViUZYkU_oe/edit"
+      )
+    )
+    assertEquals(
+      expected,
+      com.example.util.DriveUrlConverter.convertToDirectDownload(
+        "https://drive.usercontent.google.com/download?id=1HCrk1qBpbDWANnL1fRNgM1ViUZYkU_oe&export=download"
+      )
+    )
+    assertEquals(
+      "https://example.com/releases/CityVoice.apk",
+      com.example.util.DriveUrlConverter.convertToDirectDownload("  https://example.com/releases/CityVoice.apk  ")
+    )
+
+    assertTrue(com.example.util.DriveUrlConverter.isDriveUrl("https://drive.usercontent.google.com/download?id=abc123"))
+    assertTrue(com.example.util.DriveUrlConverter.isDriveUrl("https://drive.google.com/file/d/abc123/view"))
+    assertEquals(false, com.example.util.DriveUrlConverter.isDriveUrl("https://example.com/CityVoice.apk"))
+
+    val invalidSchemeError = kotlinx.coroutines.runBlocking {
+      com.example.util.DriveUrlConverter.checkLinkAccessibility("ftp://example.com/CityVoice.apk")
+    }
+    assertNotNull(invalidSchemeError)
+    assertTrue(invalidSchemeError!!.contains("Invalid URL", ignoreCase = true))
   }
 }

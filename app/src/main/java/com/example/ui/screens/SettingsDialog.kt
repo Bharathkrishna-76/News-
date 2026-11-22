@@ -355,7 +355,7 @@ fun SettingsDialog(
                             )
                             Badge(containerColor = PrimaryIndigo.copy(alpha = 0.15f)) {
                                 Text(
-                                    text = appConfig.appVersion,
+                                    text = "v${com.example.BuildConfig.VERSION_NAME}",
                                     color = PrimaryIndigo,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 11.sp,
@@ -391,12 +391,19 @@ fun SettingsDialog(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable {
+                                    val targetEmail = appConfig.helpContactEmail.trim()
+                                    if (targetEmail.isBlank()) {
+                                        android.widget.Toast.makeText(context, "Support email is not configured.", android.widget.Toast.LENGTH_SHORT).show()
+                                        return@clickable
+                                    }
                                     val intent = Intent(Intent.ACTION_SENDTO).apply {
-                                        data = Uri.parse("mailto:${appConfig.helpContactEmail}")
+                                        data = Uri.parse("mailto:$targetEmail")
                                     }
                                     try {
                                         context.startActivity(intent)
-                                    } catch (e: Exception) { /* ignore */ }
+                                    } catch (e: Exception) {
+                                        android.widget.Toast.makeText(context, "No email app found on this device.", android.widget.Toast.LENGTH_SHORT).show()
+                                    }
                                 }
                                 .padding(8.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -426,12 +433,19 @@ fun SettingsDialog(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable {
+                                    val targetPhone = appConfig.helpContactPhone.trim()
+                                    if (targetPhone.isBlank()) {
+                                        android.widget.Toast.makeText(context, "Helpline phone number is not configured.", android.widget.Toast.LENGTH_SHORT).show()
+                                        return@clickable
+                                    }
                                     val intent = Intent(Intent.ACTION_DIAL).apply {
-                                        data = Uri.parse("tel:${appConfig.helpContactPhone}")
+                                        data = Uri.parse("tel:$targetPhone")
                                     }
                                     try {
                                         context.startActivity(intent)
-                                    } catch (e: Exception) { /* ignore */ }
+                                    } catch (e: Exception) {
+                                        android.widget.Toast.makeText(context, "No phone dialer app available.", android.widget.Toast.LENGTH_SHORT).show()
+                                    }
                                 }
                                 .padding(8.dp),
                             verticalAlignment = Alignment.CenterVertically

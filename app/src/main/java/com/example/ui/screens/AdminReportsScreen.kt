@@ -67,11 +67,11 @@ fun AdminReportsScreen(
     val watchTimeLogs by viewModel.watchTimeLogs.collectAsState()
     val allUserStreaks by viewModel.allUserStreaks.collectAsState()
     val appConfig by viewModel.appConfig.collectAsState()
+    val customFonts by viewModel.customFonts.collectAsState()
     val currentUserProfile by viewModel.currentUserProfile.collectAsState()
     val currentUser by viewModel.currentUser.collectAsState()
 
-    val defaultAppLink = "https://ais-pre-i5p5xu2oaqof7x5ryrp3v3-479721705625.asia-southeast1.run.app/CityVoice.apk"
-    val invitationAppLink = appConfig.updateApkUrl.ifBlank { defaultAppLink }
+    val invitationAppLink = appConfig.resolvedUpdateApkUrl()
 
     // Admin vs Reporter role check - ONLY echo.cloud76 is Admin
     val isAdmin = currentUser?.email.equals("echo.cloud76@gmail.com", ignoreCase = true)
@@ -103,21 +103,21 @@ fun AdminReportsScreen(
 
     fun launchMailIntent(profile: UserProfile) {
         val directInviteLink = getDynamicInviteLink(profile)
+        val downloadStep = if (invitationAppLink.isNotBlank()) {
+            "🔗 Step 1: Download & Install App\n$invitationAppLink\n\n🔑 Step 2: Instant Activation Link (Tap after installing app):\n$directInviteLink"
+        } else {
+            "🔑 Instant Activation Link (Tap after installing CityVoice):\n$directInviteLink"
+        }
         val mailText = """
             Hello ${profile.displayName},
 
             You have been assigned the role of ${profile.role} with ${profile.licenseDays} days of validity on CityVoice.
 
-            🔗 Step 1: Download & Install App
-            $invitationAppLink
-
-            🔑 Step 2: Instant Activation Link (Tap after installing app):
-            $directInviteLink
+            $downloadStep
 
             Instructions:
-            1. Install CityVoice from the download link above.
-            2. Open the app and tap the Activation Link or sign in with Google using '${profile.email}'.
-            3. Your assigned role (${profile.role}) will be automatically authenticated via Firebase.
+            1. Open CityVoice and tap the Activation Link or sign in with Google using '${profile.email}'.
+            2. Your assigned role (${profile.role}) will be automatically authenticated via Firebase.
 
             Note: Access is strictly restricted to invited members only.
 
@@ -141,12 +141,11 @@ fun AdminReportsScreen(
 
     fun shareLinkViaApps(profile: UserProfile) {
         val directInviteLink = getDynamicInviteLink(profile)
+        val downloadLine = if (invitationAppLink.isNotBlank()) "\n📥 1. Download App:\n$invitationAppLink\n" else ""
         val shareText = """
             📰 CityVoice Newsroom Invitation: ${profile.role}
             Hello ${profile.displayName}, you have been assigned ${profile.role} access (${profile.licenseDays} Days)!
-
-            📥 1. Download App:
-            $invitationAppLink
+            $downloadLine
 
             🚀 2. Activation Link:
             $directInviteLink
@@ -518,7 +517,8 @@ fun AdminReportsScreen(
                             )
                             5 -> AdminAppConfigTab(
                                 appConfig = appConfig,
-                                onUploadImage = { uri, onUploaded ->
+                                customFonts = customFonts,
+                                onUploadImage = { uri, onUploaded, onError ->
                                     viewModel.uploadImage(
                                         context,
                                         uri,
@@ -527,7 +527,36 @@ fun AdminReportsScreen(
                                             snackbarMessage = "Logo image uploaded to Firebase!"
                                         },
                                         onError = { err ->
+                                            onError(err)
                                             snackbarMessage = "Logo upload error: $err"
+                                        }
+                                    )
+                                },
+                                onUploadCustomFont = { uri, displayName, onSuccess, onError ->
+                                    viewModel.uploadCustomFont(
+                                        context = context,
+                                        uri = uri,
+                                        displayName = displayName,
+                                        onSuccess = { saved ->
+                                            snackbarMessage = "✅ Custom font '${saved.name}' uploaded & synced!"
+                                            onSuccess(saved)
+                                        },
+                                        onError = { err ->
+                                            snackbarMessage = "❌ Font upload failed: $err"
+                                            onError(err)
+                                        }
+                                    )
+                                },
+                                onDeleteCustomFont = { fontItem, onSuccess, onError ->
+                                    viewModel.deleteCustomFont(
+                                        fontItem = fontItem,
+                                        onSuccess = {
+                                            snackbarMessage = "🗑️ Custom font '${fontItem.name}' deleted."
+                                            onSuccess()
+                                        },
+                                        onError = { err ->
+                                            snackbarMessage = "❌ Delete failed: $err"
+                                            onError(err)
                                         }
                                     )
                                 },
@@ -535,19 +564,22 @@ fun AdminReportsScreen(
                                     viewModel.updateAppConfig(
                                         updatedConfig,
                                         onSuccess = {
-                                            try {
-                                                com.example.util.AppNotificationHelper.showSuspensionNotification(
-                                                    context,
-                                                    updatedConfig.isAppSuspended,
-                                                    updatedConfig.suspensionMessage
-                                                )
-                                            } catch (_: Exception) {}
                                             if (updatedConfig.isAppSuspended) {
+                                                try {
+                                                    com.example.util.AppNotificationHelper.showSuspensionNotification(
+                                                        context,
+                                                        true,
+                                                        updatedConfig.suspensionMessage
+                                                    )
+                                                } catch (_: Exception) {}
                                                 snackbarMessage = "⛔ App Suspended: Killswitch broadcasted to all mobile devices!"
                                                 android.widget.Toast.makeText(context, "⛔ App Suspended: Killswitch broadcasted to all mobile devices!", android.widget.Toast.LENGTH_LONG).show()
+                                            } else if (updatedConfig.updateBroadcastActive) {
+                                                snackbarMessage = "🚀 Update v${updatedConfig.latestVersion} broadcasted to all users!"
+                                                android.widget.Toast.makeText(context, "🚀 Update v${updatedConfig.latestVersion} broadcasted to all users!", android.widget.Toast.LENGTH_LONG).show()
                                             } else {
-                                                snackbarMessage = "✅ App is Active: All mobiles can now access feeds."
-                                                android.widget.Toast.makeText(context, "✅ App is Active: Broadcasted to all mobiles!", android.widget.Toast.LENGTH_SHORT).show()
+                                                snackbarMessage = "✅ Settings synced to Firebase!"
+                                                android.widget.Toast.makeText(context, "✅ Settings saved & synced!", android.widget.Toast.LENGTH_SHORT).show()
                                             }
                                         },
                                         onError = {
@@ -749,7 +781,12 @@ fun AdminReportsScreen(
                         showPublishSuccessDialog = true
                         snackbarMessage = "📝 Report Updated Successfully!"
                         try {
-                            com.example.util.AppNotificationHelper.showNewsNotification(context, "News Updated", "Your report '${updated.title}' has been updated.")
+                            com.example.util.AppNotificationHelper.showNewsNotification(
+                                context = context,
+                                title = "News Updated",
+                                message = "Your report '${updated.title}' has been updated.",
+                                articleId = updated.id
+                            )
                         } catch (_: Exception) {}
                     },
                     onError = { err ->
@@ -1120,7 +1157,6 @@ fun InviteReporterDialog(
 ) {
     var email by remember { mutableStateOf("") }
     var name by remember { mutableStateOf("") }
-    var selectedRole by remember { mutableStateOf(UserRole.REPORTER.name) }
     var validityDaysText by remember { mutableStateOf("30") }
     var emailError by remember { mutableStateOf<String?>(null) }
 
@@ -1219,52 +1255,29 @@ fun InviteReporterDialog(
                     )
                 }
 
-                // Role Permissions Selector
+                // Role Permissions Info (Strict SuperAdmin isolation: invites grant Editorial Reporter access)
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Role & Permissions", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = PrimaryIndigo)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = SecondaryTeal.copy(alpha = 0.14f),
+                        border = BorderStroke(1.5.dp, SecondaryTeal),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (selectedRole == UserRole.REPORTER.name) SecondaryTeal.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-                            border = BorderStroke(1.5.dp, if (selectedRole == UserRole.REPORTER.name) SecondaryTeal else Color.Transparent),
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable { selectedRole = UserRole.REPORTER.name }
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                modifier = Modifier.padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                RadioButton(selected = selectedRole == UserRole.REPORTER.name, onClick = { selectedRole = UserRole.REPORTER.name })
-                                Spacer(modifier = Modifier.width(2.dp))
-                                Column {
-                                    Text("Reporter", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                                    Text("Publish stories", fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                            }
-                        }
-
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (selectedRole == UserRole.ADMIN.name) PrimaryIndigo.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-                            border = BorderStroke(1.5.dp, if (selectedRole == UserRole.ADMIN.name) PrimaryIndigo else Color.Transparent),
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable { selectedRole = UserRole.ADMIN.name }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                RadioButton(selected = selectedRole == UserRole.ADMIN.name, onClick = { selectedRole = UserRole.ADMIN.name })
-                                Spacer(modifier = Modifier.width(2.dp))
-                                Column {
-                                    Text("Admin", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                                    Text("Full control", fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
+                            Icon(Icons.Default.Verified, contentDescription = null, tint = SecondaryTeal, modifier = Modifier.size(20.dp))
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text("Official News Reporter", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                Text(
+                                    "Can publish, edit, and moderate stories during active license. Brand Kit & system settings remain Administrator-only.",
+                                    fontSize = 10.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    lineHeight = 14.sp
+                                )
                             }
                         }
                     }
@@ -1274,14 +1287,14 @@ fun InviteReporterDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    val cleanEmail = email.trim().lowercase()
-                    val daysInt = validityDaysText.toIntOrNull() ?: 30
+                    val cleanEmail = email.trim().lowercase().take(150)
+                    val daysInt = (validityDaysText.toIntOrNull() ?: 30).coerceIn(1, 36500)
                     if (cleanEmail.isBlank() || !cleanEmail.contains("@")) {
                         emailError = "Please enter a valid Gmail address"
                     } else if (existingReporters.any { it.email.trim().equals(cleanEmail, ignoreCase = true) }) {
                         emailError = "This reporter is already invited or registered."
                     } else {
-                        onInvite(cleanEmail, name.ifBlank { "News Reporter" }, selectedRole, daysInt)
+                        onInvite(cleanEmail, name.trim().ifBlank { "News Reporter" }.take(100), UserRole.REPORTER.name, daysInt)
                     }
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = PrimaryIndigo),
@@ -1609,6 +1622,8 @@ fun AdminReportsListTab(
 
         Spacer(modifier = Modifier.height(12.dp))
 
+        var articlePendingDelete by remember { mutableStateOf<NewsArticle?>(null) }
+
         if (articles.isEmpty()) {
             Box(
                 modifier = Modifier
@@ -1629,10 +1644,40 @@ fun AdminReportsListTab(
                         article = article,
                         commentsCount = realCommentCount,
                         onEdit = { onEdit(article) },
-                        onDelete = { onDelete(article) }
+                        onDelete = { articlePendingDelete = article }
                     )
                 }
             }
+        }
+
+        articlePendingDelete?.let { target ->
+            AlertDialog(
+                onDismissRequest = { articlePendingDelete = null },
+                icon = {
+                    Icon(Icons.Default.DeleteForever, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                },
+                title = { Text("Delete News Report?", fontWeight = FontWeight.Bold) },
+                text = {
+                    Text("Permanently remove \"${target.title}\" from all feeds and clear its notifications across devices?")
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            val toDelete = target
+                            articlePendingDelete = null
+                            onDelete(toDelete)
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                    ) {
+                        Text("Delete Report", color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { articlePendingDelete = null }) {
+                        Text("Cancel")
+                    }
+                }
+            )
         }
     }
 }
@@ -2363,7 +2408,10 @@ private fun StatusChip(reporter: UserProfile) {
 @Composable
 fun AdminAppConfigTab(
     appConfig: AppConfig,
-    onUploadImage: ((Uri, (String) -> Unit) -> Unit)? = null,
+    customFonts: List<com.example.model.CustomFontItem> = emptyList(),
+    onUploadImage: ((Uri, (String) -> Unit, (String) -> Unit) -> Unit)? = null,
+    onUploadCustomFont: ((Uri, String, (com.example.model.CustomFontItem) -> Unit, (String) -> Unit) -> Unit)? = null,
+    onDeleteCustomFont: ((com.example.model.CustomFontItem, () -> Unit, (String) -> Unit) -> Unit)? = null,
     onSaveConfig: (AppConfig) -> Unit
 ) {
     val localContext = androidx.compose.ui.platform.LocalContext.current
@@ -2389,16 +2437,58 @@ fun AdminAppConfigTab(
     var termsAndConditionsNote by remember(appConfig.termsAndConditionsNote) { mutableStateOf(appConfig.termsAndConditionsNote) }
 
     var isUploadingLogo by remember { mutableStateOf(false) }
+    var customFontNameDraft by remember { mutableStateOf("") }
+    var isUploadingFont by remember { mutableStateOf(false) }
+    var fontUploadError by remember { mutableStateOf<String?>(null) }
+    var pendingDeleteFont by remember { mutableStateOf<com.example.model.CustomFontItem?>(null) }
 
     val logoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
+        contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
         if (uri != null && onUploadImage != null) {
             isUploadingLogo = true
-            onUploadImage(uri) { uploadedUrl ->
-                customLogoUrl = uploadedUrl
-                isUploadingLogo = false
-            }
+            onUploadImage(
+                uri,
+                { uploadedUrl ->
+                    customLogoUrl = uploadedUrl
+                    isUploadingLogo = false
+                },
+                { err ->
+                    isUploadingLogo = false
+                    android.widget.Toast.makeText(
+                        localContext,
+                        err.ifBlank { "Failed to upload logo image." },
+                        android.widget.Toast.LENGTH_LONG
+                    ).show()
+                }
+            )
+        }
+    }
+
+    val fontPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null && onUploadCustomFont != null) {
+            fontUploadError = null
+            isUploadingFont = true
+            onUploadCustomFont(
+                uri,
+                customFontNameDraft.trim(),
+                { saved ->
+                    isUploadingFont = false
+                    customFontNameDraft = ""
+                    fontUploadError = null
+                    android.widget.Toast.makeText(
+                        localContext,
+                        "Uploaded '${saved.name}'. Tap 'Use Global' to apply app-wide!",
+                        android.widget.Toast.LENGTH_LONG
+                    ).show()
+                },
+                { err ->
+                    isUploadingFont = false
+                    fontUploadError = err.ifBlank { "Failed to upload custom font file." }
+                }
+            )
         }
     }
 
@@ -2425,12 +2515,18 @@ fun AdminAppConfigTab(
         termsAndConditionsNote = appConfig.termsAndConditionsNote
     }
 
-    val fontsList = listOf("Default", "Kannada", "Anek Kannada", "Noto Serif Kannada", "Hubballi", "Baloo", "Poppins", "Playfair", "Roboto Mono", "Serif", "Monospace", "Cursive")
+    val builtInFontsList = listOf("Default", "Kannada", "Anek Kannada", "Noto Serif Kannada", "Hubballi", "Baloo", "Poppins", "Playfair", "Roboto Mono", "Serif", "Monospace", "Cursive")
+    val customFontNames = customFonts.map { it.name }.filter { name ->
+        builtInFontsList.none { it.equals(name, ignoreCase = true) }
+    }
+    val fontsList = customFontNames + builtInFontsList
 
     fun buildUpdatedConfig(
         overrideSuspended: Boolean = isAppSuspended,
         overrideForce: Boolean = isUpdateForce,
-        overrideBroadcast: Boolean = updateBroadcastActive
+        overrideBroadcast: Boolean = updateBroadcastActive,
+        overrideApkUrl: String = updateApkUrl,
+        overrideDefaultFont: String = defaultFontFamily
     ): AppConfig {
         return appConfig.copy(
             appName = appName,
@@ -2442,12 +2538,12 @@ fun AdminAppConfigTab(
             secretPin = secretPin,
             appVersion = appVersion,
             customLogoUrl = customLogoUrl,
-            defaultFontFamily = defaultFontFamily,
+            defaultFontFamily = overrideDefaultFont,
             scrollingMarqueeText = scrollingMarqueeText,
             latestVersion = latestVersion,
             updateTitle = updateTitle,
             updateNotes = updateNotes,
-            updateApkUrl = updateApkUrl,
+            updateApkUrl = overrideApkUrl,
             isUpdateForce = overrideForce,
             updateBroadcastActive = overrideBroadcast,
             isAppSuspended = overrideSuspended,
@@ -2550,7 +2646,13 @@ fun AdminAppConfigTab(
 
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Button(
-                            onClick = { logoPickerLauncher.launch("image/*") },
+                            onClick = {
+                                logoPickerLauncher.launch(
+                                    androidx.activity.result.PickVisualMediaRequest(
+                                        ActivityResultContracts.PickVisualMedia.ImageOnly
+                                    )
+                                )
+                            },
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = PrimaryIndigo),
                             enabled = !isUploadingLogo,
@@ -2608,6 +2710,232 @@ fun AdminAppConfigTab(
             }
         }
 
+        // Custom Brand Fonts Upload & Management Card (.ttf / .otf)
+        Card(
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)),
+            border = BorderStroke(1.dp, PrimaryIndigo.copy(alpha = 0.25f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.FontDownload,
+                            contentDescription = null,
+                            tint = PrimaryIndigo,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Custom Brand Fonts (.ttf / .otf)",
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    Badge(containerColor = PrimaryIndigo.copy(alpha = 0.14f)) {
+                        Text(
+                            text = "${customFonts.size} Uploaded",
+                            color = PrimaryIndigo,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+
+                Text(
+                    text = "Upload TrueType (.ttf) or OpenType (.otf) font files from your device. Uploaded fonts sync across all readers & can be applied app-wide or per report.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                OutlinedTextField(
+                    value = customFontNameDraft,
+                    onValueChange = { customFontNameDraft = it.take(60) },
+                    label = { Text("Font Display Name (Optional)") },
+                    placeholder = { Text("Auto-named from file if blank, e.g. Royal Headline") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("custom_font_name_input")
+                )
+
+                Button(
+                    onClick = {
+                        fontUploadError = null
+                        fontPickerLauncher.launch(arrayOf("*/*"))
+                    },
+                    enabled = !isUploadingFont && onUploadCustomFont != null,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = PrimaryIndigo),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("upload_custom_font_button")
+                ) {
+                    if (isUploadingFont) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Validating & Syncing Font...", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    } else {
+                        Icon(Icons.Default.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Upload Custom Font (.ttf / .otf)", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+                }
+
+                if (!fontUploadError.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = fontUploadError.orEmpty(),
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+
+                if (customFonts.isNotEmpty()) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+                    customFonts.forEach { font ->
+                        val isActiveGlobal = defaultFontFamily.equals(font.name, ignoreCase = true)
+                        val fontPreviewFamily = com.example.util.CustomFontManager.resolveFontFamily(
+                            font.name,
+                            fallbackGlobalFont = "Default"
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isActiveGlobal) PrimaryIndigo.copy(alpha = 0.1f) else MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(
+                                width = if (isActiveGlobal) 1.5.dp else 1.dp,
+                                color = if (isActiveGlobal) PrimaryIndigo else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                text = font.name,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = SecondaryTeal.copy(alpha = 0.15f)
+                                            ) {
+                                                Text(
+                                                    text = "${font.format.uppercase()} • ${font.fileSizeLabel}",
+                                                    color = SecondaryTeal,
+                                                    fontSize = 9.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = font.fileName,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+
+                                    IconButton(
+                                        onClick = { pendingDeleteFont = font },
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("custom_font_delete_${font.id}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.DeleteOutline,
+                                            contentDescription = "Delete ${font.name}",
+                                            tint = MaterialTheme.colorScheme.error
+                                        )
+                                    }
+                                }
+
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "Breaking News • The quick brown fox 123 • ಕನ್ನಡ",
+                                        fontFamily = fontPreviewFamily,
+                                        fontSize = 14.sp,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                                    )
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End
+                                ) {
+                                    if (isActiveGlobal) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                defaultFontFamily = "Default"
+                                                onSaveConfig(buildUpdatedConfig(overrideDefaultFont = "Default"))
+                                            },
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("custom_font_use_${font.id}")
+                                        ) {
+                                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = SecondaryTeal, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Active App-Wide (Tap to Reset)", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    } else {
+                                        Button(
+                                            onClick = {
+                                                defaultFontFamily = font.name
+                                                onSaveConfig(buildUpdatedConfig(overrideDefaultFont = font.name))
+                                            },
+                                            shape = RoundedCornerShape(10.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = SecondaryTeal),
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("custom_font_use_${font.id}")
+                                        ) {
+                                            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Use App-Wide", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         Text("Default Global Typography Font", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
         Row(
             modifier = Modifier
@@ -2617,23 +2945,24 @@ fun AdminAppConfigTab(
         ) {
             fontsList.forEach { font ->
                 val isSelected = defaultFontFamily.equals(font, ignoreCase = true)
-                val resolvedFamily = when (font.lowercase()) {
-                    "kannada", "noto" -> NotoSansKannadaFamily
-                    "anek kannada", "anek" -> AnekKannadaFamily
-                    "noto serif kannada" -> NotoSerifKannadaFamily
-                    "hubballi" -> HubballiFamily
-                    "baloo" -> BalooTammaFamily
-                    "poppins" -> PoppinsFamily
-                    "playfair", "playfair display" -> PlayfairDisplayFamily
-                    "roboto_mono", "roboto mono" -> RobotoMonoFamily
-                    "serif" -> FontFamily.Serif
-                    "monospace" -> FontFamily.Monospace
-                    "cursive" -> FontFamily.Cursive
-                    else -> FontFamily.Default
+                val isUploadedCustom = customFontNames.any { it.equals(font, ignoreCase = true) }
+                val resolvedFamily = if (font.equals("Default", ignoreCase = true)) {
+                    FontFamily.Default
+                } else {
+                    com.example.util.CustomFontManager.resolveFontFamily(font, fallbackGlobalFont = "Default")
                 }
                 FilterChip(
                     selected = isSelected,
                     onClick = { defaultFontFamily = font },
+                    leadingIcon = if (isUploadedCustom) {
+                        {
+                            Icon(
+                                Icons.Default.AutoAwesome,
+                                contentDescription = "Custom Font",
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    } else null,
                     label = { Text(font, fontFamily = resolvedFamily, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal) },
                     shape = RoundedCornerShape(16.dp),
                     colors = FilterChipDefaults.filterChipColors(
@@ -2642,6 +2971,62 @@ fun AdminAppConfigTab(
                     )
                 )
             }
+        }
+
+        val activePreviewFamily = com.example.util.CustomFontManager.resolveFontFamily(
+            defaultFontFamily,
+            fallbackGlobalFont = defaultFontFamily
+        )
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "ACTIVE GLOBAL FONT PREVIEW: ${defaultFontFamily.uppercase()}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = PrimaryIndigo,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "$appName • Breaking Local Civic Updates & Community Voices",
+                    fontFamily = activePreviewFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp
+                )
+            }
+        }
+
+        pendingDeleteFont?.let { targetFont ->
+            AlertDialog(
+                onDismissRequest = { pendingDeleteFont = null },
+                title = { Text("Delete Custom Font?") },
+                text = {
+                    Text("Remove '${targetFont.name}' from Brand Kit? If it is currently active app-wide, typography will revert to Default.")
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            val toDelete = targetFont
+                            pendingDeleteFont = null
+                            if (defaultFontFamily.equals(toDelete.name, ignoreCase = true)) {
+                                defaultFontFamily = "Default"
+                            }
+                            onDeleteCustomFont?.invoke(toDelete, {}, {})
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                    ) {
+                        Text("Delete")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { pendingDeleteFont = null }) {
+                        Text("Cancel")
+                    }
+                }
+            )
         }
 
         OutlinedTextField(
@@ -2861,7 +3246,7 @@ fun AdminAppConfigTab(
                         } else null
                     )
 
-                    if (com.example.util.DriveUrlConverter.isDriveUrl(updateApkUrl) && !updateApkUrl.contains("uc?export=download")) {
+                    if (com.example.util.DriveUrlConverter.isDriveUrl(updateApkUrl) && !updateApkUrl.contains("export=download")) {
                         Button(
                             onClick = {
                                 updateApkUrl = com.example.util.DriveUrlConverter.convertToDirectDownload(updateApkUrl)
@@ -2917,7 +3302,7 @@ fun AdminAppConfigTab(
                     }
                 }
 
-                if (com.example.util.DriveUrlConverter.isDriveUrl(updateApkUrl) && updateApkUrl.contains("uc?export=download") && accessibilityError == null) {
+                if (com.example.util.DriveUrlConverter.isDriveUrl(updateApkUrl) && updateApkUrl.contains("export=download") && accessibilityError == null) {
                     Surface(
                         shape = RoundedCornerShape(8.dp),
                         color = SuccessGreen.copy(alpha = 0.1f),
@@ -2969,7 +3354,12 @@ fun AdminAppConfigTab(
                             } else {
                                 updateApkUrl = normalizedUrl
                                 updateBroadcastActive = true
-                                onSaveConfig(buildUpdatedConfig(overrideBroadcast = true))
+                                onSaveConfig(
+                                    buildUpdatedConfig(
+                                        overrideBroadcast = true,
+                                        overrideApkUrl = normalizedUrl
+                                    )
+                                )
                             }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = PrimaryIndigo),

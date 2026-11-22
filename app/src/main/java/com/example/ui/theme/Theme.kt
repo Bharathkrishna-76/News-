@@ -12,9 +12,11 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
+import com.example.util.CustomFontManager
 
 private val DarkColorScheme =
     darkColorScheme(
@@ -57,6 +59,7 @@ private tailrec fun Context.findActivity(): Activity? =
 fun CityVoiceTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     dynamicColor: Boolean = false,
+    defaultFontFamilyName: String = "Default",
     content: @Composable () -> Unit,
 ) {
     val colorScheme =
@@ -68,6 +71,15 @@ fun CityVoiceTheme(
             darkTheme -> DarkColorScheme
             else -> LightColorScheme
         }
+
+    val fontRevision = CustomFontManager.registryRevision
+    val activeTypography = remember(defaultFontFamilyName, fontRevision) {
+        val resolved = CustomFontManager.resolveFontFamily(
+            fontName = defaultFontFamilyName,
+            fallbackGlobalFont = defaultFontFamilyName
+        )
+        typographyWithFontFamily(resolved)
+    }
 
     val view = LocalView.current
     if (!view.isInEditMode) {
@@ -81,5 +93,5 @@ fun CityVoiceTheme(
         }
     }
 
-    MaterialTheme(colorScheme = colorScheme, typography = Typography, content = content)
+    MaterialTheme(colorScheme = colorScheme, typography = activeTypography, content = content)
 }

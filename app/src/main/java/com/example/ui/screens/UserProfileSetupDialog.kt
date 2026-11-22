@@ -62,11 +62,13 @@ fun UserProfileSetupDialog(
     onDismiss: () -> Unit,
     onSaveProfile: (UserProfile) -> Unit
 ) {
-    var displayName by remember { mutableStateOf(userProfile.displayName) }
-    var city by remember { mutableStateOf(userProfile.city) }
-    var district by remember { mutableStateOf(userProfile.district) }
-    var phoneNumber by remember { mutableStateOf(userProfile.phoneNumber) }
-    var email by remember { mutableStateOf(userProfile.email) }
+    var displayName by remember(userProfile.id, userProfile.displayName) { mutableStateOf(userProfile.displayName) }
+    var city by remember(userProfile.id, userProfile.city) { mutableStateOf(userProfile.city) }
+    var district by remember(userProfile.id, userProfile.district) { mutableStateOf(userProfile.district) }
+    var phoneNumber by remember(userProfile.id, userProfile.phoneNumber) { mutableStateOf(userProfile.phoneNumber) }
+    val lockedEmail = userProfile.email.trim().lowercase()
+    val isEmailLocked = lockedEmail.isNotBlank()
+    var email by remember(userProfile.id, lockedEmail) { mutableStateOf(lockedEmail) }
     var showDistrictMenu by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
@@ -126,7 +128,7 @@ fun UserProfileSetupDialog(
 
                 OutlinedTextField(
                     value = displayName,
-                    onValueChange = { displayName = it },
+                    onValueChange = { displayName = it.take(100) },
                     label = { Text("Full Name *") },
                     leadingIcon = { Icon(Icons.Default.Person, contentDescription = null, tint = PrimaryIndigo) },
                     placeholder = { Text("Enter your name") },
@@ -137,7 +139,7 @@ fun UserProfileSetupDialog(
 
                 OutlinedTextField(
                     value = city,
-                    onValueChange = { city = it },
+                    onValueChange = { city = it.take(80) },
                     label = { Text("City / Town *") },
                     leadingIcon = { Icon(Icons.Default.LocationCity, contentDescription = null, tint = PrimaryIndigo) },
                     placeholder = { Text("e.g. Bengaluru, Mysuru, Mandya") },
@@ -206,7 +208,7 @@ fun UserProfileSetupDialog(
 
                 OutlinedTextField(
                     value = phoneNumber,
-                    onValueChange = { phoneNumber = it },
+                    onValueChange = { phoneNumber = it.take(30) },
                     label = { Text("Mobile Number *") },
                     leadingIcon = { Icon(Icons.Default.Phone, contentDescription = null, tint = PrimaryIndigo) },
                     placeholder = { Text("10-digit mobile number") },
@@ -217,9 +219,16 @@ fun UserProfileSetupDialog(
 
                 OutlinedTextField(
                     value = email,
-                    onValueChange = { email = it },
-                    label = { Text("Email ID *") },
+                    onValueChange = { if (!isEmailLocked) email = it.take(150) },
+                    readOnly = isEmailLocked,
+                    label = { Text(if (isEmailLocked) "Google Account Email" else "Email ID *") },
                     leadingIcon = { Icon(Icons.Default.Email, contentDescription = null, tint = PrimaryIndigo) },
+                    trailingIcon = if (isEmailLocked) {
+                        { Icon(Icons.Default.Lock, contentDescription = "Locked to Google Account", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp)) }
+                    } else null,
+                    supportingText = if (isEmailLocked) {
+                        { Text("Managed by your verified Google Account", style = MaterialTheme.typography.labelSmall) }
+                    } else null,
                     placeholder = { Text("your.email@gmail.com") },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
@@ -230,16 +239,17 @@ fun UserProfileSetupDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    if (displayName.isBlank() || city.isBlank() || district.isBlank() || phoneNumber.isBlank() || email.isBlank()) {
+                    val effectiveEmail = if (isEmailLocked) lockedEmail else email.trim().lowercase()
+                    if (displayName.isBlank() || city.isBlank() || district.isBlank() || phoneNumber.isBlank() || effectiveEmail.isBlank()) {
                         errorMessage = "Please fill in all required fields (including selecting District)."
                         return@Button
                     }
                     val updated = userProfile.copy(
-                        displayName = displayName.trim(),
-                        city = city.trim(),
-                        district = district.trim(),
-                        phoneNumber = phoneNumber.trim(),
-                        email = email.trim().lowercase()
+                        displayName = displayName.trim().take(100),
+                        city = city.trim().take(80),
+                        district = district.trim().take(80),
+                        phoneNumber = phoneNumber.trim().take(30),
+                        email = effectiveEmail.take(150)
                     )
                     onSaveProfile(updated)
                 },

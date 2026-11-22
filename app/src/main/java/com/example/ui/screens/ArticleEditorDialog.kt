@@ -42,24 +42,25 @@ fun ArticleEditorDialog(
     onSave: (NewsArticle, () -> Unit) -> Unit
 ) {
     val context = LocalContext.current
-    var title by remember { mutableStateOf(article?.title ?: "") }
-    var summary by remember { mutableStateOf(article?.summary ?: "") }
-    var content by remember { mutableStateOf(article?.content ?: "") }
-    var category by remember { mutableStateOf(article?.category ?: "Local") }
-    var language by remember { mutableStateOf(article?.language ?: "Kannada") }
-    var newsType by remember { mutableStateOf(article?.newsType ?: "FEED") } // "FEED", "BREAKING", "SCROLLING_TICKER"
-    var fontFamily by remember { mutableStateOf(article?.fontFamily ?: "Default") } // "Default", "Serif", "Monospace", "Cursive"
-    var location by remember { mutableStateOf(article?.location ?: "City Center") }
-    var imageUrl by remember { mutableStateOf(article?.imageUrl ?: "") }
-    var youtubeUrl by remember { mutableStateOf(article?.youtubeUrl ?: "") }
-    var isBreaking by remember { mutableStateOf(article?.isBreaking ?: false) }
-    var showComments by remember { mutableStateOf(article?.showComments ?: true) }
-    var showLikes by remember { mutableStateOf(article?.showLikes ?: true) }
-    var showViews by remember { mutableStateOf(article?.showViews ?: true) }
-    var isUploading by remember { mutableStateOf(false) }
-    var isPublishing by remember { mutableStateOf(false) }
-    var titleError by remember { mutableStateOf(false) }
-    var contentError by remember { mutableStateOf(false) }
+    val editKey = article?.id ?: "__new__"
+    var title by remember(editKey) { mutableStateOf(article?.title ?: "") }
+    var summary by remember(editKey) { mutableStateOf(article?.summary ?: "") }
+    var content by remember(editKey) { mutableStateOf(article?.content ?: "") }
+    var category by remember(editKey) { mutableStateOf(article?.category ?: "Local") }
+    var language by remember(editKey) { mutableStateOf(article?.language ?: "Kannada") }
+    var newsType by remember(editKey) { mutableStateOf(article?.newsType ?: "FEED") } // "FEED", "BREAKING", "SCROLLING_TICKER"
+    var fontFamily by remember(editKey) { mutableStateOf(article?.fontFamily ?: "Default") }
+    var location by remember(editKey) { mutableStateOf(article?.location ?: "City Center") }
+    var imageUrl by remember(editKey) { mutableStateOf(article?.imageUrl ?: "") }
+    var youtubeUrl by remember(editKey) { mutableStateOf(article?.youtubeUrl ?: "") }
+    var isBreaking by remember(editKey) { mutableStateOf(article?.isBreaking ?: false) }
+    var showComments by remember(editKey) { mutableStateOf(article?.showComments ?: true) }
+    var showLikes by remember(editKey) { mutableStateOf(article?.showLikes ?: true) }
+    var showViews by remember(editKey) { mutableStateOf(article?.showViews ?: true) }
+    var isUploading by remember(editKey) { mutableStateOf(false) }
+    var isPublishing by remember(editKey) { mutableStateOf(false) }
+    var titleError by remember(editKey) { mutableStateOf(false) }
+    var contentError by remember(editKey) { mutableStateOf(false) }
 
     // Auto-extract thumbnail as user types or pastes YouTube URL
     val autoYoutubeThumb = remember(youtubeUrl) {
@@ -67,7 +68,12 @@ fun ArticleEditorDialog(
     }
 
     val categories = listOf("Local", "Politics", "Weather", "Culture", "Tech", "Crime", "Sports", "Business")
-    val fontStyles = listOf("Default", "Kannada", "Anek Kannada", "Noto Serif Kannada", "Hubballi", "Baloo", "Poppins", "Playfair", "Roboto Mono", "Serif", "Monospace", "Cursive")
+    val uploadedCustomFonts by viewModel.customFonts.collectAsState()
+    val builtInFontStyles = listOf("Default", "Kannada", "Anek Kannada", "Noto Serif Kannada", "Hubballi", "Baloo", "Poppins", "Playfair", "Roboto Mono", "Serif", "Monospace", "Cursive")
+    val customFontNames = uploadedCustomFonts.map { it.name }.filter { name ->
+        builtInFontStyles.none { it.equals(name, ignoreCase = true) }
+    }
+    val fontStyles = customFontNames + builtInFontStyles
     val newsTypes = listOf(
         Triple("FEED", "Feed Story", Icons.Default.Article),
         Triple("BREAKING", "Breaking Flash", Icons.Default.Campaign),
@@ -119,7 +125,11 @@ fun ArticleEditorDialog(
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable {
                                     newsType = typeKey
-                                    if (typeKey == "BREAKING") isBreaking = true
+                                    if (typeKey == "BREAKING") {
+                                        isBreaking = true
+                                    } else if (typeKey == "FEED") {
+                                        isBreaking = false
+                                    }
                                 },
                             shape = RoundedCornerShape(12.dp),
                             color = if (isSelected) PrimaryIndigo.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
@@ -189,23 +199,24 @@ fun ArticleEditorDialog(
                 ) {
                     fontStyles.forEach { font ->
                         val isSelected = fontFamily.equals(font, ignoreCase = true)
-                        val resolvedFontFamily = when (font.lowercase()) {
-                            "kannada", "noto" -> NotoSansKannadaFamily
-                            "anek kannada", "anek" -> AnekKannadaFamily
-                            "noto serif kannada" -> NotoSerifKannadaFamily
-                            "hubballi" -> HubballiFamily
-                            "baloo" -> BalooTammaFamily
-                            "poppins" -> PoppinsFamily
-                            "playfair", "playfair display" -> PlayfairDisplayFamily
-                            "roboto_mono", "roboto mono" -> RobotoMonoFamily
-                            "serif" -> FontFamily.Serif
-                            "monospace" -> FontFamily.Monospace
-                            "cursive" -> FontFamily.Cursive
-                            else -> FontFamily.Default
+                        val isUploadedCustom = customFontNames.any { it.equals(font, ignoreCase = true) }
+                        val resolvedFontFamily = if (font.equals("Default", ignoreCase = true)) {
+                            FontFamily.Default
+                        } else {
+                            com.example.util.CustomFontManager.resolveFontFamily(font, fallbackGlobalFont = "Default")
                         }
                         FilterChip(
                             selected = isSelected,
                             onClick = { fontFamily = font },
+                            leadingIcon = if (isUploadedCustom) {
+                                {
+                                    Icon(
+                                        Icons.Default.AutoAwesome,
+                                        contentDescription = "Custom Font",
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            } else null,
                             label = {
                                 Text(
                                     font,
@@ -226,7 +237,7 @@ fun ArticleEditorDialog(
                 OutlinedTextField(
                     value = title,
                     onValueChange = { 
-                        title = it
+                        title = it.take(300)
                         if (it.isNotBlank()) titleError = false
                     },
                     label = { Text("Headline Title *") },
@@ -241,7 +252,7 @@ fun ArticleEditorDialog(
 
                 OutlinedTextField(
                     value = summary,
-                    onValueChange = { summary = it },
+                    onValueChange = { summary = it.take(1000) },
                     label = { Text("Short Summary / Brief") },
                     placeholder = { Text("1-2 line summary...") },
                     modifier = Modifier.fillMaxWidth().testTag("dialog_summary_input"),
@@ -252,7 +263,7 @@ fun ArticleEditorDialog(
                 OutlinedTextField(
                     value = content,
                     onValueChange = { 
-                        content = it
+                        content = it.take(25000)
                         if (it.isNotBlank()) contentError = false
                     },
                     label = { Text("Full Article Content *") },
@@ -268,7 +279,7 @@ fun ArticleEditorDialog(
                 // YouTube Link Integration with Live Thumbnail Fetching
                 OutlinedTextField(
                     value = youtubeUrl,
-                    onValueChange = { youtubeUrl = it },
+                    onValueChange = { youtubeUrl = it.take(500) },
                     label = { Text("YouTube Video Link (Auto-fetches thumbnail)") },
                     placeholder = { Text("https://www.youtube.com/watch?v=... or youtu.be/...") },
                     leadingIcon = {
@@ -542,9 +553,13 @@ fun ArticleEditorDialog(
                     }
                     Switch(
                         checked = isBreaking || newsType == "BREAKING",
-                        onCheckedChange = {
-                            isBreaking = it
-                            if (it) newsType = "BREAKING"
+                        onCheckedChange = { enabled ->
+                            isBreaking = enabled
+                            if (enabled) {
+                                newsType = "BREAKING"
+                            } else if (newsType == "BREAKING") {
+                                newsType = "FEED"
+                            }
                         },
                         modifier = Modifier.testTag("breaking_switch")
                     )

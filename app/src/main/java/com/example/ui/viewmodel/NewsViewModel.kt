@@ -71,12 +71,15 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
         _articles.value = fullList
         val currentUserKey = getCurrentLikeUserKey()
         val cloudLikedIds = fullList.filter { currentUserKey in it.likedBy }.map { it.id }.toSet()
-        if (cloudLikedIds.isNotEmpty()) {
-            val merged = _likedIds.value + cloudLikedIds
-            if (merged != _likedIds.value) {
-                _likedIds.value = merged
-                repository.saveLocalLikedArticleIds(currentUserKey, merged)
-            }
+        val cleanedLikes = (_likedIds.value + cloudLikedIds) - deleted
+        if (cleanedLikes != _likedIds.value) {
+            _likedIds.value = cleanedLikes
+            repository.saveLocalLikedArticleIds(currentUserKey, cleanedLikes)
+        }
+        val cleanedBookmarks = _bookmarkedIds.value - deleted
+        if (cleanedBookmarks != _bookmarkedIds.value) {
+            _bookmarkedIds.value = cleanedBookmarks
+            repository.saveLocalBookmarkedArticleIds(currentUserKey, cleanedBookmarks)
         }
         _isLoading.value = false
     }
@@ -95,11 +98,13 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
         return u?.uid?.takeIf { it.isNotBlank() } ?: "device_reader"
     }
 
-    private val _bookmarkedIds = MutableStateFlow<Set<String>>(emptySet())
+    private val _bookmarkedIds = MutableStateFlow<Set<String>>(
+        repository.getLocalBookmarkedArticleIds(getCurrentLikeUserKey()) - repository.getLocalDeletedArticleIds()
+    )
     val bookmarkedIds: StateFlow<Set<String>> = _bookmarkedIds
 
     private val _likedIds = MutableStateFlow<Set<String>>(
-        repository.getLocalLikedArticleIds(getCurrentLikeUserKey())
+        repository.getLocalLikedArticleIds(getCurrentLikeUserKey()) - repository.getLocalDeletedArticleIds()
     )
     val likedIds: StateFlow<Set<String>> = _likedIds
 
@@ -111,6 +116,9 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _appConfig = MutableStateFlow(repository.getCachedAppConfig())
     val appConfig: StateFlow<AppConfig> = _appConfig
+
+    private val _customFonts = MutableStateFlow(repository.getCachedCustomFonts())
+    val customFonts: StateFlow<List<com.example.model.CustomFontItem>> = _customFonts
 
     private val _currentUserProfile = MutableStateFlow<UserProfile?>(repository.getCachedUserProfile())
     val currentUserProfile: StateFlow<UserProfile?> = _currentUserProfile
@@ -168,11 +176,12 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun processIncomingArticlesForNotifications(articles: List<com.example.model.NewsArticle>) {
         val userKey = currentNotifUserKey()
-        val existingHistory = if (_inAppNotifications.value.isNotEmpty()) {
+        val existingHistory = (if (_inAppNotifications.value.isNotEmpty()) {
             _inAppNotifications.value
         } else {
             repository.getNotificationHistory(userKey)
-        }
+        }).filterNot { it.articleId in _deletedArticleIds.value }
+
         val delta = com.example.model.NewsNotificationTracker.processIncomingArticles(
             articles = articles,
             deletedIds = _deletedArticleIds.value,
@@ -192,6 +201,19 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
         )
         refreshNotificationStatesFromHistory(userKey, delta.updatedHistory)
 
+        if (delta.removedArticleIds.isNotEmpty()) {
+            val activeId = _activeInAppNotification.value?.articleId
+            if (activeId != null && activeId in delta.removedArticleIds) {
+                _activeInAppNotification.value = null
+            }
+            try {
+                com.example.util.AppNotificationHelper.cancelNewsNotifications(
+                    getApplication(),
+                    delta.removedArticleIds
+                )
+            } catch (_: Exception) {}
+        }
+
         val newestAlert = delta.newlyTriggered.firstOrNull()
         if (newestAlert != null) {
             _activeInAppNotification.value = newestAlert
@@ -206,6 +228,36 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
                 )
             } catch (_: Exception) {}
         }
+    }
+
+    private fun pruneNotificationsForArticleIds(idsToRemove: Set<String>) {
+        val cleanIds = idsToRemove.filter { it.isNotBlank() }.toSet()
+        if (cleanIds.isEmpty()) return
+
+        if (_activeInAppNotification.value?.articleId in cleanIds) {
+            _activeInAppNotification.value = null
+        }
+
+        val userKey = currentNotifUserKey()
+        val currentList = if (_inAppNotifications.value.isNotEmpty()) {
+            _inAppNotifications.value
+        } else {
+            repository.getNotificationHistory(userKey)
+        }
+        val pruned = currentList.filterNot { it.articleId in cleanIds }
+        if (pruned.size != currentList.size || _inAppNotifications.value.any { it.articleId in cleanIds }) {
+            repository.saveNotificationHistoryOnly(userKey, pruned)
+            refreshNotificationStatesFromHistory(userKey, pruned)
+        }
+
+        try {
+            com.example.util.AppNotificationHelper.cancelNewsNotifications(getApplication(), cleanIds)
+        } catch (_: Exception) {}
+    }
+
+    fun removeNotificationForDeletedArticle(articleId: String) {
+        if (articleId.isBlank()) return
+        pruneNotificationsForArticleIds(setOf(articleId))
     }
 
     fun dismissActiveInAppNotification() {
@@ -234,9 +286,13 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearAllNotifications() {
         val userKey = currentNotifUserKey()
+        val clearedIds = _inAppNotifications.value.map { it.articleId }.toSet()
         _activeInAppNotification.value = null
         repository.saveNotificationHistoryOnly(userKey, emptyList())
         refreshNotificationStatesFromHistory(userKey, emptyList())
+        try {
+            com.example.util.AppNotificationHelper.cancelNewsNotifications(getApplication(), clearedIds)
+        } catch (_: Exception) {}
     }
 
     fun findArticleById(articleId: String): NewsArticle? {
@@ -271,8 +327,18 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
         if (savedCity.isNotBlank()) {
             _userLocationName.value = savedCity
         }
+        val localDeleted = _deletedArticleIds.value
         val initialHistory = repository.getNotificationHistory(currentNotifUserKey())
+            .filterNot { it.articleId in localDeleted }
+        if (localDeleted.isNotEmpty()) {
+            repository.saveNotificationHistoryOnly(currentNotifUserKey(), initialHistory)
+            try {
+                com.example.util.AppNotificationHelper.cancelNewsNotifications(getApplication(), localDeleted)
+            } catch (_: Exception) {}
+        }
         refreshNotificationStatesFromHistory(currentNotifUserKey(), initialHistory)
+        com.example.util.CustomFontManager.setGlobalFontName(_appConfig.value.defaultFontFamily)
+        com.example.util.CustomFontManager.materializeAndRegisterFonts(getApplication(), _customFonts.value)
         Firebase.auth.addAuthStateListener(authStateListener)
         val initialUser = Firebase.auth.currentUser
         if (initialUser != null) {
@@ -288,11 +354,16 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
         reportersJob?.cancel()
         reportersJob = null
         hasReceivedLiveArticleSnapshot = false
+        repository.clearCachedUserProfile()
+        _currentUserProfile.value = null
         _activeInAppNotification.value = null
         _reportersList.value = emptyList()
         _watchTimeLogs.value = emptyList()
         _allUserStreaks.value = emptyList()
         _allComments.value = emptyList()
+        _bookmarkedIds.value = repository.getLocalBookmarkedArticleIds("device_reader") - _deletedArticleIds.value
+        _likedIds.value = repository.getLocalLikedArticleIds("device_reader") - _deletedArticleIds.value
+        _currentUserStreak.value = repository.getCachedUserStreak(repository.getOrCreateDeviceStreakId())
         latestFirestoreArticles = emptyList()
         rebuildArticlesList()
     }
@@ -301,7 +372,15 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
         cloudObserversJob?.cancel()
         hasReceivedLiveArticleSnapshot = false
         _isLoading.value = latestFirestoreArticles.isEmpty()
+        val localDeleted = _deletedArticleIds.value + repository.getLocalDeletedArticleIds()
         val persistedHistory = repository.getNotificationHistory(user.uid)
+            .filterNot { it.articleId in localDeleted }
+        if (localDeleted.isNotEmpty()) {
+            repository.saveNotificationHistoryOnly(user.uid, persistedHistory)
+            try {
+                com.example.util.AppNotificationHelper.cancelNewsNotifications(getApplication(), localDeleted)
+            } catch (_: Exception) {}
+        }
         refreshNotificationStatesFromHistory(user.uid, persistedHistory)
         cloudObserversJob = viewModelScope.launch {
             // Ensure Firebase Auth ID token is ready before attaching Firestore listeners/queries
@@ -320,6 +399,7 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
                 repository.observeDeletedArticleIds()
                     .collect { deletedSet ->
                         _deletedArticleIds.value = deletedSet
+                        pruneNotificationsForArticleIds(deletedSet)
                         rebuildArticlesList()
                     }
             }
@@ -348,9 +428,13 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
                     emptyList()
                 }
                 if (firstPass.isNotEmpty()) {
-                    latestFirestoreArticles = (firstPass + latestFirestoreArticles).distinctBy { it.id }
+                    val deletedNow = _deletedArticleIds.value
+                    val liveFirstPass = firstPass.filterNot { it.id in deletedNow }
+                    latestFirestoreArticles = (liveFirstPass + latestFirestoreArticles)
+                        .filterNot { it.id in deletedNow }
+                        .distinctBy { it.id }
                     rebuildArticlesList()
-                    processIncomingArticlesForNotifications(firstPass)
+                    processIncomingArticlesForNotifications(latestFirestoreArticles)
                 } else {
                     // Brief follow-up retry in case Auth token propagation took a moment on cold signup
                     kotlinx.coroutines.delay(1500L)
@@ -360,9 +444,13 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
                         emptyList()
                     }
                     if (retryPass.isNotEmpty()) {
-                        latestFirestoreArticles = (retryPass + latestFirestoreArticles).distinctBy { it.id }
+                        val deletedNow = _deletedArticleIds.value
+                        val liveRetryPass = retryPass.filterNot { it.id in deletedNow }
+                        latestFirestoreArticles = (liveRetryPass + latestFirestoreArticles)
+                            .filterNot { it.id in deletedNow }
+                            .distinctBy { it.id }
                         rebuildArticlesList()
-                        processIncomingArticlesForNotifications(retryPass)
+                        processIncomingArticlesForNotifications(latestFirestoreArticles)
                     } else {
                         _isLoading.value = false
                     }
@@ -375,6 +463,7 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
                     .collect { config ->
                         val wasSuspended = prevSuspended
                         _appConfig.value = config
+                        com.example.util.CustomFontManager.setGlobalFontName(config.defaultFontFamily)
                         prevSuspended = config.isAppSuspended
 
                         if (wasSuspended != null && !wasSuspended && config.isAppSuspended) {
@@ -389,6 +478,16 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
                                 false,
                                 ""
                             )
+                        }
+                    }
+            }
+
+            launch {
+                repository.observeCustomFonts()
+                    .collect { fonts ->
+                        _customFonts.value = fonts
+                        withContext(Dispatchers.IO) {
+                            com.example.util.CustomFontManager.materializeAndRegisterFonts(getApplication(), fonts)
                         }
                     }
             }
@@ -447,6 +546,8 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleBookmark(articleId: String) {
+        if (articleId.isBlank()) return
+        val userKey = getCurrentLikeUserKey()
         val current = _bookmarkedIds.value.toMutableSet()
         if (current.contains(articleId)) {
             current.remove(articleId)
@@ -454,6 +555,7 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
             current.add(articleId)
         }
         _bookmarkedIds.value = current
+        repository.saveLocalBookmarkedArticleIds(userKey, current)
     }
 
     fun recordArticleView(articleId: String) {
@@ -640,6 +742,7 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateAppConfig(config: AppConfig, onSuccess: () -> Unit = {}, onError: (String) -> Unit = {}) {
         _appConfig.value = config
+        com.example.util.CustomFontManager.setGlobalFontName(config.defaultFontFamily)
         viewModelScope.launch {
             try {
                 repository.updateAppConfig(config)
@@ -741,21 +844,27 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteArticle(articleId: String, onSuccess: () -> Unit, onError: (String) -> Unit) {
         viewModelScope.launch {
             val previousDeleted = _deletedArticleIds.value
+            val previousLatest = latestFirestoreArticles
             val updated = previousDeleted.toMutableSet()
             updated.add(articleId)
             _deletedArticleIds.value = updated
 
+            pendingLocalArticles.remove(articleId)
+            latestFirestoreArticles = latestFirestoreArticles.filterNot { it.id == articleId }
             val currentList = _articles.value.toMutableList()
             currentList.removeAll { it.id == articleId }
             _articles.value = currentList
+            pruneNotificationsForArticleIds(setOf(articleId))
 
             try {
                 repository.deleteArticle(articleId)
+                pruneNotificationsForArticleIds(setOf(articleId))
                 rebuildArticlesList()
                 onSuccess()
             } catch (e: Exception) {
                 Log.e("NewsViewModel", "Remote delete failed: ${e.message}", e)
                 _deletedArticleIds.value = previousDeleted
+                latestFirestoreArticles = previousLatest
                 rebuildArticlesList()
                 onError(e.localizedMessage ?: "Failed to delete news report. Check authorization.")
             }
@@ -790,11 +899,18 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun loadUserProfile(user: FirebaseUser?) {
-        _likedIds.value = repository.getLocalLikedArticleIds(getCurrentLikeUserKey())
+        val deleted = _deletedArticleIds.value
         if (user == null) {
-            _currentUserProfile.value = repository.getCachedUserProfile()
+            repository.clearCachedUserProfile()
+            _currentUserProfile.value = null
+            _bookmarkedIds.value = repository.getLocalBookmarkedArticleIds("device_reader") - deleted
+            _likedIds.value = repository.getLocalLikedArticleIds("device_reader") - deleted
+            _currentUserStreak.value = repository.getCachedUserStreak(repository.getOrCreateDeviceStreakId())
             return
         }
+        val userKey = user.uid.takeIf { it.isNotBlank() } ?: "device_reader"
+        _likedIds.value = repository.getLocalLikedArticleIds(userKey) - deleted
+        _bookmarkedIds.value = repository.getLocalBookmarkedArticleIds(userKey) - deleted
         viewModelScope.launch {
             try {
                 val profile = repository.getOrCreateUserProfile(user)
@@ -1007,6 +1123,61 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
             } catch (t: Throwable) {
                 Log.e("NewsViewModel", "Image processing fallback", t)
                 onError(t.localizedMessage ?: "Failed to save image")
+            }
+        }
+    }
+
+    fun uploadCustomFont(
+        context: Context,
+        uri: Uri,
+        displayName: String = "",
+        onSuccess: (com.example.model.CustomFontItem) -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            try {
+                val saved = repository.uploadCustomFont(context, uri, displayName)
+                val updatedList = (listOf(saved) + _customFonts.value.filterNot { it.id == saved.id })
+                _customFonts.value = updatedList
+                withContext(Dispatchers.IO) {
+                    com.example.util.CustomFontManager.materializeAndRegisterFonts(getApplication(), updatedList)
+                }
+                onSuccess(saved)
+            } catch (t: Throwable) {
+                Log.e("NewsViewModel", "Custom font upload failed", t)
+                onError(t.localizedMessage ?: "Failed to upload custom font")
+            }
+        }
+    }
+
+    fun deleteCustomFont(
+        fontItem: com.example.model.CustomFontItem,
+        onSuccess: () -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            try {
+                repository.deleteCustomFont(fontItem.id)
+                val updatedList = _customFonts.value.filterNot { it.id == fontItem.id }
+                _customFonts.value = updatedList
+                withContext(Dispatchers.IO) {
+                    com.example.util.CustomFontManager.materializeAndRegisterFonts(getApplication(), updatedList)
+                }
+                val activeFont = _appConfig.value.defaultFontFamily
+                if (activeFont.equals(fontItem.name, ignoreCase = true) ||
+                    activeFont.equals("custom:${fontItem.id}", ignoreCase = true)
+                ) {
+                    val resetConfig = _appConfig.value.copy(defaultFontFamily = "Default")
+                    _appConfig.value = resetConfig
+                    com.example.util.CustomFontManager.setGlobalFontName("Default")
+                    try {
+                        repository.updateAppConfig(resetConfig)
+                    } catch (_: Exception) {}
+                }
+                onSuccess()
+            } catch (t: Throwable) {
+                Log.e("NewsViewModel", "Custom font deletion failed", t)
+                onError(t.localizedMessage ?: "Failed to delete custom font")
             }
         }
     }

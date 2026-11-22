@@ -59,6 +59,10 @@ object AppNotificationHelper {
         }
     }
 
+    fun notificationIdForArticle(articleId: String): Int {
+        return NOTIFICATION_ID_NEWS + kotlin.math.abs(articleId.hashCode() % 10000)
+    }
+
     fun showNewsNotification(context: Context, title: String, message: String, articleId: String = "") {
         initChannels(context)
         if (!hasNotificationPermission(context)) {
@@ -95,14 +99,46 @@ object AppNotificationHelper {
                 .build()
 
             val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-            val uniqueId = if (articleId.isNotBlank()) {
-                NOTIFICATION_ID_NEWS + kotlin.math.abs(articleId.hashCode() % 10000)
+            if (articleId.isNotBlank()) {
+                val uniqueId = notificationIdForArticle(articleId)
+                notificationManager?.notify(articleId, uniqueId, notification)
             } else {
-                NOTIFICATION_ID_NEWS + (System.currentTimeMillis() % 1000).toInt()
+                val fallbackId = NOTIFICATION_ID_NEWS + (System.currentTimeMillis() % 1000).toInt()
+                notificationManager?.notify(fallbackId, notification)
             }
-            notificationManager?.notify(uniqueId, notification)
         } catch (e: Exception) {
             Log.w("NotificationHelper", "Failed to show news notification: ${e.message}")
+        }
+    }
+
+    fun cancelNewsNotification(context: Context, articleId: String) {
+        if (articleId.isBlank()) return
+        try {
+            val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            val id = notificationIdForArticle(articleId)
+            notificationManager.cancel(articleId, id)
+            notificationManager.cancel(id)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                try {
+                    notificationManager.activeNotifications
+                        ?.filter { it.tag == articleId || it.id == id }
+                        ?.forEach { active ->
+                            if (active.tag != null) {
+                                notificationManager.cancel(active.tag, active.id)
+                            } else {
+                                notificationManager.cancel(active.id)
+                            }
+                        }
+                } catch (_: Exception) {}
+            }
+        } catch (e: Exception) {
+            Log.w("NotificationHelper", "Failed to cancel news notification: ${e.message}")
+        }
+    }
+
+    fun cancelNewsNotifications(context: Context, articleIds: Collection<String>) {
+        articleIds.forEach { id ->
+            if (id.isNotBlank()) cancelNewsNotification(context, id)
         }
     }
 
@@ -132,7 +168,7 @@ object AppNotificationHelper {
             }
 
             val notification = NotificationCompat.Builder(context, CHANNEL_SYSTEM_ID)
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_stat_news)
                 .setContentTitle(title)
                 .setContentText(body)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -165,7 +201,7 @@ object AppNotificationHelper {
             )
 
             val notification = NotificationCompat.Builder(context, CHANNEL_SYSTEM_ID)
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_stat_news)
                 .setContentTitle(title)
                 .setContentText(message)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)

@@ -369,22 +369,31 @@ class NewsRepository(
 
         val nowMillis = if (article.clientTimestampMillis > 0L) article.clientTimestampMillis else System.currentTimeMillis()
         val docId = if (article.id.isNotBlank() && !article.id.startsWith("seed_")) article.id else "article_${nowMillis}"
+        val safeTitle = article.title.trim().take(300)
+        val safeContent = article.content.trim().take(25000)
+        require(safeTitle.isNotBlank()) { "Headline title is required." }
+        require(safeContent.isNotBlank()) { "Article content is required." }
+        val normalizedNewsType = when (article.newsType.trim().uppercase()) {
+            "BREAKING" -> "BREAKING"
+            "SCROLLING_TICKER" -> "SCROLLING_TICKER"
+            else -> "FEED"
+        }
         // Do NOT include "id" in the document map so @DocumentId mappers never throw
         val payload = mapOf(
-            "title" to article.title,
-            "content" to article.content,
-            "summary" to article.summary,
-            "category" to article.category,
-            "language" to article.language,
-            "newsType" to article.newsType,
-            "fontFamily" to article.fontFamily,
-            "authorName" to article.authorName,
+            "title" to safeTitle,
+            "content" to safeContent,
+            "summary" to article.summary.trim().take(1000),
+            "category" to article.category.trim().ifBlank { "Local" }.take(60),
+            "language" to article.language.trim().ifBlank { "English" }.take(40),
+            "newsType" to normalizedNewsType,
+            "fontFamily" to article.fontFamily.trim().ifBlank { "Default" }.take(80),
+            "authorName" to article.authorName.trim().ifBlank { "CityVoice Reporter" }.take(100),
             "authorId" to uid,
             "imageUrl" to resolvedImageUrl,
-            "youtubeUrl" to article.youtubeUrl,
-            "youtubeThumbnailUrl" to autoThumbnail,
-            "location" to article.location,
-            "isBreaking" to article.isBreaking,
+            "youtubeUrl" to article.youtubeUrl.trim().take(500),
+            "youtubeThumbnailUrl" to autoThumbnail.take(500),
+            "location" to article.location.trim().ifBlank { "City Center" }.take(120),
+            "isBreaking" to (article.isBreaking || normalizedNewsType == "BREAKING"),
             "viewsCount" to article.viewsCount.coerceAtLeast(0L),
             "likesCount" to article.likesCount.coerceAtLeast(0L),
             "totalWatchTimeSeconds" to article.totalWatchTimeSeconds.coerceAtLeast(0L),
@@ -450,19 +459,29 @@ class NewsRepository(
             ""
         }
 
+        val safeTitle = article.title.trim().take(300)
+        val safeContent = article.content.trim().take(25000)
+        require(safeTitle.isNotBlank()) { "Headline title is required." }
+        require(safeContent.isNotBlank()) { "Article content is required." }
+        val normalizedNewsType = when (article.newsType.trim().uppercase()) {
+            "BREAKING" -> "BREAKING"
+            "SCROLLING_TICKER" -> "SCROLLING_TICKER"
+            else -> "FEED"
+        }
+
         val updates = mapOf(
-            "title" to article.title,
-            "content" to article.content,
-            "summary" to article.summary,
-            "category" to article.category,
-            "language" to article.language,
-            "newsType" to article.newsType,
-            "fontFamily" to article.fontFamily,
+            "title" to safeTitle,
+            "content" to safeContent,
+            "summary" to article.summary.trim().take(1000),
+            "category" to article.category.trim().ifBlank { "Local" }.take(60),
+            "language" to article.language.trim().ifBlank { "English" }.take(40),
+            "newsType" to normalizedNewsType,
+            "fontFamily" to article.fontFamily.trim().ifBlank { "Default" }.take(80),
             "imageUrl" to resolvedImageUrl,
-            "youtubeUrl" to article.youtubeUrl,
-            "youtubeThumbnailUrl" to autoThumbnail,
-            "location" to article.location,
-            "isBreaking" to article.isBreaking,
+            "youtubeUrl" to article.youtubeUrl.trim().take(500),
+            "youtubeThumbnailUrl" to autoThumbnail.take(500),
+            "location" to article.location.trim().ifBlank { "City Center" }.take(120),
+            "isBreaking" to (article.isBreaking || normalizedNewsType == "BREAKING"),
             "showComments" to article.showComments,
             "showLikes" to article.showLikes,
             "showViews" to article.showViews,
@@ -537,6 +556,17 @@ class NewsRepository(
                 .set(tombstone, SetOptions.merge())
                 .await()
             recordArticleDeletedLocally(articleId)
+            // Also propagate delete & tombstone best-effort across any secondary Firestore instances
+            getAllFirestoreInstances()
+                .filter { it != db }
+                .forEach { fs ->
+                    try {
+                        fs.collection("news_articles").document(articleId).delete().await()
+                        fs.collection("deleted_article_ids").document(articleId)
+                            .set(tombstone, SetOptions.merge())
+                            .await()
+                    } catch (_: Exception) {}
+                }
         } catch (e: Exception) {
             Log.e("NewsRepo", "Failed to delete article", e)
             throw e
@@ -554,6 +584,18 @@ class NewsRepository(
     fun saveLocalLikedArticleIds(userKey: String, ids: Set<String>) {
         val sp = appContext?.getSharedPreferences("cityvoice_liked_articles", Context.MODE_PRIVATE) ?: return
         val key = "liked_${userKey.ifBlank { "default" }}"
+        sp.edit().putStringSet(key, ids.toSet()).apply()
+    }
+
+    fun getLocalBookmarkedArticleIds(userKey: String): Set<String> {
+        val sp = appContext?.getSharedPreferences("cityvoice_bookmarked_articles", Context.MODE_PRIVATE) ?: return emptySet()
+        val key = "bookmarked_${userKey.ifBlank { "default" }}"
+        return sp.getStringSet(key, emptySet())?.toSet() ?: emptySet()
+    }
+
+    fun saveLocalBookmarkedArticleIds(userKey: String, ids: Set<String>) {
+        val sp = appContext?.getSharedPreferences("cityvoice_bookmarked_articles", Context.MODE_PRIVATE) ?: return
+        val key = "bookmarked_${userKey.ifBlank { "default" }}"
         sp.edit().putStringSet(key, ids.toSet()).apply()
     }
 
@@ -710,16 +752,17 @@ class NewsRepository(
     suspend fun recordWatchTime(entry: com.example.model.WatchTimeEntry, fallbackArticle: NewsArticle? = null) {
         if (entry.articleId.isBlank() || entry.durationSeconds <= 0L) return
         val uid = auth.currentUser?.uid ?: return
+        val safeDuration = entry.durationSeconds.coerceIn(1L, 86400L)
         val docId = entry.id.ifBlank { "watch_${entry.recordedAtMillis.takeIf { it > 0L } ?: System.currentTimeMillis()}_${entry.articleId.take(12)}" }
         val payload = mapOf(
-            "articleId" to entry.articleId,
-            "articleTitle" to entry.articleTitle,
-            "authorName" to entry.authorName,
-            "category" to entry.category,
+            "articleId" to entry.articleId.trim().take(120),
+            "articleTitle" to entry.articleTitle.trim().take(300),
+            "authorName" to entry.authorName.trim().take(100),
+            "category" to entry.category.trim().take(60),
             "userId" to uid,
-            "userName" to entry.userName.ifBlank { "Citizen Reader" },
-            "userEmail" to entry.userEmail,
-            "durationSeconds" to entry.durationSeconds,
+            "userName" to entry.userName.trim().ifBlank { "Citizen Reader" }.take(100),
+            "userEmail" to entry.userEmail.trim().take(150),
+            "durationSeconds" to safeDuration,
             "recordedAtMillis" to (if (entry.recordedAtMillis > 0L) entry.recordedAtMillis else System.currentTimeMillis()),
             "createdAt" to FieldValue.serverTimestamp()
         )
@@ -730,7 +773,7 @@ class NewsRepository(
             if (snap.exists()) {
                 artRef.update(
                     mapOf(
-                        "totalWatchTimeSeconds" to FieldValue.increment(entry.durationSeconds),
+                        "totalWatchTimeSeconds" to FieldValue.increment(safeDuration),
                         "watchSessionsCount" to FieldValue.increment(1L),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
@@ -928,21 +971,21 @@ class NewsRepository(
         if (authUid != null) {
             val payload = mapOf(
                 "userId" to authUid,
-                "userName" to updated.userName,
-                "userEmail" to updated.userEmail,
-                "role" to updated.role,
-                "currentStreakDays" to updated.currentStreakDays,
-                "longestStreakDays" to updated.longestStreakDays,
-                "totalActiveDays" to updated.totalActiveDays,
-                "todayReadStoriesCount" to updated.todayReadStoriesCount,
-                "lastActiveDate" to updated.lastActiveDate,
-                "activeDates" to updated.activeDates,
+                "userName" to updated.userName.trim().ifBlank { "Citizen Reader" }.take(100),
+                "userEmail" to updated.userEmail.trim().take(150),
+                "role" to updated.role.trim().ifBlank { "READER" }.take(20),
+                "currentStreakDays" to updated.currentStreakDays.coerceAtLeast(0),
+                "longestStreakDays" to updated.longestStreakDays.coerceAtLeast(0),
+                "totalActiveDays" to updated.totalActiveDays.coerceAtLeast(0),
+                "todayReadStoriesCount" to updated.todayReadStoriesCount.coerceAtLeast(0),
+                "lastActiveDate" to updated.lastActiveDate.take(20),
+                "activeDates" to updated.activeDates.takeLast(60),
                 "lastActiveMillis" to updated.lastActiveMillis,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             try {
                 db.collection("user_streaks").document(authUid)
-                    .set(payload, SetOptions.merge())
+                    .set(payload)
                     .await()
             } catch (e: Exception) {
                 Log.w("NewsRepo", "Failed saving streak: ${e.message}")
@@ -1138,14 +1181,15 @@ class NewsRepository(
     }
 
     suspend fun inviteReporter(email: String, role: String, displayName: String, validityDays: Int = 30): UserProfile {
-        val cleanEmail = email.trim().lowercase()
+        val cleanEmail = email.trim().lowercase().take(150)
         require(cleanEmail.contains("@")) { "Invalid email address format." }
 
         val uniqueToken = "inv_" + java.util.UUID.randomUUID().toString().take(8)
         val inviteDocId = "invite_" + cleanEmail.replace("@", "_at_").replace(".", "_")
         val adminEmail = auth.currentUser?.email ?: primaryAdminEmail
-        val safeDays = validityDays.coerceAtLeast(1)
-        val safeName = displayName.trim().ifBlank { "Reporter" }
+        val safeDays = validityDays.coerceIn(1, 36500)
+        val safeName = displayName.trim().ifBlank { "Reporter" }.take(100)
+        val safeRole = if (isUserAdmin(cleanEmail)) UserRole.ADMIN.name else UserRole.REPORTER.name
 
         // If this user already exists with a real Google UID doc, update that doc instead of creating a duplicate!
         val existingRealDoc = try {
@@ -1158,7 +1202,7 @@ class NewsRepository(
             val updatePayload = mapOf(
                 "email" to cleanEmail,
                 "displayName" to safeName,
-                "role" to role,
+                "role" to safeRole,
                 "isActive" to true,
                 "status" to "ACTIVE",
                 "invitedBy" to adminEmail,
@@ -1173,7 +1217,7 @@ class NewsRepository(
                 id = existingRealDoc.id,
                 email = cleanEmail,
                 displayName = safeName,
-                role = role,
+                role = safeRole,
                 isActive = true,
                 status = "ACTIVE",
                 invitedBy = adminEmail,
@@ -1188,7 +1232,7 @@ class NewsRepository(
             id = inviteDocId,
             email = cleanEmail,
             displayName = safeName,
-            role = role,
+            role = safeRole,
             isActive = true,
             status = "INVITED",
             invitedBy = adminEmail,
@@ -1480,6 +1524,11 @@ class NewsRepository(
         )
     }
 
+    fun clearCachedUserProfile() {
+        val sp = appContext?.getSharedPreferences("cityvoice_user_profile", Context.MODE_PRIVATE) ?: return
+        sp.edit().clear().apply()
+    }
+
     fun saveCachedUserProfile(profile: UserProfile) {
         val sp = appContext?.getSharedPreferences("cityvoice_user_profile", Context.MODE_PRIVATE) ?: return
         sp.edit()
@@ -1494,41 +1543,69 @@ class NewsRepository(
     }
 
     suspend fun updateUserProfile(profile: UserProfile) {
-        saveCachedUserProfile(profile)
-        val uid = profile.id.ifBlank { auth.currentUser?.uid ?: "" }
-        if (uid.isBlank()) return // Saved locally for reader
-
+        val authUser = auth.currentUser
+        val uid = profile.id.ifBlank { authUser?.uid ?: "" }
         val cleanDisplayName = profile.displayName.trim()
-            .ifBlank { auth.currentUser?.displayName?.trim().orEmpty() }
+            .ifBlank { authUser?.displayName?.trim().orEmpty() }
             .ifBlank { "Citizen Reader" }
             .take(100)
-        val cleanEmail = profile.email.trim().lowercase()
-            .ifBlank { auth.currentUser?.email?.trim()?.lowercase().orEmpty() }
+        val cleanCity = profile.city.trim().take(80)
+        val cleanDistrict = profile.district.trim().take(80)
+        val cleanPhone = profile.phoneNumber.trim().take(30)
+        val fallbackEmail = authUser?.email?.trim()?.lowercase().orEmpty()
+            .ifBlank { profile.email.trim().lowercase() }
             .take(150)
-        val updatePayload = mapOf(
-            "displayName" to cleanDisplayName,
-            "city" to profile.city.trim().take(80),
-            "district" to profile.district.trim().take(80),
-            "phoneNumber" to profile.phoneNumber.trim().take(30),
-            "email" to cleanEmail,
-            "updatedAt" to FieldValue.serverTimestamp()
+
+        saveCachedUserProfile(
+            profile.copy(
+                id = uid,
+                displayName = cleanDisplayName,
+                city = cleanCity,
+                district = cleanDistrict,
+                phoneNumber = cleanPhone,
+                email = fallbackEmail
+            )
         )
+        if (uid.isBlank()) return // Saved locally for reader
+
         try {
             val docRef = db.collection("users").document(uid)
             val snap = docRef.get().await()
             if (snap.exists()) {
+                // Firestore security rules require email immutability on non-admin self-updates
+                val preservedEmail = snap.getString("email").orEmpty().trim().lowercase()
+                    .ifBlank { fallbackEmail }
+                    .take(150)
+                val updatePayload = mapOf(
+                    "displayName" to cleanDisplayName,
+                    "city" to cleanCity,
+                    "district" to cleanDistrict,
+                    "phoneNumber" to cleanPhone,
+                    "email" to preservedEmail,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
                 docRef.update(updatePayload).await()
+                saveCachedUserProfile(
+                    profile.copy(
+                        id = uid,
+                        displayName = cleanDisplayName,
+                        city = cleanCity,
+                        district = cleanDistrict,
+                        phoneNumber = cleanPhone,
+                        email = preservedEmail
+                    )
+                )
             } else {
                 val createPayload = mapOf(
-                    "email" to cleanEmail.ifBlank { "$uid@cityvoice.app" },
+                    "email" to fallbackEmail.ifBlank { "$uid@cityvoice.app" },
                     "displayName" to cleanDisplayName,
-                    "role" to if (isUserAdmin(cleanEmail)) UserRole.ADMIN.name else UserRole.READER.name,
-                    "photoUrl" to auth.currentUser?.photoUrl?.toString().orEmpty().take(1000),
+                    "role" to if (isUserAdmin(fallbackEmail)) UserRole.ADMIN.name else UserRole.READER.name,
+                    "photoUrl" to authUser?.photoUrl?.toString().orEmpty().take(1000),
                     "isActive" to true,
                     "status" to "ACTIVE",
-                    "city" to profile.city.trim().take(80),
-                    "district" to profile.district.trim().take(80),
-                    "phoneNumber" to profile.phoneNumber.trim().take(30),
+                    "city" to cleanCity,
+                    "district" to cleanDistrict,
+                    "phoneNumber" to cleanPhone,
                     "licenseDays" to 0,
                     "licenseExpiresAtMillis" to 0L,
                     "createdAt" to FieldValue.serverTimestamp(),
@@ -1601,26 +1678,39 @@ class NewsRepository(
 
     suspend fun addComment(articleId: String, articleTitle: String, commentText: String, userName: String) {
         val uid = requireUserId()
+        val cleanComment = commentText.trim().take(2000)
+        require(cleanComment.isNotBlank()) { "Please enter a comment before posting." }
+        require(cleanComment != "❤️ Liked this report") { "Invalid comment content." }
+        val cleanArticleId = articleId.trim()
+        require(cleanArticleId.isNotBlank()) { "Invalid article reference." }
+
+        val articleSnap = try {
+            db.collection("news_articles").document(cleanArticleId).get().await()
+        } catch (_: Exception) { null }
+        if (articleSnap != null && !articleSnap.exists()) {
+            throw IllegalStateException("This story is not available for cloud comments yet.")
+        }
+
         val nowMillis = System.currentTimeMillis()
         val docId = "comment_${nowMillis}_${java.util.UUID.randomUUID().toString().take(6)}"
         val authUser = auth.currentUser
-        val effectiveEmail = authUser?.email.orEmpty().ifBlank { 
+        val effectiveEmail = authUser?.email.orEmpty().ifBlank {
             getCachedUserProfile().email
-        }
-        val effectiveName = if (userName.isNotBlank() && userName != "Local Resident") {
+        }.trim().take(150)
+        val effectiveName = (if (userName.isNotBlank() && userName != "Local Resident") {
             userName
         } else {
             authUser?.displayName?.takeIf { it.isNotBlank() }
                 ?: getCachedUserProfile().displayName.takeIf { it.isNotBlank() }
                 ?: "Citizen Reader"
-        }
+        }).trim().take(100)
         val payload = mapOf(
-            "articleId" to articleId,
-            "articleTitle" to articleTitle,
+            "articleId" to cleanArticleId,
+            "articleTitle" to articleTitle.trim().take(300),
             "userName" to effectiveName,
             "userEmail" to effectiveEmail,
             "userId" to uid,
-            "commentText" to commentText,
+            "commentText" to cleanComment,
             "clientTimestampMillis" to nowMillis,
             "createdAt" to FieldValue.serverTimestamp()
         )
@@ -1711,10 +1801,10 @@ class NewsRepository(
         }
 
         val rawAppVersion = findField(data, "appVersion", "app_version")
-        val appVersion = rawAppVersion?.toString()?.trim()?.ifBlank { "v3.2.12" } ?: "v3.2.12"
+        val appVersion = rawAppVersion?.toString()?.trim()?.ifBlank { "v3.2.15" } ?: "v3.2.15"
 
         val rawLatestVersion = findField(data, "latestVersion", "latest_version", "version")
-        val latestVersion = rawLatestVersion?.toString()?.trim()?.ifBlank { "3.2.12" } ?: "3.2.12"
+        val latestVersion = rawLatestVersion?.toString()?.trim()?.ifBlank { "3.2.15" } ?: "3.2.15"
 
         val rawUpdateTitle = findField(data, "updateTitle", "update_title")
         val updateTitle = rawUpdateTitle?.toString() ?: ""
@@ -1793,12 +1883,12 @@ class NewsRepository(
             helpContactEmail = sp.getString("helpContactEmail", "") ?: "",
             helpContactPhone = sp.getString("helpContactPhone", "") ?: "",
             helplineAddress = sp.getString("helplineAddress", "") ?: "",
-            appVersion = sp.getString("appVersion", "v3.2.12") ?: "v3.2.12",
+            appVersion = sp.getString("appVersion", "v3.2.15") ?: "v3.2.15",
             secretPin = sp.getString("secretPin", "7676") ?: "7676",
             customLogoUrl = sp.getString("customLogoUrl", "") ?: "",
             defaultFontFamily = sp.getString("defaultFontFamily", "Default") ?: "Default",
             scrollingMarqueeText = cleanBrand(sp.getString("scrollingMarqueeText", "") ?: ""),
-            latestVersion = sp.getString("latestVersion", "3.2.12") ?: "3.2.12",
+            latestVersion = sp.getString("latestVersion", "3.2.15") ?: "3.2.15",
             updateTitle = cleanBrand(sp.getString("updateTitle", "🚀 CityVoice Latest Version Update") ?: ""),
             updateNotes = cleanBrand(sp.getString("updateNotes", "") ?: ""),
             updateApkUrl = (sp.getString("updateApkUrl", "") ?: "").let {
@@ -1871,41 +1961,56 @@ class NewsRepository(
 
     suspend fun updateAppConfig(config: AppConfig) {
         requireUserId()
+        try {
+            auth.currentUser?.getIdToken(false)?.await()
+        } catch (_: Exception) {}
+
         val now = System.currentTimeMillis()
-        val safeTerms = config.termsAndConditionsNote.trim().ifBlank { AppConfig.DEFAULT_TERMS_AND_CONDITIONS }
+        val safeTerms = config.termsAndConditionsNote.trim()
+            .ifBlank { AppConfig.DEFAULT_TERMS_AND_CONDITIONS }
+            .take(10000)
+        val safeAppName = config.appName.trim().ifBlank { "CityVoice" }.take(80)
+        val safeApkUrl = com.example.util.DriveUrlConverter
+            .convertToDirectDownload(config.updateApkUrl.trim())
+            .take(1000)
+
         val configWithTimestamp = config.copy(
+            appName = safeAppName,
+            updateApkUrl = safeApkUrl,
             termsAndConditionsNote = safeTerms,
             updatedAtMillis = now
         )
         saveCachedAppConfig(configWithTimestamp)
 
         val payload = mapOf(
-            "appName" to config.appName.ifBlank { "CityVoice" },
-            "tagline" to config.tagline,
-            "aboutText" to config.aboutText,
-            "helpContactEmail" to config.helpContactEmail,
-            "helpContactPhone" to config.helpContactPhone,
-            "helplineAddress" to config.helplineAddress,
-            "appVersion" to config.appVersion,
-            "secretPin" to config.secretPin,
-            "customLogoUrl" to config.customLogoUrl,
-            "defaultFontFamily" to config.defaultFontFamily,
-            "scrollingMarqueeText" to config.scrollingMarqueeText,
-            "latestVersion" to config.latestVersion,
-            "updateTitle" to config.updateTitle,
-            "updateNotes" to config.updateNotes,
-            "updateApkUrl" to config.updateApkUrl,
+            "appName" to safeAppName,
+            "tagline" to config.tagline.trim().take(200),
+            "aboutText" to config.aboutText.trim().take(2000),
+            "helpContactEmail" to config.helpContactEmail.trim().take(150),
+            "helpContactPhone" to config.helpContactPhone.trim().take(50),
+            "helplineAddress" to config.helplineAddress.trim().take(300),
+            "appVersion" to config.appVersion.trim().take(40),
+            "secretPin" to config.secretPin.trim().take(20),
+            "customLogoUrl" to config.customLogoUrl.trim().take(950000),
+            "defaultFontFamily" to config.defaultFontFamily.trim().take(80),
+            "scrollingMarqueeText" to config.scrollingMarqueeText.trim().take(1000),
+            "latestVersion" to config.latestVersion.trim().take(40),
+            "updateTitle" to config.updateTitle.trim().take(200),
+            "updateNotes" to config.updateNotes.trim().take(2000),
+            "updateApkUrl" to safeApkUrl,
             "isUpdateForce" to (if (config.isAppSuspended) false else config.isUpdateForce),
             "updateBroadcastActive" to (if (config.isAppSuspended) false else config.updateBroadcastActive),
             "isAppSuspended" to config.isAppSuspended,
-            "suspensionMessage" to config.suspensionMessage,
+            "suspensionMessage" to config.suspensionMessage.trim().take(1000),
             "termsAndConditionsNote" to safeTerms,
             "updatedAtMillis" to now,
             "updatedAt" to FieldValue.serverTimestamp()
         )
 
+        // Overwrite full canonical document (never merge) so stale/legacy fields
+        // in existing Firestore docs cannot trigger hasOnly() PERMISSION_DENIED.
         db.collection("app_config").document("general")
-            .set(payload, SetOptions.merge())
+            .set(payload)
             .await()
     }
 
@@ -1926,6 +2031,159 @@ class NewsRepository(
             return@withContext fallbackDataUri
         }
         throw IllegalStateException("Could not process selected image. Please choose another JPG/PNG photo.")
+    }
+
+    // --- Custom Brand Fonts (.ttf / .otf) ---
+
+    fun getCachedCustomFonts(): List<com.example.model.CustomFontItem> {
+        val sp = appContext?.getSharedPreferences("cityvoice_custom_fonts", Context.MODE_PRIVATE)
+            ?: return emptyList()
+        return com.example.model.CustomFontItem.listFromJsonString(sp.getString("fonts_json", null))
+    }
+
+    fun saveCachedCustomFonts(fonts: List<com.example.model.CustomFontItem>) {
+        val sp = appContext?.getSharedPreferences("cityvoice_custom_fonts", Context.MODE_PRIVATE) ?: return
+        sp.edit()
+            .putString("fonts_json", com.example.model.CustomFontItem.listToJsonString(fonts))
+            .apply()
+    }
+
+    private fun parseCustomFontDoc(doc: com.google.firebase.firestore.DocumentSnapshot): com.example.model.CustomFontItem? {
+        return try {
+            val data = doc.data ?: return null
+            val name = (data["name"] as? String)?.trim().orEmpty()
+            val payload = (data["fontDataBase64"] as? String)?.trim().orEmpty()
+            if (name.isBlank() || payload.isBlank()) return null
+            com.example.model.CustomFontItem(
+                id = doc.id,
+                name = name,
+                fileName = (data["fileName"] as? String)?.trim().orEmpty().ifBlank { "$name.ttf" },
+                format = (data["format"] as? String)?.trim()?.lowercase().orEmpty().ifBlank { "ttf" },
+                fontDataBase64 = payload,
+                fileSizeBytes = (data["fileSizeBytes"] as? Number)?.toLong() ?: 0L,
+                createdBy = (data["createdBy"] as? String).orEmpty(),
+                createdAtMillis = (data["createdAtMillis"] as? Number)?.toLong() ?: 0L,
+                updatedAt = doc.getTimestamp("updatedAt")
+            )
+        } catch (e: Exception) {
+            Log.w("NewsRepo", "Fallback parse for custom font ${doc.id}: ${e.message}")
+            null
+        }
+    }
+
+    fun observeCustomFonts(): Flow<List<com.example.model.CustomFontItem>> = callbackFlow {
+        val cached = getCachedCustomFonts()
+        if (cached.isNotEmpty()) {
+            trySend(cached)
+        }
+
+        if (auth.currentUser == null) {
+            awaitClose {}
+            return@callbackFlow
+        }
+
+        val reg = db.collection("custom_fonts")
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    Log.w("NewsRepo", "Custom fonts listener note: ${error.message}")
+                    return@addSnapshotListener
+                }
+                if (snapshot != null) {
+                    val items = snapshot.documents
+                        .mapNotNull { parseCustomFontDoc(it) }
+                        .sortedByDescending { it.createdAtMillis }
+                    saveCachedCustomFonts(items)
+                    trySend(items)
+                }
+            }
+
+        awaitClose { reg.remove() }
+    }
+
+    suspend fun getCustomFontsOnce(): List<com.example.model.CustomFontItem> {
+        if (auth.currentUser == null) return getCachedCustomFonts()
+        return try {
+            val snap = db.collection("custom_fonts").get().await()
+            val items = snap.documents
+                .mapNotNull { parseCustomFontDoc(it) }
+                .sortedByDescending { it.createdAtMillis }
+            saveCachedCustomFonts(items)
+            items
+        } catch (e: Exception) {
+            Log.w("NewsRepo", "One-shot custom fonts fetch note: ${e.message}")
+            getCachedCustomFonts()
+        }
+    }
+
+    suspend fun uploadCustomFont(
+        context: Context,
+        uri: Uri,
+        displayName: String = ""
+    ): com.example.model.CustomFontItem {
+        val payload = withContext(Dispatchers.IO) {
+            com.example.util.CustomFontManager.readUriFontData(context, uri, displayName)
+        }
+        return saveCustomFontPayload(payload)
+    }
+
+    suspend fun saveCustomFontPayload(
+        encoded: com.example.util.EncodedCustomFontPayload
+    ): com.example.model.CustomFontItem {
+        requireUserId()
+        try {
+            auth.currentUser?.getIdToken(false)?.await()
+        } catch (_: Exception) {}
+
+        val now = System.currentTimeMillis()
+        val creatorEmail = auth.currentUser?.email.orEmpty().trim().lowercase()
+            .ifBlank { primaryAdminEmail }
+            .take(150)
+
+        val safeName = encoded.displayName.trim().ifBlank { "Custom Font" }.take(60)
+        val safeFileName = encoded.fileName.trim().ifBlank { "custom_font.${encoded.format}" }.take(120)
+        val safeFormat = if (encoded.format.equals("otf", ignoreCase = true)) "otf" else "ttf"
+        val docId = encoded.id.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(120).ifBlank { "font_$now" }
+
+        val payload = mapOf(
+            "name" to safeName,
+            "fileName" to safeFileName,
+            "format" to safeFormat,
+            "fontDataBase64" to encoded.fontDataBase64,
+            "fileSizeBytes" to encoded.fileSizeBytes.coerceIn(1L, 1_500_000L),
+            "createdBy" to creatorEmail,
+            "createdAtMillis" to now,
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+
+        db.collection("custom_fonts").document(docId)
+            .set(payload)
+            .await()
+
+        val savedItem = com.example.model.CustomFontItem(
+            id = docId,
+            name = safeName,
+            fileName = safeFileName,
+            format = safeFormat,
+            fontDataBase64 = encoded.fontDataBase64,
+            fileSizeBytes = encoded.fileSizeBytes,
+            createdBy = creatorEmail,
+            createdAtMillis = now
+        )
+        val updatedCache = (listOf(savedItem) + getCachedCustomFonts().filterNot { it.id == docId })
+        saveCachedCustomFonts(updatedCache)
+        return savedItem
+    }
+
+    suspend fun deleteCustomFont(fontId: String) {
+        requireUserId()
+        require(fontId.isNotBlank()) { "Font ID must not be blank" }
+        try {
+            auth.currentUser?.getIdToken(false)?.await()
+        } catch (_: Exception) {}
+
+        db.collection("custom_fonts").document(fontId).delete().await()
+        val remaining = getCachedCustomFonts().filterNot { it.id == fontId }
+        saveCachedCustomFonts(remaining)
     }
 
     // --- Seed Initial Data (Multilingual: Kannada, English, Telugu, Hindi, YouTube Video) ---
@@ -2093,10 +2351,10 @@ class NewsRepository(
                 val updatePayload = mapOf(
                     "appName" to "CityVoice",
                     "tagline" to "Live Local News & Public Voice",
-                    "appVersion" to "v3.2.12",
-                    "latestVersion" to "3.2.12",
+                    "appVersion" to "v3.2.15",
+                    "latestVersion" to "3.2.15",
                     "updateTitle" to "🚀 CityVoice Latest Version Update",
-                    "updateNotes" to "• Seamless Google Sign-In & Sign-Up without account errors\n• Full historical & latest news feeds visible immediately for new users\n• Persistent Dark / Light / System theme & verified App Updates",
+                    "updateNotes" to "• Fixed Admin Broadcast & App Config sync permissions with canonical document overwrite\n• Deleted news stories clear from both in-app and system tray notifications\n• Seamless Google Sign-In & full historical feeds for new users",
                     "updateApkUrl" to "",
                     "isUpdateForce" to false,
                     "updateBroadcastActive" to false,
@@ -2109,7 +2367,8 @@ class NewsRepository(
             } else {
                 val existingAppName = configDoc.getString("appName").orEmpty()
                 if (existingAppName.contains("moodala", ignoreCase = true)) {
-                    configCollection.document("general").update(mapOf("appName" to "CityVoice", "updatedAt" to FieldValue.serverTimestamp())).await()
+                    val canonical = parseAppConfig(configDoc.data).copy(appName = "CityVoice")
+                    updateAppConfig(canonical)
                 }
             }
         } catch (e: Exception) {

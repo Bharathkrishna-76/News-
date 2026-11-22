@@ -37,6 +37,7 @@ sealed class Screen {
 class MainActivity : ComponentActivity() {
 
     private var pendingArticleIdState by mutableStateOf<String?>(null)
+    private var pendingInviteLinkState by mutableStateOf(false)
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -44,6 +45,10 @@ class MainActivity : ComponentActivity() {
         val extraId = intent.getStringExtra(com.example.util.AppNotificationHelper.EXTRA_ARTICLE_ID)
         if (!extraId.isNullOrBlank()) {
             pendingArticleIdState = extraId
+        }
+        val uri = intent.data
+        if (uri?.scheme == "cityvoice" && uri.host == "invite") {
+            pendingInviteLinkState = true
         }
     }
 
@@ -107,10 +112,14 @@ class MainActivity : ComponentActivity() {
             }
 
             val themeMode by viewModel.themeMode.collectAsState()
+            val appConfig by viewModel.appConfig.collectAsState()
             val systemDark = isSystemInDarkTheme()
             val isDark = com.example.data.NewsRepository.resolveIsDarkTheme(themeMode, systemDark)
 
-            CityVoiceTheme(darkTheme = isDark) {
+            CityVoiceTheme(
+                darkTheme = isDark,
+                defaultFontFamilyName = appConfig.defaultFontFamily
+            ) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
@@ -131,7 +140,6 @@ class MainActivity : ComponentActivity() {
                         ) 
                     }
 
-                    val appConfig by viewModel.appConfig.collectAsState()
                     val articlesList by viewModel.articles.collectAsState()
                     val activeInAppNotification by viewModel.activeInAppNotification.collectAsState()
                     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
@@ -153,14 +161,36 @@ class MainActivity : ComponentActivity() {
                         !(isSuperAdminUser && currentScreen is Screen.AdminReports) &&
                         currentScreen !is Screen.AdminAuth
 
-                    LaunchedEffect(pendingArticleIdState, articlesList, isBlockedBySuspend) {
+                    LaunchedEffect(pendingInviteLinkState, currentUser) {
+                        if (pendingInviteLinkState) {
+                            val user = Firebase.auth.currentUser
+                            val profile = viewModel.currentUserProfile.value
+                            val isStaff = user?.email?.equals("echo.cloud76@gmail.com", ignoreCase = true) == true ||
+                                (profile?.isAdmin == true || profile?.isReporter == true) && profile.isActive
+                            currentScreen = if (user != null && isStaff) {
+                                viewModel.loadUserProfile(user)
+                                Screen.AdminReports
+                            } else {
+                                Screen.AdminAuth
+                            }
+                            pendingInviteLinkState = false
+                        }
+                    }
+
+                    val deletedIds by viewModel.deletedArticleIds.collectAsState()
+                    LaunchedEffect(pendingArticleIdState, articlesList, deletedIds, isBlockedBySuspend) {
                         val targetId = pendingArticleIdState
                         if (!targetId.isNullOrBlank() && !isBlockedBySuspend) {
-                            val match = articlesList.find { it.id == targetId }
-                            if (match != null) {
-                                viewModel.markNotificationRead(match.id)
-                                currentScreen = Screen.Detail(match)
+                            if (targetId in deletedIds) {
+                                viewModel.removeNotificationForDeletedArticle(targetId)
                                 pendingArticleIdState = null
+                            } else {
+                                val match = articlesList.find { it.id == targetId }
+                                if (match != null) {
+                                    viewModel.markNotificationRead(match.id)
+                                    currentScreen = Screen.Detail(match)
+                                    pendingArticleIdState = null
+                                }
                             }
                         }
                     }
@@ -238,8 +268,11 @@ class MainActivity : ComponentActivity() {
                                     notification = activeInAppNotification,
                                     onOpenArticle = { notif ->
                                         viewModel.markNotificationRead(notif.articleId)
-                                        viewModel.findArticleById(notif.articleId)?.let { article ->
-                                            currentScreen = Screen.Detail(article)
+                                        val found = viewModel.findArticleById(notif.articleId)
+                                        if (found != null) {
+                                            currentScreen = Screen.Detail(found)
+                                        } else {
+                                            viewModel.removeNotificationForDeletedArticle(notif.articleId)
                                         }
                                     },
                                     onDismiss = { viewModel.dismissActiveInAppNotification() },

@@ -88,7 +88,8 @@ data class NotificationSyncDelta(
     val newlyTriggered: List<InAppNewsNotification>,
     val updatedHistory: List<InAppNewsNotification>,
     val updatedKnownIds: Set<String>,
-    val updatedBaselineMillis: Long
+    val updatedBaselineMillis: Long,
+    val removedArticleIds: Set<String> = emptySet()
 )
 
 object NewsNotificationTracker {
@@ -112,21 +113,37 @@ object NewsNotificationTracker {
             }
             .sortedByDescending { it.sortTimestamp }
 
-        val updatedKnown = (existingKnownIds + realArticles.map { it.id }).toMutableSet()
+        val activeArticleIds = realArticles.map { it.id }.toSet()
+        // Prune existing history against explicit deletedIds AND against live articles once live data arrives
+        val shouldPruneMissingFromLive = hasReceivedLiveSnapshot || realArticles.isNotEmpty()
+        val validExistingHistory = existingHistory.filter { item ->
+            item.articleId.isNotBlank() &&
+                item.articleId !in deletedIds &&
+                (!shouldPruneMissingFromLive || item.articleId in activeArticleIds)
+        }
+        val keptExistingIds = validExistingHistory.map { it.articleId }.toSet()
+        val removedFromHistory = existingHistory
+            .map { it.articleId }
+            .filter { it.isNotBlank() && it !in keptExistingIds }
+            .toSet()
+        val removedIds = removedFromHistory + deletedIds
+
+        val updatedKnown = (existingKnownIds + activeArticleIds).toMutableSet()
         val maxArticleMillis = realArticles.maxOfOrNull { it.sortTimestamp } ?: 0L
 
         // First-ever baseline on this device/account: seed up to 5 recent reports silently as read history
         if (baselineMillis <= 0L) {
-            val seededHistory = if (existingHistory.isEmpty()) {
+            val seededHistory = if (validExistingHistory.isEmpty() && existingHistory.isEmpty()) {
                 realArticles.take(5).map { InAppNewsNotification.fromArticle(it, isRead = true) }
             } else {
-                existingHistory
+                validExistingHistory
             }
             return NotificationSyncDelta(
                 newlyTriggered = emptyList(),
                 updatedHistory = seededHistory,
                 updatedKnownIds = updatedKnown,
-                updatedBaselineMillis = maxOf(nowMillis, maxArticleMillis)
+                updatedBaselineMillis = maxOf(nowMillis, maxArticleMillis),
+                removedArticleIds = removedIds
             )
         }
 
@@ -145,7 +162,7 @@ object NewsNotificationTracker {
             .map { InAppNewsNotification.fromArticle(it, isRead = true) }
 
         val combinedNew = (newUnreadAlerts + localReadAlerts)
-        val mergedHistory = (combinedNew + existingHistory)
+        val mergedHistory = (combinedNew + validExistingHistory)
             .distinctBy { it.articleId }
             .sortedByDescending { it.publishedAtMillis }
             .take(30)
@@ -154,7 +171,8 @@ object NewsNotificationTracker {
             newlyTriggered = newUnreadAlerts,
             updatedHistory = mergedHistory,
             updatedKnownIds = updatedKnown,
-            updatedBaselineMillis = maxOf(baselineMillis, maxArticleMillis)
+            updatedBaselineMillis = maxOf(baselineMillis, maxArticleMillis),
+            removedArticleIds = removedIds
         )
     }
 }

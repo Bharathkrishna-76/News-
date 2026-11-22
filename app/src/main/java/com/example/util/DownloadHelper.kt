@@ -16,7 +16,13 @@ import com.example.model.AppConfig
 import java.io.File
 
 object DownloadHelper {
-    private var downloadId: Long = -1
+    @Volatile
+    private var downloadId: Long = -1L
+
+    @Volatile
+    private var pendingFileName: String = "CityVoice_Update.apk"
+
+    private val receiverRegistered = java.util.concurrent.atomic.AtomicBoolean(false)
 
     private fun showToast(context: Context, message: String, duration: Int = Toast.LENGTH_LONG) {
         try {
@@ -46,11 +52,12 @@ object DownloadHelper {
             )
             return false
         }
+        val safeFileName = fileName.trim().ifBlank { "CityVoice_Update.apk" }
         val cleanUrl = DriveUrlConverter.convertToDirectDownload(rawTrimmed)
         return try {
             // Delete old file if exists to prevent conflict
             try {
-                val file = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), fileName)
+                val file = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), safeFileName)
                 if (file.exists()) file.delete()
             } catch (_: Exception) {}
 
@@ -58,11 +65,12 @@ object DownloadHelper {
                 setTitle("Downloading CityVoice Update")
                 setDescription("Installing the latest version...")
                 setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, safeFileName)
                 setMimeType("application/vnd.android.package-archive")
             }
 
             val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            pendingFileName = safeFileName
             downloadId = manager.enqueue(request)
 
             showToast(context, "Download started... Will autoinstall when finished", Toast.LENGTH_LONG)
@@ -81,15 +89,17 @@ object DownloadHelper {
     }
 
     /**
-     * Registers a receiver to listen for download completion and trigger installation.
-     * Call this in MainActivity.onCreate.
+     * Registers a process-scoped receiver once on applicationContext to listen for download
+     * completion and trigger installation without leaking Activity contexts.
      */
     fun registerInstallReceiver(context: Context) {
+        if (!receiverRegistered.compareAndSet(false, true)) return
+        val appContext = context.applicationContext ?: context
         val onComplete = object : BroadcastReceiver() {
-            override fun onReceive(context: Context, intent: Intent) {
+            override fun onReceive(recvContext: Context, intent: Intent) {
                 val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1)
                 if (downloadId != -1L && downloadId == id) {
-                    val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
+                    val manager = recvContext.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
                     var succeeded = true
                     if (manager != null) {
                         try {
@@ -104,25 +114,32 @@ object DownloadHelper {
                         } catch (_: Exception) {}
                     }
                     if (succeeded) {
-                        installApk(context)
+                        installApk(recvContext, pendingFileName)
                     } else {
-                        showToast(context, "Update download failed. Please check the APK link.", Toast.LENGTH_LONG)
+                        showToast(recvContext, "Update download failed. Please check the APK link.", Toast.LENGTH_LONG)
                     }
                 }
             }
         }
 
         val filter = IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            context.registerReceiver(onComplete, filter, Context.RECEIVER_EXPORTED)
-        } else {
-            context.registerReceiver(onComplete, filter)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                appContext.registerReceiver(onComplete, filter, Context.RECEIVER_EXPORTED)
+            } else {
+                appContext.registerReceiver(onComplete, filter)
+            }
+        } catch (e: Exception) {
+            receiverRegistered.set(false)
+            throw e
         }
     }
 
-    private fun installApk(context: Context) {
+    internal fun currentPendingFileName(): String = pendingFileName
+
+    private fun installApk(context: Context, fileName: String) {
         try {
-            val file = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "CityVoice_Update.apk")
+            val file = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), fileName)
             if (file.exists()) {
                 val authority = "${context.packageName}.fileprovider"
                 val uri = FileProvider.getUriForFile(context, authority, file)

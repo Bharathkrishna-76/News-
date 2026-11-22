@@ -150,18 +150,5 @@ fun ScrollingNewsMarquee(
 }
 
 fun resolveFontFamily(fontName: String): FontFamily {
-    return when (fontName.lowercase()) {
-        "kannada", "noto sans kannada", "noto_sans_kannada" -> NotoSansKannadaFamily
-        "noto serif kannada", "noto_serif_kannada" -> NotoSerifKannadaFamily
-        "anek kannada", "anek_kannada", "anek" -> AnekKannadaFamily
-        "hubballi" -> HubballiFamily
-        "baloo", "baloo tamma", "baloo_tamma_2" -> BalooTammaFamily
-        "poppins" -> PoppinsFamily
-        "playfair", "playfair display", "playfair_display" -> PlayfairDisplayFamily
-        "roboto_mono", "roboto mono" -> RobotoMonoFamily
-        "serif" -> FontFamily.Serif
-        "monospace" -> FontFamily.Monospace
-        "cursive" -> FontFamily.Cursive
-        else -> FontFamily.Default
-    }
+    return com.example.util.CustomFontManager.resolveFontFamily(fontName)
 }

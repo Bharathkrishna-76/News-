@@ -49,8 +49,23 @@ fun ArticleDetailScreen(
     val liveArticle = articlesState?.value?.find { it.id == article.id } ?: article
     val likedIdsState = viewModel?.likedIds?.collectAsState()
     val isLiked = likedIdsState?.value?.contains(liveArticle.id) ?: false
-    var isBookmarked by remember { mutableStateOf(false) }
-    var userCommentText by remember { mutableStateOf("") }
+    val bookmarkedIdsState = viewModel?.bookmarkedIds?.collectAsState()
+    var localFallbackBookmarked by remember(article.id) { mutableStateOf(false) }
+    val isBookmarked = if (viewModel != null) {
+        bookmarkedIdsState?.value?.contains(liveArticle.id) == true
+    } else {
+        localFallbackBookmarked
+    }
+    var userCommentText by remember(article.id) { mutableStateOf("") }
+
+    // Auto-close reader screen if this report is deleted in real time
+    val deletedIdsState = viewModel?.deletedArticleIds?.collectAsState()
+    LaunchedEffect(deletedIdsState?.value, article.id) {
+        if (deletedIdsState?.value?.contains(article.id) == true) {
+            android.widget.Toast.makeText(context, "This news report is no longer available.", android.widget.Toast.LENGTH_SHORT).show()
+            onBack()
+        }
+    }
 
     // Record 1 real view once when user opens this story
     LaunchedEffect(article.id) {
@@ -96,7 +111,7 @@ fun ArticleDetailScreen(
         }
     }
 
-    val liveComments = viewModel?.allComments?.collectAsState()?.value?.filter { it.articleId == article.id } ?: emptyList()
+    val liveComments = viewModel?.allComments?.collectAsState()?.value?.filter { it.articleId == liveArticle.id } ?: emptyList()
 
     val likeColor by animateColorAsState(
         targetValue = if (isLiked) BreakingRed else MaterialTheme.colorScheme.onSurface,
@@ -139,7 +154,7 @@ fun ArticleDetailScreen(
                         color = PrimaryIndigo.copy(alpha = 0.12f)
                     ) {
                         Text(
-                            text = article.category.uppercase(),
+                            text = liveArticle.category.uppercase(),
                             color = PrimaryIndigo,
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.ExtraBold,
@@ -150,9 +165,23 @@ fun ArticleDetailScreen(
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         FilledTonalIconButton(
-                            onClick = { isBookmarked = !isBookmarked },
+                            onClick = {
+                                if (viewModel != null) {
+                                    val willSave = !isBookmarked
+                                    viewModel.toggleBookmark(liveArticle.id)
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        if (willSave) "Saved to Bookmarks" else "Removed from Bookmarks",
+                                        android.widget.Toast.LENGTH_SHORT
+                                    ).show()
+                                } else {
+                                    localFallbackBookmarked = !localFallbackBookmarked
+                                }
+                            },
                             shape = CircleShape,
-                            modifier = Modifier.size(40.dp),
+                            modifier = Modifier
+                                .size(40.dp)
+                                .testTag("detail_bookmark_button"),
                             colors = IconButtonDefaults.filledTonalIconButtonColors(
                                 containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
                             )
@@ -181,7 +210,7 @@ fun ArticleDetailScreen(
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 18.dp, vertical = 8.dp)
             ) {
-                val thumbnail = article.effectiveThumbnail
+                val thumbnail = liveArticle.effectiveThumbnail
                 if (thumbnail.isNotBlank()) {
                     Box(
                         modifier = Modifier
@@ -191,11 +220,11 @@ fun ArticleDetailScreen(
                     ) {
                         CityVoiceImage(
                             source = thumbnail,
-                            contentDescription = article.title,
+                            contentDescription = liveArticle.title,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
                         )
-                        if (article.isVideoArticle) {
+                        if (liveArticle.isVideoArticle) {
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.Center)
@@ -204,8 +233,10 @@ fun ArticleDetailScreen(
                                     .background(BreakingRed.copy(alpha = 0.9f))
                                     .clickable {
                                         try {
-                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(article.youtubeUrl)))
-                                        } catch (e: Exception) { /* ignore */ }
+                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(liveArticle.youtubeUrl)))
+                                        } catch (e: Exception) {
+                                            android.widget.Toast.makeText(context, "Unable to open video link.", android.widget.Toast.LENGTH_SHORT).show()
+                                        }
                                     },
                                 contentAlignment = Alignment.Center
                             ) {
@@ -216,12 +247,14 @@ fun ArticleDetailScreen(
                     Spacer(modifier = Modifier.height(16.dp))
                 }
 
-                if (article.isVideoArticle) {
+                if (liveArticle.isVideoArticle) {
                     Button(
                         onClick = {
                             try {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(article.youtubeUrl)))
-                            } catch (e: Exception) { /* ignore */ }
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(liveArticle.youtubeUrl)))
+                            } catch (e: Exception) {
+                                android.widget.Toast.makeText(context, "Unable to open YouTube link.", android.widget.Toast.LENGTH_SHORT).show()
+                            }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = BreakingRed),
                         shape = RoundedCornerShape(14.dp),
@@ -249,7 +282,7 @@ fun ArticleDetailScreen(
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = article.location,
+                            text = liveArticle.location,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = PrimaryIndigo
@@ -281,9 +314,10 @@ fun ArticleDetailScreen(
                 Spacer(modifier = Modifier.height(10.dp))
 
                 // Headline
+                val articleFontFamily = resolveFontFamily(liveArticle.fontFamily)
                 Text(
-                    text = article.title,
-                    style = MaterialTheme.typography.headlineMedium.copy(fontFamily = resolveFontFamily(article.fontFamily)),
+                    text = liveArticle.title,
+                    style = MaterialTheme.typography.headlineMedium.copy(fontFamily = articleFontFamily),
                     fontWeight = FontWeight.ExtraBold,
                     lineHeight = 30.sp
                 )
@@ -314,7 +348,7 @@ fun ArticleDetailScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = article.authorName.take(1).uppercase(),
+                                text = liveArticle.authorName.ifBlank { "C" }.take(1).uppercase(),
                                 color = Color.White,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 15.sp
@@ -325,7 +359,7 @@ fun ArticleDetailScreen(
 
                         Column {
                             Text(
-                                text = article.authorName,
+                                text = liveArticle.authorName.ifBlank { "CityVoice Reporter" },
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold
                             )
@@ -342,8 +376,8 @@ fun ArticleDetailScreen(
 
                 // Content
                 Text(
-                    text = article.content,
-                    style = MaterialTheme.typography.bodyLarge,
+                    text = liveArticle.content,
+                    style = MaterialTheme.typography.bodyLarge.copy(fontFamily = articleFontFamily),
                     lineHeight = 26.sp,
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.9f)
                 )
@@ -403,7 +437,7 @@ fun ArticleDetailScreen(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable {
-                                    val shareText = "${article.title}\n\n${article.summary.ifBlank { article.content.take(150) }}...\n\nRead full story on CityVoice"
+                                    val shareText = "${liveArticle.title}\n\n${liveArticle.summary.ifBlank { liveArticle.content.take(150) }}...\n\nRead full story on CityVoice"
                                     val sendIntent = Intent().apply {
                                         action = Intent.ACTION_SEND
                                         putExtra(Intent.EXTRA_TEXT, shareText)
@@ -436,7 +470,7 @@ fun ArticleDetailScreen(
                 Spacer(modifier = Modifier.height(26.dp))
 
                 // Comments Section (Respects showComments toggle)
-                if (article.showComments) {
+                if (liveArticle.showComments) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -492,7 +526,7 @@ fun ArticleDetailScreen(
                         ) {
                             TextField(
                                 value = userCommentText,
-                                onValueChange = { userCommentText = it },
+                                onValueChange = { userCommentText = it.take(2000) },
                                 placeholder = {
                                     Text(
                                         "Add a public thought...",
@@ -520,10 +554,10 @@ fun ArticleDetailScreen(
                                         return@FilledIconButton
                                     }
                                     if (userCommentText.isNotBlank()) {
-                                        val textToPost = userCommentText.trim()
+                                        val textToPost = userCommentText.trim().take(2000)
                                         viewModel?.addComment(
-                                            articleId = article.id,
-                                            articleTitle = article.title,
+                                            articleId = liveArticle.id,
+                                            articleTitle = liveArticle.title,
                                             commentText = textToPost,
                                             onSuccess = {
                                                 userCommentText = ""

@@ -224,36 +224,44 @@ fun AdminAuthScreen(
 
                                                 val uidDoc = firestore.collection("users").document(user.uid).get().await()
                                                 val userRole = uidDoc.getString("role").orEmpty()
-                                                val isStaffInDoc = uidDoc.exists() && (userRole.equals("ADMIN", ignoreCase = true) || userRole.equals("REPORTER", ignoreCase = true))
+                                                val isDocActive = uidDoc.getBoolean("isActive") ?: true
+                                                val docStatus = uidDoc.getString("status").orEmpty()
+                                                val isBlockedStaff = uidDoc.exists() && (!isDocActive || docStatus.equals("BLOCKED", ignoreCase = true) || docStatus.equals("EXPIRED", ignoreCase = true))
+                                                val isStaffInDoc = uidDoc.exists() && !isBlockedStaff &&
+                                                    (userRole.equals("ADMIN", ignoreCase = true) || userRole.equals("REPORTER", ignoreCase = true))
 
                                                 val inviteDocId = "invite_" + email.replace("@", "_at_").replace(".", "_")
-                                                val inviteDoc = if (!isStaffInDoc) {
+                                                val inviteDoc = if (!isStaffInDoc && !isBlockedStaff) {
                                                     try { firestore.collection("users").document(inviteDocId).get().await() } catch (_: Exception) { null }
                                                 } else null
-                                                
-                                                val emailQuery = if (!isStaffInDoc && (inviteDoc == null || !inviteDoc.exists())) {
+                                                val isValidInviteDoc = inviteDoc != null && inviteDoc.exists() &&
+                                                    (inviteDoc.getBoolean("isActive") ?: true) &&
+                                                    (inviteDoc.getString("role").equals("REPORTER", ignoreCase = true) || inviteDoc.getString("role").equals("ADMIN", ignoreCase = true))
+
+                                                val emailQuery = if (!isStaffInDoc && !isBlockedStaff && !isValidInviteDoc) {
                                                     try { firestore.collection("users").whereEqualTo("email", email).get().await() } catch (_: Exception) { null }
                                                 } else null
 
-                                                val activity = with(com.example.util.GoogleSignInHelper) { context.findActivity() }
-                                                val incomingIntentUri = activity?.intent?.data
-                                                val hasInviteUrl = incomingIntentUri?.scheme == "cityvoice" &&
-                                                        incomingIntentUri.host == "invite" &&
-                                                        (incomingIntentUri.getQueryParameter("email")?.equals(email, ignoreCase = true) == true || incomingIntentUri.getQueryParameter("token")?.isNotBlank() == true)
-
                                                 val isInvitedInQuery = emailQuery != null && !emailQuery.isEmpty && emailQuery.documents.any { doc ->
                                                     val r = doc.getString("role").orEmpty()
-                                                    r.equals("REPORTER", ignoreCase = true) || r.equals("ADMIN", ignoreCase = true) || doc.getString("status").equals("INVITED", ignoreCase = true)
+                                                    val active = doc.getBoolean("isActive") ?: true
+                                                    active && (r.equals("REPORTER", ignoreCase = true) || r.equals("ADMIN", ignoreCase = true)) &&
+                                                        doc.getString("status").equals("INVITED", ignoreCase = true)
                                                 }
 
-                                                val isWhitelisted = isStaffInDoc || (inviteDoc != null && inviteDoc.exists()) || isInvitedInQuery || hasInviteUrl
-                                                
+                                                val isWhitelisted = isStaffInDoc || isValidInviteDoc || isInvitedInQuery
+
                                                 if (isWhitelisted) {
                                                     viewModel.loadUserProfile(user)
-                                                    showLoginNotification(context, "Newsroom Access Granted", "Welcome ${user.displayName ?: "Reporter"} (${email})")
-                                                    android.widget.Toast.makeText(context, "✅ Successfully Done! Logged in as ${if (isAdmin) "Administrator" else "Reporter"}.", android.widget.Toast.LENGTH_SHORT).show()
+                                                    showLoginNotification(context, "Newsroom Access Granted", "Welcome ${user.displayName ?: "Reporter"} ($email)")
+                                                    android.widget.Toast.makeText(context, "✅ Successfully Done! Logged in as Reporter.", android.widget.Toast.LENGTH_SHORT).show()
                                                     isLoading = false
                                                     onAuthSuccess()
+                                                } else if (isBlockedStaff) {
+                                                    viewModel.detachObserversBeforeSignOut()
+                                                    com.example.util.GoogleSignInHelper.signOutAsync(credentialManager, coroutineScope)
+                                                    isLoading = false
+                                                    errorMessage = "⛔ Account Suspended / Expired: Your editorial access for $email is currently inactive. Contact echo.cloud76@gmail.com to renew."
                                                 } else {
                                                     viewModel.detachObserversBeforeSignOut()
                                                     com.example.util.GoogleSignInHelper.signOutAsync(credentialManager, coroutineScope)

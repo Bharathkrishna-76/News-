@@ -150,6 +150,22 @@
         "updatedAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()." }
       },
       "required": ["appName", "isAppSuspended", "termsAndConditionsNote"]
+    },
+    "CustomFontItem": {
+      "title": "CustomFontItem",
+      "description": "Uploaded custom TrueType/OpenType font binary (gzipped Base64) managed by SuperAdmin in Brand Kit.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "fileName": { "type": "string" },
+        "format": { "type": "string", "enum": ["ttf", "otf"] },
+        "fontDataBase64": { "type": "string" },
+        "fileSizeBytes": { "type": "integer" },
+        "createdBy": { "type": "string" },
+        "createdAtMillis": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()." }
+      },
+      "required": ["name", "fileName", "format", "fontDataBase64", "fileSizeBytes", "createdBy", "createdAtMillis", "updatedAt"]
     }
   },
   "firestore": {
@@ -180,6 +196,10 @@
     "/app_config/{configId}": {
       "schema": { "$ref": "#/entities/AppConfig" },
       "description": "Global CityVoice configuration including killswitch and admin-editable Terms & Conditions."
+    },
+    "/custom_fonts/{fontId}": {
+      "schema": { "$ref": "#/entities/CustomFontItem" },
+      "description": "Custom brand fonts (.ttf/.otf) uploaded by SuperAdmin and synced to all signed-in users."
     }
   }
 }

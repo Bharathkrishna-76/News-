@@ -501,6 +501,31 @@ fun UserProfilePageView(
                 }
             }
 
+            // Staff Portal Shortcut (Admin / Official Reporter)
+            if (isAdmin || isReporter) {
+                Button(
+                    onClick = onOpenAdmin,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = if (isAdmin) LiveBroadcastRed else PrimaryIndigo),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("profile_open_admin_button")
+                ) {
+                    Icon(
+                        imageVector = if (isAdmin) Icons.Default.AdminPanelSettings else Icons.Default.Newspaper,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (isAdmin) "Open Administrator Portal" else "Open Reporter Studio",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp
+                    )
+                }
+            }
+
             // Sign Out Button
             OutlinedButton(
                 onClick = onSignOut,
@@ -509,7 +534,7 @@ fun UserProfilePageView(
                 border = BorderStroke(1.dp, Color.Red.copy(alpha = 0.4f)),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(44.dp)
+                    .height(48.dp)
                     .testTag("sign_out_button")
             ) {
                 Icon(Icons.Default.ExitToApp, contentDescription = null, modifier = Modifier.size(18.dp))

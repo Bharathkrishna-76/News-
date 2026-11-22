@@ -10,13 +10,13 @@ object DriveUrlConverter {
      */
     fun convertToDirectDownload(url: String): String {
         val trimmed = url.trim()
-        if (!trimmed.contains("drive.google.com") && !trimmed.contains("docs.google.com")) {
+        if (!isDriveUrl(trimmed)) {
             return trimmed
         }
 
         val fileId = extractFileId(trimmed)
         return if (fileId != null) {
-            // Updated to a more direct endpoint that often bypasses initial warning pages
+            // Normalize any Drive or drive.usercontent link to direct download with confirm=t
             "https://drive.usercontent.google.com/download?id=$fileId&confirm=t&export=download"
         } else {
             trimmed
@@ -32,7 +32,7 @@ object DriveUrlConverter {
         }
 
         // Pattern 2: id=FILE_ID
-        val idPattern = "id=([a-zA-Z0-9_-]+)".toRegex()
+        val idPattern = "[?&]id=([a-zA-Z0-9_-]+)".toRegex()
         val idMatch = idPattern.find(url)
         if (idMatch != null) {
             return idMatch.groupValues[1]
@@ -42,41 +42,49 @@ object DriveUrlConverter {
     }
 
     fun isDriveUrl(url: String): Boolean {
-        val trimmed = url.trim()
-        return trimmed.contains("drive.google.com") || trimmed.contains("docs.google.com") || trimmed.contains("drive.usercontent.google.com")
+        val trimmed = url.trim().lowercase()
+        return trimmed.contains("drive.google.com") ||
+            trimmed.contains("docs.google.com") ||
+            trimmed.contains("drive.usercontent.google.com")
     }
 
     /**
-     * Checks if the provided URL is publicly accessible and returning a real file.
+     * Checks if the provided URL is publicly accessible and returning a real binary file
+     * using a bounded byte-range GET request (never downloading the full APK).
      */
     suspend fun checkLinkAccessibility(url: String): String? {
         val trimmed = url.trim()
         if (trimmed.isBlank()) return null
-        
+        if (!trimmed.startsWith("https://", ignoreCase = true) && !trimmed.startsWith("http://", ignoreCase = true)) {
+            return "Invalid URL: Link must start with https:// or http://"
+        }
+
         return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             try {
                 val client = okhttp3.OkHttpClient.Builder()
                     .followRedirects(true)
                     .followSslRedirects(true)
                     .connectTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+                    .readTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
                     .build()
-                
+
                 val request = okhttp3.Request.Builder()
                     .url(trimmed)
-                    .get() // Use GET instead of HEAD because Drive warning pages return 200 on HEAD too
+                    .header("Range", "bytes=0-1023")
+                    .get() // Use bounded GET because Drive warning pages return 200 on HEAD too
                     .build()
-                
+
                 client.newCall(request).execute().use { response ->
                     val contentType = response.header("Content-Type", "") ?: ""
-                    val isHtml = contentType.contains("text/html")
-                    
+                    val isHtml = contentType.contains("text/html", ignoreCase = true)
+
                     when {
                         response.code == 403 -> "Access Denied (403): The Google Drive file is private."
                         response.code == 404 -> "Not Found (404): Broken link."
-                        response.code == 200 && isHtml -> {
+                        (response.code == 200 || response.code == 206) && isHtml -> {
                             "Warning: Link leads to a Google Drive Web Page, not a direct file. Tap 'Auto-Link' to fix this."
                         }
-                        response.code == 200 -> null // Success (Binary/Direct)
+                        response.code == 200 || response.code == 206 -> null // Success (Binary/Direct)
                         else -> "Warning: Unexpected response (${response.code})."
                     }
                 }

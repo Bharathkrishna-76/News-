@@ -138,7 +138,8 @@ fun PublicFeedScreen(
                 if (target != null) {
                     onArticleClick(target)
                 } else {
-                    android.widget.Toast.makeText(context, "Story is no longer available.", android.widget.Toast.LENGTH_SHORT).show()
+                    viewModel.removeNotificationForDeletedArticle(notif.articleId)
+                    android.widget.Toast.makeText(context, "Story was deleted and removed from notifications.", android.widget.Toast.LENGTH_SHORT).show()
                 }
             },
             onMarkAllRead = { viewModel.markAllNotificationsRead() },
@@ -487,7 +488,10 @@ fun PublicFeedScreen(
         matchesSearch && matchesCategory && matchesLanguage && matchesTab
     }
 
-    val breakingCount = articles.count { it.isBreaking || it.newsType == "BREAKING" }
+    val liveArticleIds = remember(articles) { articles.map { it.id }.toSet() }
+    val activeSavedCount = remember(bookmarkedIds, liveArticleIds) { bookmarkedIds.count { it in liveArticleIds } }
+    val activeLikedCount = remember(likedIds, liveArticleIds) { likedIds.count { it in liveArticleIds } }
+    val breakingCount = articles.count { it.isBreaking || it.newsType == "BREAKING" || it.newsType == "SCROLLING_TICKER" }
     val videoCount = articles.count { it.isVideoArticle }
 
     val todayFormatted = remember {
@@ -562,7 +566,18 @@ fun PublicFeedScreen(
                                     if (isStaff) {
                                         Modifier.clickable { onNavigateToAdmin() }
                                     } else {
-                                        Modifier
+                                        Modifier.pointerInput(Unit) {
+                                            detectTapGestures(
+                                                onPress = {
+                                                    isHoldingLogo = true
+                                                    try {
+                                                        tryAwaitRelease()
+                                                    } finally {
+                                                        isHoldingLogo = false
+                                                    }
+                                                }
+                                            )
+                                        }
                                     }
                                 )
                                 .padding(2.dp)
@@ -589,6 +604,14 @@ fun PublicFeedScreen(
                                             contentDescription = null,
                                             tint = Color.White,
                                             modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                    if (holdProgress > 0.05f) {
+                                        CircularProgressIndicator(
+                                            progress = { holdProgress },
+                                            color = Color.White,
+                                            strokeWidth = 2.5.dp,
+                                            modifier = Modifier.size(32.dp)
                                         )
                                     }
                                 }
@@ -872,9 +895,9 @@ fun PublicFeedScreen(
                     icon = {
                         BadgedBox(
                             badge = {
-                                if (bookmarkedIds.isNotEmpty()) {
+                                if (activeSavedCount > 0) {
                                     Badge(containerColor = AccentAmber) {
-                                        Text("${bookmarkedIds.size}", fontSize = 9.sp)
+                                        Text("$activeSavedCount", fontSize = 9.sp)
                                     }
                                 }
                             }
@@ -954,8 +977,8 @@ fun PublicFeedScreen(
                         }
                     },
                     isSigningIn = isSigningInGoogle,
-                    likedCount = likedIds.size,
-                    savedCount = bookmarkedIds.size,
+                    likedCount = activeLikedCount,
+                    savedCount = activeSavedCount,
                     commentsCount = allComments.count { it.userId == (currentUser?.uid ?: "") || (it.userEmail.isNotBlank() && it.userEmail.equals(currentUser?.email, ignoreCase = true)) },
                     userStreak = currentUserStreak,
                     onOpenStreakDetails = { showStreakDialog = true }
@@ -1281,7 +1304,7 @@ fun PublicFeedScreen(
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                         contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 24.dp)
                     ) {
-                        itemsIndexed(filteredArticles.distinctBy { it.id }, key = { index, item -> "${item.id.ifBlank { "story" }}_$index" }) { index, article ->
+                        itemsIndexed(filteredArticles.distinctBy { it.id }, key = { _, item -> item.id.ifBlank { "story_${item.hashCode()}" } }) { index, article ->
                             val isBookmarked = bookmarkedIds.contains(article.id)
                             val isLiked = likedIds.contains(article.id)
                             val commentsForArticle = allComments.count { it.articleId == article.id }
@@ -2178,7 +2201,14 @@ fun AppSuspendedView(
     appConfig: AppConfig,
     onOpenAdminGateway: () -> Unit
 ) {
-    val currentUser = Firebase.auth.currentUser
+    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    DisposableEffect(Unit) {
+        val listener = com.google.firebase.auth.FirebaseAuth.AuthStateListener { fa ->
+            currentUser = fa.currentUser
+        }
+        Firebase.auth.addAuthStateListener(listener)
+        onDispose { Firebase.auth.removeAuthStateListener(listener) }
+    }
     val isSuperAdmin = currentUser?.email?.equals("echo.cloud76@gmail.com", ignoreCase = true) == true
 
     var showPinDialog by remember { mutableStateOf(false) }

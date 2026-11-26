@@ -232,7 +232,9 @@ service cloud.firestore {
                'appName', 'tagline', 'aboutText', 'helpContactEmail',
                'helpContactPhone', 'helplineAddress', 'appVersion', 'secretPin',
                'customLogoUrl', 'defaultFontFamily', 'scrollingMarqueeText',
-               'latestVersion', 'updateTitle', 'updateNotes', 'updateApkUrl',
+               'latestVersion', 'latestVersionCode', 'updateTitle', 'updateNotes', 'updateApkUrl',
+               'activeReleaseId', 'activeDriveFileId', 'activeApkFileName', 'activeApkSizeBytes',
+               'activeApkSha256', 'previousReleaseId', 'rollbackNotice',
                'isUpdateForce', 'updateBroadcastActive', 'isAppSuspended',
                'suspensionMessage', 'termsAndConditionsNote', 'updatedAtMillis', 'updatedAt'
              ]) &&
@@ -248,15 +250,55 @@ service cloud.firestore {
              isOptStr(data, 'defaultFontFamily', 80) &&
              isOptStr(data, 'scrollingMarqueeText', 1000) &&
              isOptStr(data, 'latestVersion', 40) &&
+             (!('latestVersionCode' in data) || (data.latestVersionCode is int && data.latestVersionCode >= 0 && data.latestVersionCode <= 2147483647)) &&
              isOptStr(data, 'updateTitle', 200) &&
              isOptStr(data, 'updateNotes', 2000) &&
              isOptStr(data, 'updateApkUrl', 1000) &&
+             isOptStr(data, 'activeReleaseId', 128) &&
+             isOptStr(data, 'activeDriveFileId', 200) &&
+             isOptStr(data, 'activeApkFileName', 200) &&
+             (!('activeApkSizeBytes' in data) || (data.activeApkSizeBytes is int && data.activeApkSizeBytes >= 0)) &&
+             isOptStr(data, 'activeApkSha256', 128) &&
+             isOptStr(data, 'previousReleaseId', 128) &&
+             isOptStr(data, 'rollbackNotice', 500) &&
              isOptBool(data, 'isUpdateForce') &&
              isOptBool(data, 'updateBroadcastActive') &&
              data.isAppSuspended is bool &&
              isOptStr(data, 'suspensionMessage', 1000) &&
              isValidStr(data.termsAndConditionsNote, 1, 10000) &&
              (!('updatedAtMillis' in data) || (data.updatedAtMillis is int && data.updatedAtMillis >= 0)) &&
+             isServerTime(data.updatedAt);
+    }
+
+    function isValidApkRelease(data) {
+      return data.keys().hasAll([
+               'versionName', 'versionCode', 'fileName', 'fileSizeBytes',
+               'downloadUrl', 'status', 'mandatory', 'uploadedBy', 'uploadedAtMillis', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'versionName', 'versionCode', 'packageName', 'fileName',
+               'fileSizeBytes', 'sha256Checksum', 'driveFileId', 'downloadUrl',
+               'releaseTitle', 'releaseNotes', 'status', 'mandatory',
+               'uploadedBy', 'uploadedAtMillis', 'rolledOutAtMillis',
+               'rolledBackAtMillis', 'rollbackReason', 'updatedAt'
+             ]) &&
+             isValidStr(data.versionName, 1, 40) &&
+             data.versionCode is int && data.versionCode > 0 && data.versionCode <= 2147483647 &&
+             isOptStr(data, 'packageName', 150) &&
+             isValidStr(data.fileName, 1, 200) &&
+             data.fileSizeBytes is int && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 1073741824 &&
+             isOptStr(data, 'sha256Checksum', 128) &&
+             isOptStr(data, 'driveFileId', 200) &&
+             isValidStr(data.downloadUrl, 8, 1000) &&
+             isOptStr(data, 'releaseTitle', 200) &&
+             isOptStr(data, 'releaseNotes', 2000) &&
+             data.status in ['STAGED', 'ACTIVE', 'ROLLED_BACK', 'ARCHIVED'] &&
+             data.mandatory is bool &&
+             isValidStr(data.uploadedBy, 1, 150) &&
+             data.uploadedAtMillis is int && data.uploadedAtMillis >= 0 &&
+             (!('rolledOutAtMillis' in data) || (data.rolledOutAtMillis is int && data.rolledOutAtMillis >= 0)) &&
+             (!('rolledBackAtMillis' in data) || (data.rolledBackAtMillis is int && data.rolledBackAtMillis >= 0)) &&
+             isOptStr(data, 'rollbackReason', 500) &&
              isServerTime(data.updatedAt);
     }
 
@@ -460,6 +502,16 @@ service cloud.firestore {
                                isValidId(fontId) &&
                                isValidCustomFont(incoming());
       allow delete: if isValidId(fontId) && isSuperAdmin();
+    }
+
+    // 9. Google Drive APK Releases History & Rollout/Rollback Staging (SuperAdmin Only)
+    match /apk_releases/{releaseId} {
+      allow get: if isSuperAdmin() && isValidId(releaseId);
+      allow list: if isSuperAdmin();
+      allow create, update: if isSuperAdmin() &&
+                               isValidId(releaseId) &&
+                               isValidApkRelease(incoming());
+      allow delete: if isValidId(releaseId) && isSuperAdmin();
     }
   }
 }

@@ -138,9 +138,17 @@
         "defaultFontFamily": { "type": "string" },
         "scrollingMarqueeText": { "type": "string" },
         "latestVersion": { "type": "string" },
+        "latestVersionCode": { "type": "integer" },
         "updateTitle": { "type": "string" },
         "updateNotes": { "type": "string" },
         "updateApkUrl": { "type": "string" },
+        "activeReleaseId": { "type": "string" },
+        "activeDriveFileId": { "type": "string" },
+        "activeApkFileName": { "type": "string" },
+        "activeApkSizeBytes": { "type": "integer" },
+        "activeApkSha256": { "type": "string" },
+        "previousReleaseId": { "type": "string" },
+        "rollbackNotice": { "type": "string" },
         "isUpdateForce": { "type": "boolean" },
         "updateBroadcastActive": { "type": "boolean" },
         "isAppSuspended": { "type": "boolean" },
@@ -166,6 +174,32 @@
         "updatedAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()." }
       },
       "required": ["name", "fileName", "format", "fontDataBase64", "fileSizeBytes", "createdBy", "createdAtMillis", "updatedAt"]
+    },
+    "ApkRelease": {
+      "title": "ApkRelease",
+      "description": "Staged, active, archived, or rolled-back APK release uploaded to Google Drive from Admin Brand Kit.",
+      "type": "object",
+      "properties": {
+        "versionName": { "type": "string" },
+        "versionCode": { "type": "integer" },
+        "packageName": { "type": "string" },
+        "fileName": { "type": "string" },
+        "fileSizeBytes": { "type": "integer" },
+        "sha256Checksum": { "type": "string" },
+        "driveFileId": { "type": "string" },
+        "downloadUrl": { "type": "string" },
+        "releaseTitle": { "type": "string" },
+        "releaseNotes": { "type": "string" },
+        "status": { "type": "string", "enum": ["STAGED", "ACTIVE", "ROLLED_BACK", "ARCHIVED"] },
+        "mandatory": { "type": "boolean" },
+        "uploadedBy": { "type": "string" },
+        "uploadedAtMillis": { "type": "integer" },
+        "rolledOutAtMillis": { "type": "integer" },
+        "rolledBackAtMillis": { "type": "integer" },
+        "rollbackReason": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()." }
+      },
+      "required": ["versionName", "versionCode", "fileName", "fileSizeBytes", "downloadUrl", "status", "mandatory", "uploadedBy", "uploadedAtMillis", "updatedAt"]
     }
   },
   "firestore": {
@@ -195,11 +229,15 @@
     },
     "/app_config/{configId}": {
       "schema": { "$ref": "#/entities/AppConfig" },
-      "description": "Global CityVoice configuration including killswitch and admin-editable Terms & Conditions."
+      "description": "Global CityVoice configuration including killswitch, active APK release rollout metadata, and Terms & Conditions."
     },
     "/custom_fonts/{fontId}": {
       "schema": { "$ref": "#/entities/CustomFontItem" },
       "description": "Custom brand fonts (.ttf/.otf) uploaded by SuperAdmin and synced to all signed-in users."
+    },
+    "/apk_releases/{releaseId}": {
+      "schema": { "$ref": "#/entities/ApkRelease" },
+      "description": "SuperAdmin-only Google Drive APK release staging, rollout, and rollback history."
     }
   }
 }

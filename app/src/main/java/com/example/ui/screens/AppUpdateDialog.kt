@@ -1,7 +1,5 @@
 package com.example.ui.screens
 
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -10,24 +8,38 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.InstallMobile
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RocketLaunch
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.example.model.AppConfig
 import com.example.ui.theme.PrimaryIndigo
 import com.example.ui.theme.SecondaryTeal
+import com.example.ui.theme.SuccessGreen
+import com.example.util.DownloadHelper
+import com.example.util.UpdateDownloadState
+import java.io.File
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -36,16 +48,37 @@ fun AppUpdateDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val isForced = appConfig.isUpdateForce
+    val downloadState by DownloadHelper.downloadState.collectAsState()
+
+    // Automatically resume APK installation the exact moment the user returns from
+    // enabling "Install unknown apps" permission — zero extra taps, zero re-download!
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                if (DownloadHelper.downloadState.value is UpdateDownloadState.NeedsInstallPermission) {
+                    DownloadHelper.resumePendingInstallIfReady(context)
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    val isDownloadingOrVerifying = downloadState is UpdateDownloadState.Downloading ||
+        downloadState is UpdateDownloadState.Verifying
 
     AlertDialog(
         onDismissRequest = {
-            if (!isForced) onDismiss()
+            if (!isForced && !isDownloadingOrVerifying) onDismiss()
         },
         modifier = Modifier.fillMaxWidth(0.92f),
         properties = androidx.compose.ui.window.DialogProperties(
-            dismissOnBackPress = !isForced,
-            dismissOnClickOutside = !isForced,
+            dismissOnBackPress = !isForced && !isDownloadingOrVerifying,
+            dismissOnClickOutside = !isForced && !isDownloadingOrVerifying,
             usePlatformDefaultWidth = false
         )
     ) {
@@ -65,11 +98,13 @@ fun AppUpdateDialog(
                     .verticalScroll(rememberScrollState()),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                // Top-right Close Button (Only if NOT forced) - Make it more prominent
-                if (!isForced) {
+                if (!isForced && !isDownloadingOrVerifying) {
                     Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.TopEnd) {
                         IconButton(
-                            onClick = onDismiss,
+                            onClick = {
+                                DownloadHelper.resetDownloadState()
+                                onDismiss()
+                            },
                             modifier = Modifier
                                 .size(40.dp)
                                 .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), CircleShape)
@@ -92,9 +127,7 @@ fun AppUpdateDialog(
                         .size(72.dp)
                         .clip(CircleShape)
                         .background(
-                            Brush.linearGradient(
-                                listOf(PrimaryIndigo, SecondaryTeal)
-                            )
+                            Brush.linearGradient(listOf(PrimaryIndigo, SecondaryTeal))
                         ),
                     contentAlignment = Alignment.Center
                 ) {
@@ -106,34 +139,43 @@ fun AppUpdateDialog(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(18.dp))
 
-                // Title
                 Text(
                     text = if (isForced) "⚠️ Mandatory Update Required" else (appConfig.updateTitle.ifBlank { "New Update Available!" }),
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.ExtraBold,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    textAlign = TextAlign.Center,
                     color = if (isForced) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
                 )
 
                 Spacer(modifier = Modifier.height(8.dp))
 
-                // Version Badge
+                // Version + Auto-Extracted Build Code Badge
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = PrimaryIndigo.copy(alpha = 0.12f)
                 ) {
+                    val versionLabel = buildString {
+                        append("Version ${appConfig.latestVersion.ifBlank { com.example.BuildConfig.VERSION_NAME }}")
+                        if (appConfig.latestVersionCode > 0) {
+                            append(" • Build ${appConfig.latestVersionCode}")
+                        }
+                        if (appConfig.activeApkSizeBytes > 0L) {
+                            val mb = appConfig.activeApkSizeBytes / (1024.0 * 1024.0)
+                            append(String.format(Locale.US, " • %.1f MB", mb))
+                        }
+                    }
                     Text(
-                        text = "Version ${appConfig.latestVersion.ifBlank { com.example.BuildConfig.VERSION_NAME }}",
+                        text = versionLabel,
                         color = PrimaryIndigo,
-                        fontSize = 13.sp,
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                     )
                 }
 
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(18.dp))
 
                 // What's New Box
                 Surface(
@@ -162,39 +204,267 @@ fun AppUpdateDialog(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(24.dp))
+                Spacer(modifier = Modifier.height(20.dp))
 
-                // Update Now Button
-                Button(
-                    onClick = {
-                        val targetUrl = appConfig.resolvedUpdateApkUrl()
-                        if (targetUrl.isBlank()) {
-                            android.widget.Toast.makeText(
-                                context,
-                                "Administrator has not uploaded a valid APK download link yet.",
-                                android.widget.Toast.LENGTH_LONG
-                            ).show()
-                        } else {
-                            val started = com.example.util.DownloadHelper.downloadApk(context, targetUrl)
-                            if (started && !isForced) onDismiss()
+                // Seamless In-App Download & Install Status Area
+                when (val state = downloadState) {
+                    is UpdateDownloadState.Downloading -> {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = PrimaryIndigo.copy(alpha = 0.08f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("update_download_progress_box")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "Downloading update...",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = PrimaryIndigo
+                                    )
+                                    val pctText = if (state.progress >= 0f) "${(state.progress * 100).toInt()}%" else "..."
+                                    Text(
+                                        text = pctText,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = PrimaryIndigo
+                                    )
+                                }
+                                if (state.progress >= 0f) {
+                                    LinearProgressIndicator(
+                                        progress = { state.progress.coerceIn(0f, 1f) },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(8.dp)
+                                            .clip(RoundedCornerShape(4.dp)),
+                                        color = PrimaryIndigo
+                                    )
+                                } else {
+                                    LinearProgressIndicator(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(8.dp)
+                                            .clip(RoundedCornerShape(4.dp)),
+                                        color = PrimaryIndigo
+                                    )
+                                }
+                                val doneMb = state.downloadedBytes / (1024.0 * 1024.0)
+                                val detail = if (state.totalBytes > 0L) {
+                                    val totalMb = state.totalBytes / (1024.0 * 1024.0)
+                                    String.format(Locale.US, "%.2f MB / %.2f MB • Will open installer automatically", doneMb, totalMb)
+                                } else {
+                                    String.format(Locale.US, "%.2f MB downloaded • Will open installer automatically", doneMb)
+                                }
+                                Text(
+                                    text = detail,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(54.dp)
-                        .testTag("dialog_update_now_button"),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = if (isForced) MaterialTheme.colorScheme.error else PrimaryIndigo)
-                ) {
-                    Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(20.dp))
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text(if (isForced) "INSTALL REQUIRED UPDATE" else "UPDATE APP NOW", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+                    }
+
+                    is UpdateDownloadState.Verifying -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = PrimaryIndigo)
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = "Verifying APK integrity & launching installer...",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Bold,
+                                color = PrimaryIndigo
+                            )
+                        }
+                    }
+
+                    is UpdateDownloadState.NeedsInstallPermission -> {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = SecondaryTeal.copy(alpha = 0.1f),
+                            border = BorderStroke(1.dp, SecondaryTeal.copy(alpha = 0.4f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.Security, contentDescription = null, tint = SecondaryTeal, modifier = Modifier.size(20.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "1-Time Install Permission Needed",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = SecondaryTeal
+                                    )
+                                }
+                                Text(
+                                    text = "APK is downloaded & verified! Toggle 'Allow from this source' and return — installation starts automatically.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    textAlign = TextAlign.Center,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Button(
+                                    onClick = {
+                                        try {
+                                            context.startActivity(DownloadHelper.buildInstallPermissionSettingsIntent(context))
+                                        } catch (_: Exception) {}
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = SecondaryTeal),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("dialog_grant_install_permission_button")
+                                ) {
+                                    Icon(Icons.Default.InstallMobile, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Allow & Install Automatically", fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+
+                    is UpdateDownloadState.ReadyToInstall -> {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.CheckCircle, contentDescription = null, tint = SuccessGreen, modifier = Modifier.size(20.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Update ready! Launching Android Installer...",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = SuccessGreen
+                                )
+                            }
+                            Button(
+                                onClick = {
+                                    DownloadHelper.launchApkInstaller(context, File(state.apkFilePath))
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen),
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(52.dp)
+                                    .testTag("dialog_open_installer_button")
+                            ) {
+                                Icon(Icons.Default.InstallMobile, contentDescription = null, modifier = Modifier.size(20.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("OPEN INSTALLER NOW", fontWeight = FontWeight.ExtraBold)
+                            }
+                        }
+                    }
+
+                    is UpdateDownloadState.Error -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = state.message,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                            }
+                            Button(
+                                onClick = {
+                                    val targetUrl = appConfig.resolvedUpdateApkUrl()
+                                    val targetName = appConfig.activeApkFileName.ifBlank {
+                                        "CityVoice_v${appConfig.latestVersion}.apk"
+                                    }
+                                    DownloadHelper.startSeamlessInAppUpdate(
+                                        context = context,
+                                        url = targetUrl,
+                                        fileName = targetName,
+                                        expectedSha256 = appConfig.activeApkSha256
+                                    )
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(52.dp)
+                                    .testTag("dialog_update_retry_button"),
+                                shape = RoundedCornerShape(16.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = PrimaryIndigo)
+                            ) {
+                                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(20.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("RETRY DOWNLOAD", fontWeight = FontWeight.ExtraBold)
+                            }
+                        }
+                    }
+
+                    UpdateDownloadState.Idle -> {
+                        Button(
+                            onClick = {
+                                val targetUrl = appConfig.resolvedUpdateApkUrl()
+                                if (targetUrl.isBlank()) {
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        "Administrator has not rolled out an APK update yet.",
+                                        android.widget.Toast.LENGTH_LONG
+                                    ).show()
+                                } else {
+                                    val targetName = appConfig.activeApkFileName.ifBlank {
+                                        "CityVoice_v${appConfig.latestVersion}.apk"
+                                    }
+                                    DownloadHelper.startSeamlessInAppUpdate(
+                                        context = context,
+                                        url = targetUrl,
+                                        fileName = targetName,
+                                        expectedSha256 = appConfig.activeApkSha256
+                                    )
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(54.dp)
+                                .testTag("dialog_update_now_button"),
+                            shape = RoundedCornerShape(16.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (isForced) MaterialTheme.colorScheme.error else PrimaryIndigo
+                            )
+                        ) {
+                            Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = if (isForced) "DOWNLOAD & INSTALL UPDATE" else "UPDATE APP NOW",
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 15.sp
+                            )
+                        }
+                    }
                 }
 
-                if (!isForced) {
+                if (!isForced && !isDownloadingOrVerifying) {
                     Spacer(modifier = Modifier.height(10.dp))
                     TextButton(
-                        onClick = onDismiss,
+                        onClick = {
+                            DownloadHelper.resetDownloadState()
+                            onDismiss()
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)

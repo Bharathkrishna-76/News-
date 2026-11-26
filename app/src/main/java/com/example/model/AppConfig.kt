@@ -78,15 +78,23 @@ data class AppConfig(
     val helpContactEmail: String = "echo.cloud76@gmail.com",
     val helpContactPhone: String = "+91 98450 12345",
     val helplineAddress: String = "City Media Complex, 4th Floor, Metro Center",
-    val appVersion: String = "v3.2.15",
+    val appVersion: String = "v3.2.16",
     val secretPin: String = "7676",
     val customLogoUrl: String = "",
     val defaultFontFamily: String = "Default",
     val scrollingMarqueeText: String = "Welcome to CityVoice • Real-time verified local news • Live Kannada, English, Telugu & Hindi reports",
-    val latestVersion: String = "3.2.15",
+    val latestVersion: String = "3.2.16",
+    val latestVersionCode: Int = 0,
     val updateTitle: String = "🚀 CityVoice Latest Version Update",
-    val updateNotes: String = "• Added Custom Fonts Studio (.ttf / .otf upload, live preview & 1-tap global/article typography) in Brand Kit\n• Fixed Admin Broadcast & Branding sync errors on pre-existing Firestore configs\n• Deleted news stories clear from both in-app and system tray notifications",
+    val updateNotes: String = "• Added Google Drive APK Release Manager in Admin Brand Kit (direct upload, auto version/build-code extraction, staged rollout & 1-tap rollback)\n• Zero-interruption in-app APK download with SHA-256 verification and automatic installer handoff\n• Brand Kit Custom Fonts Studio (.ttf / .otf) & live newsroom updates",
     val updateApkUrl: String = "",
+    val activeReleaseId: String = "",
+    val activeDriveFileId: String = "",
+    val activeApkFileName: String = "",
+    val activeApkSizeBytes: Long = 0L,
+    val activeApkSha256: String = "",
+    val previousReleaseId: String = "",
+    val rollbackNotice: String = "",
     val isUpdateForce: Boolean = false,
     val updateBroadcastActive: Boolean = false,
     val isAppSuspended: Boolean = false,
@@ -103,12 +111,20 @@ data class AppConfig(
         return com.example.util.DriveUrlConverter.convertToDirectDownload(trimmed)
     }
 
-    fun isUpdateReadyForUser(currentVersionName: String): Boolean {
+    fun isUpdateReadyForUser(currentVersionName: String, currentVersionCode: Int = 0): Boolean {
         if (isAppSuspended) return false
         if (!updateBroadcastActive) return false
-        if (!isVersionNewer(latestVersion, currentVersionName)) return false
-        return hasUploadedApkUrl
+        if (!hasUploadedApkUrl) return false
+        if (latestVersionCode > 0 && currentVersionCode > 0) {
+            if (latestVersionCode > currentVersionCode) return true
+            if (latestVersionCode < currentVersionCode) return false
+            return isVersionNewer(latestVersion, currentVersionName)
+        }
+        return isVersionNewer(latestVersion, currentVersionName)
     }
+
+    fun updateIdentityKey(): String =
+        "${normalizeVersion(latestVersion)}_${latestVersionCode}_${activeReleaseId.trim()}"
 
     companion object {
         const val LEGACY_PREVIEW_APK_URL = "https://ais-pre-i5p5xu2oaqof7x5ryrp3v3-479721705625.asia-southeast1.run.app/CityVoice.apk"

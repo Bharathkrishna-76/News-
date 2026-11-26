@@ -650,3 +650,143 @@ test("Custom brand fonts: SuperAdmin can upload/delete, signed-in readers can re
   await assertSucceeds(adminDb.collection("custom_fonts").doc(fontDocId).delete());
 });
 
+// --- 9. GOOGLE DRIVE APK RELEASES, ROLLOUT & ROLLBACK ---
+
+test("APK Releases: strictly SuperAdmin-only, validates schema/status, and supports rollout & rollback on app_config", async () => {
+  const adminDb = adminContext().firestore();
+  const aliceDb = verifiedContext(ALICE_UID, ALICE_EMAIL).firestore();
+  const reporterDb = verifiedContext(REPORTER_UID, REPORTER_EMAIL).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+
+  const relId1 = "rel_v3_2_15_b18";
+  const validStagedRelease = {
+    versionName: "3.2.15",
+    versionCode: 18,
+    packageName: "com.aistudio.cityvoice.vnmzqa",
+    fileName: "CityVoice_v3.2.15.apk",
+    fileSizeBytes: 18452000,
+    sha256Checksum: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    driveFileId: "1AbCdEfGhIjKlMnOpQrStUvWxYz",
+    downloadUrl: "https://drive.usercontent.google.com/download?id=1AbCdEfGhIjKlMnOpQrStUvWxYz&export=download&confirm=t",
+    releaseTitle: "CityVoice v3.2.15 Update",
+    releaseNotes: "Google Drive release manager + seamless install",
+    status: "STAGED",
+    mandatory: false,
+    uploadedBy: ADMIN_EMAIL,
+    uploadedAtMillis: Date.now(),
+    rolledOutAtMillis: 0,
+    rolledBackAtMillis: 0,
+    rollbackReason: "",
+    updatedAt: tsNow(),
+  };
+
+  // Unauthenticated, reader, and reporter cannot read or write apk_releases
+  await assertFails(unauthDb.collection("apk_releases").get());
+  await assertFails(aliceDb.collection("apk_releases").get());
+  await assertFails(aliceDb.collection("apk_releases").doc(relId1).set(validStagedRelease));
+  await assertFails(reporterDb.collection("apk_releases").get());
+  await assertFails(reporterDb.collection("apk_releases").doc(relId1).set(validStagedRelease));
+
+  // Invalid payloads rejected even for SuperAdmin (bad status, versionCode <= 0, unknown field)
+  await assertFails(
+    adminDb.collection("apk_releases").doc("rel_bad_status").set({
+      ...validStagedRelease,
+      status: "HACKED_STATE",
+    })
+  );
+  await assertFails(
+    adminDb.collection("apk_releases").doc("rel_bad_code").set({
+      ...validStagedRelease,
+      versionCode: 0,
+    })
+  );
+  await assertFails(
+    adminDb.collection("apk_releases").doc("rel_extra_field").set({
+      ...validStagedRelease,
+      unexpectedSecret: "nope",
+    })
+  );
+
+  // SuperAdmin creates STAGED release and reads release list
+  await assertSucceeds(adminDb.collection("apk_releases").doc(relId1).set(validStagedRelease));
+  const relSnap = await assertSucceeds(adminDb.collection("apk_releases").get());
+  if (!relSnap.docs.some((d) => d.id === relId1)) {
+    throw new Error("Expected SuperAdmin to list staged APK release");
+  }
+  await assertFails(aliceDb.collection("apk_releases").doc(relId1).get());
+
+  // SuperAdmin rolls out release to all accounts (marks release ACTIVE & updates app_config/general)
+  await assertSucceeds(
+    adminDb.collection("apk_releases").doc(relId1).set({
+      ...validStagedRelease,
+      status: "ACTIVE",
+      rolledOutAtMillis: Date.now(),
+      updatedAt: tsNow(),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("app_config").doc("general").set({
+      appName: "CityVoice",
+      latestVersion: "3.2.15",
+      latestVersionCode: 18,
+      updateTitle: "CityVoice v3.2.15 Update",
+      updateNotes: "Google Drive release manager + seamless install",
+      updateApkUrl: validStagedRelease.downloadUrl,
+      isUpdateForce: false,
+      updateBroadcastActive: true,
+      activeReleaseId: relId1,
+      activeDriveFileId: validStagedRelease.driveFileId,
+      activeApkFileName: validStagedRelease.fileName,
+      activeApkSizeBytes: validStagedRelease.fileSizeBytes,
+      activeApkSha256: validStagedRelease.sha256Checksum,
+      previousReleaseId: "",
+      rollbackNotice: "",
+      isAppSuspended: false,
+      termsAndConditionsNote: "Updated CityVoice Terms",
+      updatedAtMillis: Date.now(),
+      updatedAt: tsNow(),
+    })
+  );
+
+  // Signed-in reader can read app_config/general to detect new build code
+  const cfgDoc = await assertSucceeds(aliceDb.collection("app_config").doc("general").get());
+  if (cfgDoc.data().latestVersionCode !== 18 || cfgDoc.data().activeReleaseId !== relId1) {
+    throw new Error("Expected reader to see rolled-out latestVersionCode and activeReleaseId");
+  }
+
+  // SuperAdmin rolls back faulty release and halts broadcast
+  await assertSucceeds(
+    adminDb.collection("apk_releases").doc(relId1).set({
+      ...validStagedRelease,
+      status: "ROLLED_BACK",
+      rolledBackAtMillis: Date.now(),
+      rollbackReason: "Crash on older Android 11 device",
+      updatedAt: tsNow(),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("app_config").doc("general").set({
+      appName: "CityVoice",
+      latestVersion: "3.2.14",
+      latestVersionCode: 17,
+      updateBroadcastActive: false,
+      activeReleaseId: "",
+      activeDriveFileId: "",
+      activeApkFileName: "",
+      activeApkSizeBytes: 0,
+      activeApkSha256: "",
+      previousReleaseId: "",
+      rollbackNotice: "Crash on older Android 11 device",
+      isAppSuspended: false,
+      termsAndConditionsNote: "Updated CityVoice Terms",
+      updatedAtMillis: Date.now(),
+      updatedAt: tsNow(),
+    })
+  );
+
+  // Reader cannot delete release; SuperAdmin can delete release
+  await assertFails(aliceDb.collection("apk_releases").doc(relId1).delete());
+  await assertSucceeds(adminDb.collection("apk_releases").doc(relId1).delete());
+});
+
+

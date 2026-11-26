@@ -183,8 +183,8 @@ class NewsModelUnitTest {
   fun testAppConfigDefaultTermsAndBranding() {
     val cfg = com.example.model.AppConfig()
     assertEquals("CityVoice", cfg.appName)
-    assertEquals("v3.2.15", cfg.appVersion)
-    assertEquals("3.2.15", cfg.latestVersion)
+    assertEquals("v3.2.16", cfg.appVersion)
+    assertEquals("3.2.16", cfg.latestVersion)
     assertEquals("", cfg.updateApkUrl)
     assertEquals(false, cfg.hasUploadedApkUrl)
     assertTrue(cfg.termsAndConditionsNote.contains("CityVoice"))

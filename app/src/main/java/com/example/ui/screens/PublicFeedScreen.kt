@@ -390,6 +390,7 @@ fun PublicFeedScreen(
     fun normalizeVersion(v: String): String = AppConfig.normalizeVersion(v)
 
     val currentAppVersion = com.example.BuildConfig.VERSION_NAME
+    val currentAppVersionCode = com.example.BuildConfig.VERSION_CODE
     val prefs = remember { context.getSharedPreferences("cityvoice_prefs", android.content.Context.MODE_PRIVATE) }
     var dismissedVersion by remember { mutableStateOf(prefs.getString("dismissed_version", "") ?: "") }
     
@@ -400,10 +401,18 @@ fun PublicFeedScreen(
         activeNavTab = FeedNavigationTab.HEADLINES
     }
 
-    LaunchedEffect(appConfig.updateBroadcastActive, appConfig.latestVersion, appConfig.isAppSuspended, appConfig.updateApkUrl) {
-        val latestNormal = normalizeVersion(appConfig.latestVersion)
-        val isReady = appConfig.isUpdateReadyForUser(currentAppVersion)
-        if (isReady && dismissedVersion != latestNormal) {
+    LaunchedEffect(
+        appConfig.updateBroadcastActive,
+        appConfig.latestVersion,
+        appConfig.latestVersionCode,
+        appConfig.activeReleaseId,
+        appConfig.isAppSuspended,
+        appConfig.updateApkUrl
+    ) {
+        val identityKey = appConfig.updateIdentityKey()
+        val isReady = appConfig.isUpdateReadyForUser(currentAppVersion, currentAppVersionCode)
+        if (isReady && dismissedVersion != identityKey) {
+            dismissedUpdateSession = false
             showAppUpdateModal = true
         } else if (!isReady) {
             showAppUpdateModal = false
@@ -1036,8 +1045,8 @@ fun PublicFeedScreen(
                     }
                 }
 
-                // In-App Update Top Floating Alert Banner (only when broadcast is active, version is newer, AND admin uploaded an APK)
-                val isUpdateAvailable = appConfig.isUpdateReadyForUser(currentAppVersion) && !dismissedUpdateSession
+                // In-App Update Top Floating Alert Banner (only when broadcast is active, build/version is newer, AND admin uploaded an APK)
+                val isUpdateAvailable = appConfig.isUpdateReadyForUser(currentAppVersion, currentAppVersionCode) && !dismissedUpdateSession
 
                 if (isUpdateAvailable) {
                     Surface(
@@ -1410,7 +1419,7 @@ fun PublicFeedScreen(
             onDismiss = {
                 showAppUpdateModal = false
                 dismissedUpdateSession = true
-                val newDismissed = normalizeVersion(appConfig.latestVersion)
+                val newDismissed = appConfig.updateIdentityKey()
                 prefs.edit().putString("dismissed_version", newDismissed).apply()
                 dismissedVersion = newDismissed
             }

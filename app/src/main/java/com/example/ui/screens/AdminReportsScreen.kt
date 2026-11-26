@@ -68,6 +68,8 @@ fun AdminReportsScreen(
     val allUserStreaks by viewModel.allUserStreaks.collectAsState()
     val appConfig by viewModel.appConfig.collectAsState()
     val customFonts by viewModel.customFonts.collectAsState()
+    val apkReleases by viewModel.apkReleases.collectAsState()
+    val apkUploadProgress by viewModel.apkUploadProgress.collectAsState()
     val currentUserProfile by viewModel.currentUserProfile.collectAsState()
     val currentUser by viewModel.currentUser.collectAsState()
 
@@ -518,6 +520,73 @@ fun AdminReportsScreen(
                             5 -> AdminAppConfigTab(
                                 appConfig = appConfig,
                                 customFonts = customFonts,
+                                apkReleases = apkReleases,
+                                apkUploadProgress = apkUploadProgress,
+                                onUploadApkToDrive = { metadata, title, notes, mandatory, onSuccess, onError ->
+                                    viewModel.uploadStagedApkToDrive(
+                                        metadata = metadata,
+                                        releaseTitle = title,
+                                        releaseNotes = notes,
+                                        mandatory = mandatory,
+                                        onSuccess = { saved ->
+                                            snackbarMessage = "✅ Uploaded v${saved.versionName} (Build ${saved.versionCode}) to Google Drive!"
+                                            onSuccess(saved)
+                                        },
+                                        onError = { err ->
+                                            snackbarMessage = "❌ Drive APK upload failed: $err"
+                                            onError(err)
+                                        }
+                                    )
+                                },
+                                onRolloutApkRelease = { release, title, notes, mandatory, onSuccess, onError ->
+                                    viewModel.rolloutApkRelease(
+                                        release = release,
+                                        releaseTitle = title,
+                                        releaseNotes = notes,
+                                        mandatory = mandatory,
+                                        onSuccess = { live, cfg ->
+                                            snackbarMessage = "🚀 Rolled out v${live.versionName} (Build ${live.versionCode}) to all accounts!"
+                                            onSuccess(live, cfg)
+                                        },
+                                        onError = { err ->
+                                            snackbarMessage = "❌ Rollout failed: $err"
+                                            onError(err)
+                                        }
+                                    )
+                                },
+                                onRollbackApkRelease = { fallback, reason, onSuccess, onError ->
+                                    viewModel.rollbackApkRelease(
+                                        fallbackRelease = fallback,
+                                        reason = reason,
+                                        onSuccess = { cfg ->
+                                            snackbarMessage = if (fallback != null) {
+                                                "↩️ Rolled back to v${fallback.versionName} (Build ${fallback.versionCode})!"
+                                            } else {
+                                                "🛑 Active update rollout halted across all accounts!"
+                                            }
+                                            onSuccess(cfg)
+                                        },
+                                        onError = { err ->
+                                            snackbarMessage = "❌ Rollback failed: $err"
+                                            onError(err)
+                                        }
+                                    )
+                                },
+                                onDeleteApkRelease = { release, onSuccess, onError ->
+                                    viewModel.deleteApkRelease(
+                                        release = release,
+                                        deleteFromDrive = true,
+                                        onSuccess = {
+                                            snackbarMessage = "🗑️ Deleted APK release v${release.versionName}"
+                                            onSuccess()
+                                        },
+                                        onError = { err ->
+                                            snackbarMessage = "❌ Delete failed: $err"
+                                            onError(err)
+                                        }
+                                    )
+                                },
+                                onClearApkUploadProgress = { viewModel.clearApkUploadProgress() },
                                 onUploadImage = { uri, onUploaded, onError ->
                                     viewModel.uploadImage(
                                         context,
@@ -2409,6 +2478,36 @@ private fun StatusChip(reporter: UserProfile) {
 fun AdminAppConfigTab(
     appConfig: AppConfig,
     customFonts: List<com.example.model.CustomFontItem> = emptyList(),
+    apkReleases: List<com.example.model.ApkRelease> = emptyList(),
+    apkUploadProgress: com.example.ui.viewmodel.ApkUploadProgressState = com.example.ui.viewmodel.ApkUploadProgressState.Idle,
+    onUploadApkToDrive: ((
+        com.example.util.ExtractedApkMetadata,
+        String,
+        String,
+        Boolean,
+        (com.example.model.ApkRelease) -> Unit,
+        (String) -> Unit
+    ) -> Unit)? = null,
+    onRolloutApkRelease: ((
+        com.example.model.ApkRelease,
+        String,
+        String,
+        Boolean,
+        (com.example.model.ApkRelease, AppConfig) -> Unit,
+        (String) -> Unit
+    ) -> Unit)? = null,
+    onRollbackApkRelease: ((
+        com.example.model.ApkRelease?,
+        String,
+        (AppConfig) -> Unit,
+        (String) -> Unit
+    ) -> Unit)? = null,
+    onDeleteApkRelease: ((
+        com.example.model.ApkRelease,
+        () -> Unit,
+        (String) -> Unit
+    ) -> Unit)? = null,
+    onClearApkUploadProgress: () -> Unit = {},
     onUploadImage: ((Uri, (String) -> Unit, (String) -> Unit) -> Unit)? = null,
     onUploadCustomFont: ((Uri, String, (com.example.model.CustomFontItem) -> Unit, (String) -> Unit) -> Unit)? = null,
     onDeleteCustomFont: ((com.example.model.CustomFontItem, () -> Unit, (String) -> Unit) -> Unit)? = null,
@@ -3158,234 +3257,25 @@ fun AdminAppConfigTab(
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        // 🚀 In-App Update & Broadcast Release Manager
-        Card(
-            shape = RoundedCornerShape(18.dp),
-            colors = CardDefaults.cardColors(containerColor = PrimaryIndigo.copy(alpha = 0.08f)),
-            border = BorderStroke(1.dp, PrimaryIndigo.copy(alpha = 0.35f)),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.RocketLaunch, contentDescription = null, tint = PrimaryIndigo)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("🚀 In-App Update & Release Manager", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                }
-                Text(
-                    text = "When you make changes to the app, set the new version number, write release notes, and broadcast. All users will instantly get an in-app update notification with an update button!",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                OutlinedTextField(
-                    value = latestVersion,
-                    onValueChange = { latestVersion = it },
-                    label = { Text("New Release Version (e.g. 2.6.0)") },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
-                )
-
-                OutlinedTextField(
-                    value = updateTitle,
-                    onValueChange = { updateTitle = it },
-                    label = { Text("Update Notification Headline") },
-                    placeholder = { Text("New CityVoice Update Available!") },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
-                )
-
-                OutlinedTextField(
-                    value = updateNotes,
-                    onValueChange = { updateNotes = it },
-                    label = { Text("Release Notes / What's New") },
-                    placeholder = { Text("• Added new features\n• Bug fixes") },
-                    modifier = Modifier.fillMaxWidth().height(90.dp),
-                    shape = RoundedCornerShape(12.dp)
-                )
-
-                var accessibilityError by remember { mutableStateOf<String?>(null) }
-                var isCheckingLink by remember { mutableStateOf(false) }
-
-                LaunchedEffect(updateApkUrl) {
-                    if (updateApkUrl.isNotBlank()) {
-                        isCheckingLink = true
-                        accessibilityError = com.example.util.DriveUrlConverter.checkLinkAccessibility(updateApkUrl)
-                        isCheckingLink = false
-                    } else {
-                        accessibilityError = null
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = updateApkUrl,
-                        onValueChange = { updateApkUrl = it },
-                        label = { Text("Uploaded APK Download URL (Drive / HTTPS)") },
-                        placeholder = { Text("Paste Google Drive or HTTPS .apk link") },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp),
-                        isError = accessibilityError != null,
-                        supportingText = if (isCheckingLink) {
-                            { Text("Verifying link accessibility...", color = PrimaryIndigo) }
-                        } else null,
-                        trailingIcon = if (com.example.util.DriveUrlConverter.isDriveUrl(updateApkUrl)) {
-                            {
-                                Icon(
-                                    imageVector = if (isCheckingLink) Icons.Default.Sync else Icons.Default.CloudSync,
-                                    contentDescription = "Drive Link Detected",
-                                    tint = if (accessibilityError != null) Color.Red else PrimaryIndigo,
-                                    modifier = Modifier.clickable {
-                                        updateApkUrl = com.example.util.DriveUrlConverter.convertToDirectDownload(updateApkUrl)
-                                    }
-                                )
-                            }
-                        } else null
-                    )
-
-                    if (com.example.util.DriveUrlConverter.isDriveUrl(updateApkUrl) && !updateApkUrl.contains("export=download")) {
-                        Button(
-                            onClick = {
-                                updateApkUrl = com.example.util.DriveUrlConverter.convertToDirectDownload(updateApkUrl)
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp),
-                            modifier = Modifier.height(56.dp)
-                        ) {
-                            Icon(Icons.Default.Link, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Auto-Link", fontSize = 11.sp)
-                        }
-                    }
-
-                    if (updateApkUrl.isNotBlank()) {
-                        IconButton(
-                            onClick = { updateApkUrl = "" },
-                            modifier = Modifier
-                                .height(56.dp)
-                                .width(48.dp)
-                        ) {
-                            Icon(Icons.Default.Clear, contentDescription = "Clear APK URL", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                }
-
-                accessibilityError?.let { error ->
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.3f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(error, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
-                            }
-                            if (error.contains("403")) {
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Text(
-                                    "🔧 HOW TO FIX (Steps to resolve 403):\n" +
-                                    "1. Go to your Google Drive and find the APK file.\n" +
-                                    "2. Right-click the file and select 'Share'.\n" +
-                                    "3. Under 'General access', change 'Restricted' to 'Anyone with the link'.\n" +
-                                    "4. Click 'Done' and then click 'Auto-Link' here again.",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    lineHeight = 14.sp
-                                )
-                            }
-                        }
-                    }
-                }
-
-                if (com.example.util.DriveUrlConverter.isDriveUrl(updateApkUrl) && updateApkUrl.contains("export=download") && accessibilityError == null) {
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = SuccessGreen.copy(alpha = 0.1f),
-                        border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.3f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = SuccessGreen, modifier = Modifier.size(14.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Google Drive Direct Download Link Active & Public", style = MaterialTheme.typography.labelSmall, color = SuccessGreen)
-                        }
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text("Mandatory / Force Update", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
-                        Text("Users cannot dismiss until updated", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Switch(checked = isUpdateForce, onCheckedChange = { isUpdateForce = it })
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Button(
-                        onClick = {
-                            val normalizedUrl = com.example.util.DriveUrlConverter.convertToDirectDownload(updateApkUrl.trim())
-                            if (latestVersion.isBlank()) {
-                                android.widget.Toast.makeText(
-                                    localContext,
-                                    "Enter the new release version before broadcasting.",
-                                    android.widget.Toast.LENGTH_LONG
-                                ).show()
-                            } else if (!AppConfig.isValidUploadedApkUrl(normalizedUrl)) {
-                                android.widget.Toast.makeText(
-                                    localContext,
-                                    "Please upload/paste a valid APK download URL (Google Drive or HTTPS .apk link) before broadcasting.",
-                                    android.widget.Toast.LENGTH_LONG
-                                ).show()
-                            } else {
-                                updateApkUrl = normalizedUrl
-                                updateBroadcastActive = true
-                                onSaveConfig(
-                                    buildUpdatedConfig(
-                                        overrideBroadcast = true,
-                                        overrideApkUrl = normalizedUrl
-                                    )
-                                )
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = PrimaryIndigo),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Default.Campaign, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Broadcast to Users", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    }
-
-                    if (updateBroadcastActive) {
-                        OutlinedButton(
-                            onClick = {
-                                updateBroadcastActive = false
-                                onSaveConfig(buildUpdatedConfig(overrideBroadcast = false))
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Stop Broadcast", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
-                        }
-                    }
-                }
-            }
-        }
+        // 🚀 Google Drive APK Release Manager (Direct Upload, Auto Version/Build Detection, Rollout & Instant Rollback)
+        ApkReleaseManagerCard(
+            appConfig = appConfig,
+            apkReleases = apkReleases,
+            uploadProgress = apkUploadProgress,
+            onUploadApkToDrive = { metadata, title, notes, mandatory, onSuccess, onError ->
+                onUploadApkToDrive?.invoke(metadata, title, notes, mandatory, onSuccess, onError)
+            },
+            onRolloutRelease = { release, title, notes, mandatory, onSuccess, onError ->
+                onRolloutApkRelease?.invoke(release, title, notes, mandatory, onSuccess, onError)
+            },
+            onRollbackRelease = { fallback, reason, onSuccess, onError ->
+                onRollbackApkRelease?.invoke(fallback, reason, onSuccess, onError)
+            },
+            onDeleteRelease = { release, onSuccess, onError ->
+                onDeleteApkRelease?.invoke(release, onSuccess, onError)
+            },
+            onClearUploadProgress = onClearApkUploadProgress
+        )
 
         Spacer(modifier = Modifier.height(10.dp))
 

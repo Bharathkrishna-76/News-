@@ -152,7 +152,21 @@ fun SettingsDialog(
                 // Section 2: App Updates & Release Version
                 var isCheckingUpdate by remember { mutableStateOf(false) }
                 var updateCheckResult by remember { mutableStateOf<String?>(null) }
-                val isUpdateReady = appConfig.isUpdateReadyForUser(com.example.BuildConfig.VERSION_NAME)
+                val downloadState by com.example.util.DownloadHelper.downloadState.collectAsState()
+                val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+                DisposableEffect(lifecycleOwner) {
+                    val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                        if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                            com.example.util.DownloadHelper.resumePendingInstallIfReady(context)
+                        }
+                    }
+                    lifecycleOwner.lifecycle.addObserver(observer)
+                    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+                }
+                val isUpdateReady = appConfig.isUpdateReadyForUser(
+                    com.example.BuildConfig.VERSION_NAME,
+                    com.example.BuildConfig.VERSION_CODE
+                )
 
                 Text(
                     text = "APP UPDATES & RELEASES",
@@ -177,15 +191,16 @@ fun SettingsDialog(
                         ) {
                             Column {
                                 Text(
-                                    text = "Installed Version: v${com.example.BuildConfig.VERSION_NAME}",
+                                    text = "Installed: v${com.example.BuildConfig.VERSION_NAME} (Build ${com.example.BuildConfig.VERSION_CODE})",
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.Bold
                                 )
+                                val cloudBuildSuffix = if (appConfig.latestVersionCode > 0) " (Build ${appConfig.latestVersionCode})" else ""
                                 Text(
                                     text = if (isUpdateReady) {
-                                        "Available on Cloud: v${appConfig.latestVersion}"
+                                        "Available on Cloud: v${appConfig.latestVersion}$cloudBuildSuffix"
                                     } else {
-                                        "Cloud Release: v${appConfig.latestVersion.ifBlank { com.example.BuildConfig.VERSION_NAME }}"
+                                        "Cloud Release: v${appConfig.latestVersion.ifBlank { com.example.BuildConfig.VERSION_NAME }}$cloudBuildSuffix"
                                     },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -201,6 +216,44 @@ fun SettingsDialog(
                                     Text("UP TO DATE", color = PrimaryIndigo, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 4.dp))
                                 }
                             }
+                        }
+
+                        if (downloadState is com.example.util.UpdateDownloadState.Downloading) {
+                            val dl = downloadState as com.example.util.UpdateDownloadState.Downloading
+                            Spacer(modifier = Modifier.height(10.dp))
+                            LinearProgressIndicator(
+                                progress = { dl.progress.coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+                                color = PrimaryIndigo
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Downloading ${dl.fileName} (${(dl.progress.coerceAtLeast(0f) * 100).toInt()}%)...",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = PrimaryIndigo
+                            )
+                        } else if (downloadState is com.example.util.UpdateDownloadState.NeedsInstallPermission) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            OutlinedButton(
+                                onClick = {
+                                    try {
+                                        context.startActivity(
+                                            com.example.util.DownloadHelper.buildInstallPermissionSettingsIntent(context)
+                                        )
+                                    } catch (_: Exception) {}
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Allow Install Permission & Continue", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        } else if (downloadState is com.example.util.UpdateDownloadState.Error) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text(
+                                text = (downloadState as com.example.util.UpdateDownloadState.Error).message,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
                         }
 
                         if (updateCheckResult != null) {
@@ -229,15 +282,14 @@ fun SettingsDialog(
                             OutlinedButton(
                                 onClick = {
                                     isCheckingUpdate = true
+                                    val cloudBuildText = if (appConfig.latestVersionCode > 0) " (Build ${appConfig.latestVersionCode})" else ""
                                     updateCheckResult = when {
                                         isUpdateReady ->
-                                            "🚀 New Update v${appConfig.latestVersion} is available to install!"
-                                        appConfig.updateBroadcastActive &&
-                                            AppConfig.isVersionNewer(appConfig.latestVersion, com.example.BuildConfig.VERSION_NAME) &&
-                                            !appConfig.hasUploadedApkUrl ->
-                                            "⏳ Update v${appConfig.latestVersion} is announced, waiting for Administrator to upload an APK."
+                                            "🚀 New Update v${appConfig.latestVersion}$cloudBuildText is ready for direct install!"
+                                        appConfig.updateBroadcastActive && !appConfig.hasUploadedApkUrl ->
+                                            "⏳ Update v${appConfig.latestVersion} is pending APK upload by Administrator."
                                         else ->
-                                            "✅ You have the latest version (v${com.example.BuildConfig.VERSION_NAME}). No update APK uploaded by Admin."
+                                            "✅ You have the latest version (v${com.example.BuildConfig.VERSION_NAME} Build ${com.example.BuildConfig.VERSION_CODE})."
                                     }
                                     isCheckingUpdate = false
                                 },
@@ -252,15 +304,23 @@ fun SettingsDialog(
                             Button(
                                 onClick = {
                                     if (!isUpdateReady) {
-                                        updateCheckResult = "ℹ️ No new APK update has been uploaded by the Administrator yet."
+                                        updateCheckResult = "ℹ️ No newer APK update has been rolled out by the Administrator."
                                         android.widget.Toast.makeText(
                                             context,
-                                            "No new APK update uploaded by Administrator yet.",
+                                            "No newer APK update rolled out by Administrator yet.",
                                             android.widget.Toast.LENGTH_SHORT
                                         ).show()
                                     } else {
                                         val targetUrl = appConfig.resolvedUpdateApkUrl()
-                                        com.example.util.DownloadHelper.downloadApk(context, targetUrl)
+                                        val targetName = appConfig.activeApkFileName.ifBlank {
+                                            "CityVoice_v${appConfig.latestVersion}.apk"
+                                        }
+                                        com.example.util.DownloadHelper.startSeamlessInAppUpdate(
+                                            context = context,
+                                            url = targetUrl,
+                                            fileName = targetName,
+                                            expectedSha256 = appConfig.activeApkSha256
+                                        )
                                     }
                                 },
                                 shape = RoundedCornerShape(12.dp),

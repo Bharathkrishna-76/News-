@@ -1801,10 +1801,12 @@ class NewsRepository(
         }
 
         val rawAppVersion = findField(data, "appVersion", "app_version")
-        val appVersion = rawAppVersion?.toString()?.trim()?.ifBlank { "v3.2.15" } ?: "v3.2.15"
+        val appVersion = rawAppVersion?.toString()?.trim()?.ifBlank { "v3.2.16" } ?: "v3.2.16"
 
         val rawLatestVersion = findField(data, "latestVersion", "latest_version", "version")
-        val latestVersion = rawLatestVersion?.toString()?.trim()?.ifBlank { "3.2.15" } ?: "3.2.15"
+        val latestVersion = rawLatestVersion?.toString()?.trim()?.ifBlank { "3.2.16" } ?: "3.2.16"
+
+        val latestVersionCode = (findField(data, "latestVersionCode", "latest_version_code", "versionCode") as? Number)?.toInt() ?: 0
 
         val rawUpdateTitle = findField(data, "updateTitle", "update_title")
         val updateTitle = rawUpdateTitle?.toString() ?: ""
@@ -1815,6 +1817,14 @@ class NewsRepository(
         val rawUpdateApkUrl = findField(data, "updateApkUrl", "update_apk_url", "apkUrl", "downloadUrl")
         val rawApkUrlStr = rawUpdateApkUrl?.toString()?.trim().orEmpty()
         val updateApkUrl = if (rawApkUrlStr.equals(AppConfig.LEGACY_PREVIEW_APK_URL, ignoreCase = true)) "" else rawApkUrlStr
+
+        val activeReleaseId = findField(data, "activeReleaseId", "active_release_id")?.toString()?.trim().orEmpty()
+        val activeDriveFileId = findField(data, "activeDriveFileId", "active_drive_file_id")?.toString()?.trim().orEmpty()
+        val activeApkFileName = findField(data, "activeApkFileName", "active_apk_file_name")?.toString()?.trim().orEmpty()
+        val activeApkSizeBytes = (findField(data, "activeApkSizeBytes", "active_apk_size_bytes") as? Number)?.toLong() ?: 0L
+        val activeApkSha256 = findField(data, "activeApkSha256", "active_apk_sha256")?.toString()?.trim().orEmpty()
+        val previousReleaseId = findField(data, "previousReleaseId", "previous_release_id")?.toString()?.trim().orEmpty()
+        val rollbackNotice = findField(data, "rollbackNotice", "rollback_notice")?.toString()?.trim().orEmpty()
 
         val rawSecretPin = findField(data, "secretPin", "secret_pin", "adminPin", "pin")
         val secretPin = rawSecretPin?.toString()?.trim() ?: "7676"
@@ -1852,9 +1862,17 @@ class NewsRepository(
             defaultFontFamily = defaultFontFamily,
             scrollingMarqueeText = cleanBrand(scrollingMarqueeText),
             latestVersion = latestVersion,
+            latestVersionCode = latestVersionCode,
             updateTitle = cleanBrand(updateTitle),
             updateNotes = cleanBrand(updateNotes),
             updateApkUrl = updateApkUrl,
+            activeReleaseId = activeReleaseId,
+            activeDriveFileId = activeDriveFileId,
+            activeApkFileName = activeApkFileName,
+            activeApkSizeBytes = activeApkSizeBytes,
+            activeApkSha256 = activeApkSha256,
+            previousReleaseId = previousReleaseId,
+            rollbackNotice = rollbackNotice,
             isUpdateForce = isUpdateForce,
             updateBroadcastActive = updateBroadcastActive,
             isAppSuspended = isSuspended,
@@ -1883,17 +1901,25 @@ class NewsRepository(
             helpContactEmail = sp.getString("helpContactEmail", "") ?: "",
             helpContactPhone = sp.getString("helpContactPhone", "") ?: "",
             helplineAddress = sp.getString("helplineAddress", "") ?: "",
-            appVersion = sp.getString("appVersion", "v3.2.15") ?: "v3.2.15",
+            appVersion = sp.getString("appVersion", "v3.2.16") ?: "v3.2.16",
             secretPin = sp.getString("secretPin", "7676") ?: "7676",
             customLogoUrl = sp.getString("customLogoUrl", "") ?: "",
             defaultFontFamily = sp.getString("defaultFontFamily", "Default") ?: "Default",
             scrollingMarqueeText = cleanBrand(sp.getString("scrollingMarqueeText", "") ?: ""),
-            latestVersion = sp.getString("latestVersion", "3.2.15") ?: "3.2.15",
+            latestVersion = sp.getString("latestVersion", "3.2.16") ?: "3.2.16",
+            latestVersionCode = sp.getInt("latestVersionCode", 0),
             updateTitle = cleanBrand(sp.getString("updateTitle", "🚀 CityVoice Latest Version Update") ?: ""),
             updateNotes = cleanBrand(sp.getString("updateNotes", "") ?: ""),
             updateApkUrl = (sp.getString("updateApkUrl", "") ?: "").let {
                 if (it.equals(AppConfig.LEGACY_PREVIEW_APK_URL, ignoreCase = true)) "" else it
             },
+            activeReleaseId = sp.getString("activeReleaseId", "") ?: "",
+            activeDriveFileId = sp.getString("activeDriveFileId", "") ?: "",
+            activeApkFileName = sp.getString("activeApkFileName", "") ?: "",
+            activeApkSizeBytes = sp.getLong("activeApkSizeBytes", 0L),
+            activeApkSha256 = sp.getString("activeApkSha256", "") ?: "",
+            previousReleaseId = sp.getString("previousReleaseId", "") ?: "",
+            rollbackNotice = sp.getString("rollbackNotice", "") ?: "",
             isUpdateForce = sp.getBoolean("isUpdateForce", false),
             updateBroadcastActive = sp.getBoolean("updateBroadcastActive", false),
             isAppSuspended = sp.getBoolean("isAppSuspended", false),
@@ -1918,9 +1944,17 @@ class NewsRepository(
             .putString("defaultFontFamily", config.defaultFontFamily)
             .putString("scrollingMarqueeText", config.scrollingMarqueeText)
             .putString("latestVersion", config.latestVersion)
+            .putInt("latestVersionCode", config.latestVersionCode)
             .putString("updateTitle", config.updateTitle)
             .putString("updateNotes", config.updateNotes)
             .putString("updateApkUrl", config.updateApkUrl)
+            .putString("activeReleaseId", config.activeReleaseId)
+            .putString("activeDriveFileId", config.activeDriveFileId)
+            .putString("activeApkFileName", config.activeApkFileName)
+            .putLong("activeApkSizeBytes", config.activeApkSizeBytes)
+            .putString("activeApkSha256", config.activeApkSha256)
+            .putString("previousReleaseId", config.previousReleaseId)
+            .putString("rollbackNotice", config.rollbackNotice)
             .putBoolean("isUpdateForce", config.isUpdateForce)
             .putBoolean("updateBroadcastActive", config.updateBroadcastActive)
             .putBoolean("isAppSuspended", config.isAppSuspended)
@@ -1995,9 +2029,17 @@ class NewsRepository(
             "defaultFontFamily" to config.defaultFontFamily.trim().take(80),
             "scrollingMarqueeText" to config.scrollingMarqueeText.trim().take(1000),
             "latestVersion" to config.latestVersion.trim().take(40),
+            "latestVersionCode" to config.latestVersionCode.coerceAtLeast(0),
             "updateTitle" to config.updateTitle.trim().take(200),
             "updateNotes" to config.updateNotes.trim().take(2000),
             "updateApkUrl" to safeApkUrl,
+            "activeReleaseId" to config.activeReleaseId.trim().take(128),
+            "activeDriveFileId" to config.activeDriveFileId.trim().take(200),
+            "activeApkFileName" to config.activeApkFileName.trim().take(200),
+            "activeApkSizeBytes" to config.activeApkSizeBytes.coerceAtLeast(0L),
+            "activeApkSha256" to config.activeApkSha256.trim().take(128),
+            "previousReleaseId" to config.previousReleaseId.trim().take(128),
+            "rollbackNotice" to config.rollbackNotice.trim().take(500),
             "isUpdateForce" to (if (config.isAppSuspended) false else config.isUpdateForce),
             "updateBroadcastActive" to (if (config.isAppSuspended) false else config.updateBroadcastActive),
             "isAppSuspended" to config.isAppSuspended,
@@ -2186,6 +2228,286 @@ class NewsRepository(
         saveCachedCustomFonts(remaining)
     }
 
+    // --- Google Drive APK Releases (Staging, Rollout to All Accounts, & Instant Rollback) ---
+
+    fun getCachedApkReleases(): List<com.example.model.ApkRelease> {
+        val sp = appContext?.getSharedPreferences("cityvoice_apk_releases", Context.MODE_PRIVATE)
+            ?: return emptyList()
+        return com.example.model.ApkRelease.listFromJsonString(sp.getString("releases_json", null))
+    }
+
+    fun saveCachedApkReleases(releases: List<com.example.model.ApkRelease>) {
+        val sp = appContext?.getSharedPreferences("cityvoice_apk_releases", Context.MODE_PRIVATE) ?: return
+        sp.edit()
+            .putString("releases_json", com.example.model.ApkRelease.listToJsonString(releases))
+            .apply()
+    }
+
+    private fun parseApkReleaseDoc(doc: com.google.firebase.firestore.DocumentSnapshot): com.example.model.ApkRelease? {
+        return try {
+            val data = doc.data ?: return null
+            val versionName = (data["versionName"] as? String)?.trim().orEmpty()
+            val downloadUrl = (data["downloadUrl"] as? String)?.trim().orEmpty()
+            if (versionName.isBlank() || downloadUrl.isBlank()) return null
+            com.example.model.ApkRelease(
+                id = doc.id,
+                versionName = versionName,
+                versionCode = (data["versionCode"] as? Number)?.toInt() ?: 0,
+                packageName = (data["packageName"] as? String)?.trim().orEmpty(),
+                fileName = (data["fileName"] as? String)?.trim().orEmpty().ifBlank { "CityVoice_v$versionName.apk" },
+                fileSizeBytes = (data["fileSizeBytes"] as? Number)?.toLong() ?: 0L,
+                sha256Checksum = (data["sha256Checksum"] as? String)?.trim().orEmpty(),
+                driveFileId = (data["driveFileId"] as? String)?.trim().orEmpty(),
+                downloadUrl = downloadUrl,
+                releaseTitle = (data["releaseTitle"] as? String)?.trim().orEmpty(),
+                releaseNotes = (data["releaseNotes"] as? String)?.trim().orEmpty(),
+                status = com.example.model.ApkRelease.normalizeStatus(data["status"] as? String),
+                mandatory = parseBooleanFlexible(data["mandatory"], default = false),
+                uploadedBy = (data["uploadedBy"] as? String)?.trim().orEmpty(),
+                uploadedAtMillis = (data["uploadedAtMillis"] as? Number)?.toLong() ?: 0L,
+                rolledOutAtMillis = (data["rolledOutAtMillis"] as? Number)?.toLong() ?: 0L,
+                rolledBackAtMillis = (data["rolledBackAtMillis"] as? Number)?.toLong() ?: 0L,
+                rollbackReason = (data["rollbackReason"] as? String)?.trim().orEmpty(),
+                updatedAt = doc.getTimestamp("updatedAt", com.google.firebase.firestore.DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            )
+        } catch (e: Exception) {
+            Log.w("NewsRepo", "Fallback parse for apk_release ${doc.id}: ${e.message}")
+            null
+        }
+    }
+
+    fun observeApkReleases(): Flow<List<com.example.model.ApkRelease>> = callbackFlow {
+        val currentUser = auth.currentUser
+        if (currentUser == null || !isUserAdmin(currentUser.email)) {
+            trySend(emptyList())
+            awaitClose {}
+            return@callbackFlow
+        }
+
+        val cached = getCachedApkReleases()
+        if (cached.isNotEmpty()) {
+            trySend(cached)
+        }
+
+        val reg = db.collection("apk_releases")
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    Log.w("NewsRepo", "APK releases listener note: ${error.message}")
+                    return@addSnapshotListener
+                }
+                if (snapshot != null) {
+                    val list = snapshot.documents
+                        .mapNotNull { parseApkReleaseDoc(it) }
+                        .sortedByDescending { it.uploadedAtMillis }
+                    saveCachedApkReleases(list)
+                    trySend(list)
+                }
+            }
+
+        awaitClose { reg.remove() }
+    }
+
+    private fun buildApkReleasePayload(release: com.example.model.ApkRelease): Map<String, Any> {
+        val creatorEmail = release.uploadedBy.trim().ifBlank {
+            auth.currentUser?.email.orEmpty().trim().lowercase().ifBlank { primaryAdminEmail }
+        }.take(150)
+        val safeUrl = com.example.util.DriveUrlConverter
+            .convertToDirectDownload(release.downloadUrl.trim())
+            .take(1000)
+
+        return mapOf(
+            "versionName" to release.versionName.trim().ifBlank { "1.0.0" }.take(40),
+            "versionCode" to release.versionCode.coerceAtLeast(1),
+            "packageName" to release.packageName.trim().take(150),
+            "fileName" to release.fileName.trim().ifBlank { "CityVoice_Update.apk" }.take(200),
+            "fileSizeBytes" to release.fileSizeBytes.coerceIn(0L, 1_073_741_824L),
+            "sha256Checksum" to release.sha256Checksum.trim().take(128),
+            "driveFileId" to release.driveFileId.trim().take(200),
+            "downloadUrl" to safeUrl,
+            "releaseTitle" to release.releaseTitle.trim().take(200),
+            "releaseNotes" to release.releaseNotes.trim().take(2000),
+            "status" to com.example.model.ApkRelease.normalizeStatus(release.status),
+            "mandatory" to release.mandatory,
+            "uploadedBy" to creatorEmail,
+            "uploadedAtMillis" to release.uploadedAtMillis.coerceAtLeast(0L),
+            "rolledOutAtMillis" to release.rolledOutAtMillis.coerceAtLeast(0L),
+            "rolledBackAtMillis" to release.rolledBackAtMillis.coerceAtLeast(0L),
+            "rollbackReason" to release.rollbackReason.trim().take(500),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+    }
+
+    suspend fun saveApkRelease(release: com.example.model.ApkRelease): com.example.model.ApkRelease {
+        requireUserId()
+        try {
+            auth.currentUser?.getIdToken(false)?.await()
+        } catch (_: Exception) {}
+
+        val now = System.currentTimeMillis()
+        val cleanId = release.id.trim()
+            .replace(Regex("[^a-zA-Z0-9_-]"), "_")
+            .take(120)
+            .ifBlank { "rel_v${release.versionName.replace(Regex("[^a-zA-Z0-9]"), "_")}_b${release.versionCode}_$now" }
+
+        val normalized = release.copy(
+            id = cleanId,
+            downloadUrl = com.example.util.DriveUrlConverter.convertToDirectDownload(release.downloadUrl.trim()).take(1000),
+            uploadedBy = release.uploadedBy.trim().ifBlank {
+                auth.currentUser?.email.orEmpty().trim().lowercase().ifBlank { primaryAdminEmail }
+            },
+            uploadedAtMillis = if (release.uploadedAtMillis > 0L) release.uploadedAtMillis else now,
+            status = com.example.model.ApkRelease.normalizeStatus(release.status)
+        )
+
+        db.collection("apk_releases").document(cleanId)
+            .set(buildApkReleasePayload(normalized))
+            .await()
+
+        val updatedCache = (listOf(normalized) + getCachedApkReleases().filterNot { it.id == cleanId })
+            .sortedByDescending { it.uploadedAtMillis }
+        saveCachedApkReleases(updatedCache)
+        return normalized
+    }
+
+    suspend fun rolloutApkRelease(
+        target: com.example.model.ApkRelease,
+        currentConfig: AppConfig,
+        existingReleases: List<com.example.model.ApkRelease>,
+        releaseTitle: String = target.releaseTitle,
+        releaseNotes: String = target.releaseNotes,
+        mandatory: Boolean = target.mandatory
+    ): Pair<com.example.model.ApkRelease, AppConfig> {
+        requireUserId()
+        val now = System.currentTimeMillis()
+        val previouslyActive = existingReleases.firstOrNull { it.isActive && it.id != target.id }
+
+        // Archive any previously active release so it remains available for instant 1-tap rollback
+        existingReleases.filter { it.isActive && it.id != target.id }.forEach { oldActive ->
+            saveApkRelease(oldActive.copy(status = com.example.model.ApkRelease.STATUS_ARCHIVED))
+        }
+
+        val resolvedTitle = releaseTitle.trim().ifBlank { "🚀 CityVoice v${target.versionName} Update Available" }
+        val resolvedNotes = releaseNotes.trim().ifBlank { "• Latest CityVoice release v${target.versionName} (Build ${target.versionCode})" }
+        val directUrl = com.example.util.DriveUrlConverter.convertToDirectDownload(target.downloadUrl.trim())
+
+        val liveRelease = saveApkRelease(
+            target.copy(
+                downloadUrl = directUrl,
+                releaseTitle = resolvedTitle,
+                releaseNotes = resolvedNotes,
+                mandatory = mandatory,
+                status = com.example.model.ApkRelease.STATUS_ACTIVE,
+                rolledOutAtMillis = now,
+                rollbackReason = ""
+            )
+        )
+
+        val previousId = previouslyActive?.id
+            ?: currentConfig.activeReleaseId.takeIf { it.isNotBlank() && it != liveRelease.id }.orEmpty()
+
+        val nextConfig = currentConfig.copy(
+            latestVersion = liveRelease.versionName,
+            latestVersionCode = liveRelease.versionCode,
+            updateTitle = resolvedTitle,
+            updateNotes = resolvedNotes,
+            updateApkUrl = directUrl,
+            activeReleaseId = liveRelease.id,
+            activeDriveFileId = liveRelease.driveFileId,
+            activeApkFileName = liveRelease.fileName,
+            activeApkSizeBytes = liveRelease.fileSizeBytes,
+            activeApkSha256 = liveRelease.sha256Checksum,
+            previousReleaseId = previousId,
+            rollbackNotice = "",
+            isUpdateForce = if (currentConfig.isAppSuspended) false else mandatory,
+            updateBroadcastActive = !currentConfig.isAppSuspended
+        )
+
+        updateAppConfig(nextConfig)
+        return liveRelease to nextConfig
+    }
+
+    suspend fun rollbackApkRelease(
+        currentConfig: AppConfig,
+        existingReleases: List<com.example.model.ApkRelease>,
+        fallbackRelease: com.example.model.ApkRelease?,
+        reason: String
+    ): AppConfig {
+        requireUserId()
+        val now = System.currentTimeMillis()
+        val cleanReason = reason.trim().ifBlank { "Rolled back by Administrator" }.take(500)
+
+        // Mark currently active release(s) as ROLLED_BACK
+        existingReleases
+            .filter { (it.isActive || it.id == currentConfig.activeReleaseId) && it.id != fallbackRelease?.id }
+            .forEach { broken ->
+                saveApkRelease(
+                    broken.copy(
+                        status = com.example.model.ApkRelease.STATUS_ROLLED_BACK,
+                        rolledBackAtMillis = now,
+                        rollbackReason = cleanReason
+                    )
+                )
+            }
+
+        val updatedConfig = if (fallbackRelease != null) {
+            val restoredUrl = com.example.util.DriveUrlConverter.convertToDirectDownload(fallbackRelease.downloadUrl.trim())
+            val restoredTitle = fallbackRelease.releaseTitle.ifBlank {
+                "🚀 CityVoice v${fallbackRelease.versionName} Stable Release"
+            }
+            val restoredNotes = fallbackRelease.releaseNotes.ifBlank {
+                "• Restored stable release v${fallbackRelease.versionName} (Build ${fallbackRelease.versionCode})"
+            }
+            val restored = saveApkRelease(
+                fallbackRelease.copy(
+                    downloadUrl = restoredUrl,
+                    status = com.example.model.ApkRelease.STATUS_ACTIVE,
+                    rolledOutAtMillis = now,
+                    rollbackReason = ""
+                )
+            )
+            currentConfig.copy(
+                latestVersion = restored.versionName,
+                latestVersionCode = restored.versionCode,
+                updateTitle = restoredTitle,
+                updateNotes = restoredNotes,
+                updateApkUrl = restoredUrl,
+                activeReleaseId = restored.id,
+                activeDriveFileId = restored.driveFileId,
+                activeApkFileName = restored.fileName,
+                activeApkSizeBytes = restored.fileSizeBytes,
+                activeApkSha256 = restored.sha256Checksum,
+                previousReleaseId = "",
+                rollbackNotice = cleanReason,
+                isUpdateForce = if (currentConfig.isAppSuspended) false else restored.mandatory,
+                updateBroadcastActive = !currentConfig.isAppSuspended
+            )
+        } else {
+            // Emergency halt: stop broadcasting immediately so no other users download the faulty release
+            currentConfig.copy(
+                updateBroadcastActive = false,
+                isUpdateForce = false,
+                activeReleaseId = "",
+                previousReleaseId = "",
+                rollbackNotice = cleanReason
+            )
+        }
+
+        updateAppConfig(updatedConfig)
+        return updatedConfig
+    }
+
+    suspend fun deleteApkRelease(release: com.example.model.ApkRelease) {
+        requireUserId()
+        require(release.id.isNotBlank()) { "Release ID must not be blank" }
+        try {
+            auth.currentUser?.getIdToken(false)?.await()
+        } catch (_: Exception) {}
+
+        db.collection("apk_releases").document(release.id).delete().await()
+        val remaining = getCachedApkReleases().filterNot { it.id == release.id }
+        saveCachedApkReleases(remaining)
+    }
+
     // --- Seed Initial Data (Multilingual: Kannada, English, Telugu, Hindi, YouTube Video) ---
 
     suspend fun seedInitialDataIfNeeded() {
@@ -2351,8 +2673,8 @@ class NewsRepository(
                 val updatePayload = mapOf(
                     "appName" to "CityVoice",
                     "tagline" to "Live Local News & Public Voice",
-                    "appVersion" to "v3.2.15",
-                    "latestVersion" to "3.2.15",
+                    "appVersion" to "v3.2.16",
+                    "latestVersion" to "3.2.16",
                     "updateTitle" to "🚀 CityVoice Latest Version Update",
                     "updateNotes" to "• Fixed Admin Broadcast & App Config sync permissions with canonical document overwrite\n• Deleted news stories clear from both in-app and system tray notifications\n• Seamless Google Sign-In & full historical feeds for new users",
                     "updateApkUrl" to "",

@@ -25,6 +25,21 @@ import kotlinx.coroutines.tasks.await
 import java.util.Calendar
 import java.util.Locale
 
+sealed class ApkUploadProgressState {
+    object Idle : ApkUploadProgressState()
+    data class Uploading(
+        val fraction: Float,
+        val uploadedBytes: Long,
+        val totalBytes: Long,
+        val fileName: String,
+        val versionName: String,
+        val versionCode: Int
+    ) : ApkUploadProgressState()
+    data class SavingRelease(val versionName: String, val versionCode: Int) : ApkUploadProgressState()
+    data class StagedSuccess(val release: com.example.model.ApkRelease) : ApkUploadProgressState()
+    data class Error(val message: String) : ApkUploadProgressState()
+}
+
 class NewsViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = NewsRepository(application)
     private var reportersJob: Job? = null
@@ -119,6 +134,12 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _customFonts = MutableStateFlow(repository.getCachedCustomFonts())
     val customFonts: StateFlow<List<com.example.model.CustomFontItem>> = _customFonts
+
+    private val _apkReleases = MutableStateFlow(repository.getCachedApkReleases())
+    val apkReleases: StateFlow<List<com.example.model.ApkRelease>> = _apkReleases
+
+    private val _apkUploadProgress = MutableStateFlow<ApkUploadProgressState>(ApkUploadProgressState.Idle)
+    val apkUploadProgress: StateFlow<ApkUploadProgressState> = _apkUploadProgress
 
     private val _currentUserProfile = MutableStateFlow<UserProfile?>(repository.getCachedUserProfile())
     val currentUserProfile: StateFlow<UserProfile?> = _currentUserProfile
@@ -361,6 +382,9 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
         _watchTimeLogs.value = emptyList()
         _allUserStreaks.value = emptyList()
         _allComments.value = emptyList()
+        _apkReleases.value = emptyList()
+        _apkUploadProgress.value = ApkUploadProgressState.Idle
+        com.example.util.GoogleDriveApkService.disconnect()
         _bookmarkedIds.value = repository.getLocalBookmarkedArticleIds("device_reader") - _deletedArticleIds.value
         _likedIds.value = repository.getLocalLikedArticleIds("device_reader") - _deletedArticleIds.value
         _currentUserStreak.value = repository.getCachedUserStreak(repository.getOrCreateDeviceStreakId())
@@ -490,6 +514,15 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
                             com.example.util.CustomFontManager.materializeAndRegisterFonts(getApplication(), fonts)
                         }
                     }
+            }
+
+            if (repository.isUserAdmin(user.email)) {
+                launch {
+                    repository.observeApkReleases()
+                        .collect { releases ->
+                            _apkReleases.value = releases
+                        }
+                }
             }
 
             launch {
@@ -1178,6 +1211,192 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
             } catch (t: Throwable) {
                 Log.e("NewsViewModel", "Custom font deletion failed", t)
                 onError(t.localizedMessage ?: "Failed to delete custom font")
+            }
+        }
+    }
+
+    // --- Google Drive APK Release Manager (Stage Upload -> Rollout to All -> Instant Rollback) ---
+
+    fun clearApkUploadProgress() {
+        _apkUploadProgress.value = ApkUploadProgressState.Idle
+    }
+
+    fun uploadStagedApkToDrive(
+        metadata: com.example.util.ExtractedApkMetadata,
+        releaseTitle: String,
+        releaseNotes: String,
+        mandatory: Boolean,
+        onSuccess: (com.example.model.ApkRelease) -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val token = com.example.util.GoogleDriveApkService.currentAccessToken()
+            if (token.isNullOrBlank()) {
+                val msg = "Connect Google Drive first to upload this APK."
+                _apkUploadProgress.value = ApkUploadProgressState.Error(msg)
+                onError(msg)
+                return@launch
+            }
+            try {
+                _apkUploadProgress.value = ApkUploadProgressState.Uploading(
+                    fraction = 0f,
+                    uploadedBytes = 0L,
+                    totalBytes = metadata.fileSizeBytes,
+                    fileName = metadata.fileName,
+                    versionName = metadata.versionName,
+                    versionCode = metadata.versionCode
+                )
+
+                val driveDisplayName = "CityVoice_v${metadata.versionName}_b${metadata.versionCode}.apk"
+                val driveResult = com.example.util.GoogleDriveApkService.uploadApkToDrive(
+                    accessToken = token,
+                    apkFile = metadata.stagedTempFile,
+                    driveDisplayFileName = driveDisplayName,
+                    description = "CityVoice v${metadata.versionName} (Build ${metadata.versionCode}) • SHA-256: ${metadata.sha256Checksum}",
+                    onProgress = { fraction, uploaded, total ->
+                        _apkUploadProgress.value = ApkUploadProgressState.Uploading(
+                            fraction = fraction,
+                            uploadedBytes = uploaded,
+                            totalBytes = total,
+                            fileName = driveDisplayName,
+                            versionName = metadata.versionName,
+                            versionCode = metadata.versionCode
+                        )
+                    }
+                )
+
+                _apkUploadProgress.value = ApkUploadProgressState.SavingRelease(
+                    versionName = metadata.versionName,
+                    versionCode = metadata.versionCode
+                )
+
+                val now = System.currentTimeMillis()
+                val staged = com.example.model.ApkRelease(
+                    id = "rel_v${metadata.versionName.replace(Regex("[^a-zA-Z0-9]"), "_")}_b${metadata.versionCode}_$now",
+                    versionName = metadata.versionName,
+                    versionCode = metadata.versionCode,
+                    packageName = metadata.packageName,
+                    fileName = driveResult.fileName,
+                    fileSizeBytes = driveResult.fileSizeBytes,
+                    sha256Checksum = metadata.sha256Checksum,
+                    driveFileId = driveResult.fileId,
+                    downloadUrl = driveResult.directDownloadUrl,
+                    releaseTitle = releaseTitle.trim().ifBlank { "🚀 CityVoice v${metadata.versionName} Update" },
+                    releaseNotes = releaseNotes.trim().ifBlank { "• Updated to v${metadata.versionName} (Build ${metadata.versionCode})" },
+                    status = com.example.model.ApkRelease.STATUS_STAGED,
+                    mandatory = mandatory,
+                    uploadedBy = Firebase.auth.currentUser?.email.orEmpty().lowercase(),
+                    uploadedAtMillis = now
+                )
+
+                val saved = repository.saveApkRelease(staged)
+                _apkReleases.value = (listOf(saved) + _apkReleases.value.filterNot { it.id == saved.id })
+                    .sortedByDescending { it.uploadedAtMillis }
+                _apkUploadProgress.value = ApkUploadProgressState.StagedSuccess(saved)
+                com.example.util.ApkMetadataExtractor.cleanupStagedFile(metadata.stagedTempFile)
+                onSuccess(saved)
+            } catch (t: Throwable) {
+                Log.e("NewsViewModel", "Google Drive APK upload failed", t)
+                val msg = t.localizedMessage?.takeIf { it.isNotBlank() } ?: "APK upload to Google Drive failed."
+                _apkUploadProgress.value = ApkUploadProgressState.Error(msg)
+                com.example.util.ApkMetadataExtractor.cleanupStagedFile(metadata.stagedTempFile)
+                onError(msg)
+            }
+        }
+    }
+
+    fun rolloutApkRelease(
+        release: com.example.model.ApkRelease,
+        releaseTitle: String = release.releaseTitle,
+        releaseNotes: String = release.releaseNotes,
+        mandatory: Boolean = release.mandatory,
+        onSuccess: (com.example.model.ApkRelease, AppConfig) -> Unit = { _, _ -> },
+        onError: (String) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            try {
+                val (liveRelease, updatedConfig) = repository.rolloutApkRelease(
+                    target = release,
+                    currentConfig = _appConfig.value,
+                    existingReleases = _apkReleases.value,
+                    releaseTitle = releaseTitle,
+                    releaseNotes = releaseNotes,
+                    mandatory = mandatory
+                )
+                _appConfig.value = updatedConfig
+                _apkReleases.value = _apkReleases.value.map { existing ->
+                    when {
+                        existing.id == liveRelease.id -> liveRelease
+                        existing.isActive -> existing.copy(status = com.example.model.ApkRelease.STATUS_ARCHIVED)
+                        else -> existing
+                    }
+                }.let { list ->
+                    if (list.any { it.id == liveRelease.id }) list else listOf(liveRelease) + list
+                }.sortedByDescending { it.uploadedAtMillis }
+                onSuccess(liveRelease, updatedConfig)
+            } catch (t: Throwable) {
+                Log.e("NewsViewModel", "Rollout failed", t)
+                onError(t.localizedMessage ?: "Failed to rollout APK update")
+            }
+        }
+    }
+
+    fun rollbackApkRelease(
+        fallbackRelease: com.example.model.ApkRelease?,
+        reason: String,
+        onSuccess: (AppConfig) -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            try {
+                val currentCfg = _appConfig.value
+                val updatedConfig = repository.rollbackApkRelease(
+                    currentConfig = currentCfg,
+                    existingReleases = _apkReleases.value,
+                    fallbackRelease = fallbackRelease,
+                    reason = reason
+                )
+                val now = System.currentTimeMillis()
+                val cleanReason = reason.trim().ifBlank { "Rolled back by Administrator" }
+                _appConfig.value = updatedConfig
+                _apkReleases.value = _apkReleases.value.map { item ->
+                    when {
+                        fallbackRelease != null && item.id == fallbackRelease.id ->
+                            item.copy(status = com.example.model.ApkRelease.STATUS_ACTIVE, rolledOutAtMillis = now, rollbackReason = "")
+                        item.isActive || item.id == currentCfg.activeReleaseId ->
+                            item.copy(status = com.example.model.ApkRelease.STATUS_ROLLED_BACK, rolledBackAtMillis = now, rollbackReason = cleanReason)
+                        else -> item
+                    }
+                }.sortedByDescending { it.uploadedAtMillis }
+                onSuccess(updatedConfig)
+            } catch (t: Throwable) {
+                Log.e("NewsViewModel", "Rollback failed", t)
+                onError(t.localizedMessage ?: "Failed to rollback release")
+            }
+        }
+    }
+
+    fun deleteApkRelease(
+        release: com.example.model.ApkRelease,
+        deleteFromDrive: Boolean = true,
+        onSuccess: () -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            try {
+                if (release.isActive || release.id == _appConfig.value.activeReleaseId) {
+                    onError("Cannot delete a currently live release. Roll back or halt the rollout first.")
+                    return@launch
+                }
+                if (deleteFromDrive && release.driveFileId.isNotBlank()) {
+                    com.example.util.GoogleDriveApkService.deleteDriveFileBestEffort(release.driveFileId)
+                }
+                repository.deleteApkRelease(release)
+                _apkReleases.value = _apkReleases.value.filterNot { it.id == release.id }
+                onSuccess()
+            } catch (t: Throwable) {
+                Log.e("NewsViewModel", "Delete APK release failed", t)
+                onError(t.localizedMessage ?: "Failed to delete APK release")
             }
         }
     }

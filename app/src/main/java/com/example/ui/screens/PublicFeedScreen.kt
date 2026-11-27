@@ -523,8 +523,9 @@ fun PublicFeedScreen(
     }
 
     fun watchVideo(article: NewsArticle) {
-        if (article.youtubeUrl.isNotBlank()) {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(article.youtubeUrl))
+        val safeUri = com.example.util.SecurityHelper.safeHttpsYoutubeUri(article.youtubeUrl)
+        if (safeUri != null) {
+            val intent = Intent(Intent.ACTION_VIEW, safeUri)
             try {
                 context.startActivity(intent)
             } catch (e: Exception) {
@@ -2388,8 +2389,9 @@ fun AppSuspendedView(
                             }
                         },
                         label = { Text("Admin PIN") },
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                         isError = pinError,
-                        supportingText = if (pinError) { { Text("Invalid PIN", color = MaterialTheme.colorScheme.error) } } else null,
+                        supportingText = if (pinError) { { Text("Invalid PIN or temporarily locked", color = MaterialTheme.colorScheme.error) } } else null,
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -2399,12 +2401,15 @@ fun AppSuspendedView(
                 Button(
                     onClick = {
                         val correctPin = appConfig.secretPin.ifBlank { "7676" }
-                        if (enteredPin.trim() == correctPin.trim()) {
-                            showPinDialog = false
-                            enteredPin = ""
-                            onOpenAdminGateway()
-                        } else {
-                            pinError = true
+                        when (com.example.util.SecurityHelper.verifyGatewayPin(enteredPin, correctPin)) {
+                            is com.example.util.PinVerifyResult.Success -> {
+                                showPinDialog = false
+                                enteredPin = ""
+                                onOpenAdminGateway()
+                            }
+                            else -> {
+                                pinError = true
+                            }
                         }
                     }
                 ) {

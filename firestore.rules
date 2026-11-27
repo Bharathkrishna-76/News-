@@ -40,11 +40,16 @@ service cloud.firestore {
 
     function isActiveStaff() {
       return isSuperAdmin() || (
-        isSignedIn() &&
+        isEmailVerified() &&
         exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isActive == true &&
         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['ADMIN', 'REPORTER'] &&
-        !(get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status in ['BLOCKED', 'EXPIRED'])
+        !(get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status in ['BLOCKED', 'EXPIRED']) &&
+        (
+          !('licenseExpiresAtMillis' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data) ||
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.licenseExpiresAtMillis == 0 ||
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.licenseExpiresAtMillis >= request.time.toMillis()
+        )
       );
     }
 
@@ -92,7 +97,7 @@ service cloud.firestore {
              data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
              (!('summary' in data) || (data.summary is string && data.summary.size() <= 1000)) &&
              (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 750000)) &&
-             (!('youtubeUrl' in data) || (data.youtubeUrl is string && data.youtubeUrl.size() <= 500)) &&
+             (!('youtubeUrl' in data) || data.youtubeUrl == '' || (data.youtubeUrl is string && data.youtubeUrl.size() <= 500 && data.youtubeUrl.matches('^https://(www\\.|m\\.)?(youtube\\.com|youtu\\.be)/.*'))) &&
              (!('viewsCount' in data) || (data.viewsCount is int && data.viewsCount >= 0)) &&
              (!('likesCount' in data) || (data.likesCount is int && data.likesCount >= 0)) &&
              (!('totalWatchTimeSeconds' in data) || (data.totalWatchTimeSeconds is int && data.totalWatchTimeSeconds >= 0)) &&
@@ -128,6 +133,7 @@ service cloud.firestore {
     function isValidArticleWatchIncrement() {
       return incoming().diff(existing()).affectedKeys().hasOnly(['totalWatchTimeSeconds', 'watchSessionsCount', 'updatedAt']) &&
              incoming().totalWatchTimeSeconds > existing().totalWatchTimeSeconds &&
+             incoming().totalWatchTimeSeconds <= existing().totalWatchTimeSeconds + 86400 &&
              incoming().watchSessionsCount == existing().watchSessionsCount + 1;
     }
 
@@ -253,7 +259,7 @@ service cloud.firestore {
              (!('latestVersionCode' in data) || (data.latestVersionCode is int && data.latestVersionCode >= 0 && data.latestVersionCode <= 2147483647)) &&
              isOptStr(data, 'updateTitle', 200) &&
              isOptStr(data, 'updateNotes', 2000) &&
-             isOptStr(data, 'updateApkUrl', 1000) &&
+             (!('updateApkUrl' in data) || data.updateApkUrl == null || data.updateApkUrl == '' || (data.updateApkUrl is string && data.updateApkUrl.size() <= 1000 && data.updateApkUrl.matches('^https://.*'))) &&
              isOptStr(data, 'activeReleaseId', 128) &&
              isOptStr(data, 'activeDriveFileId', 200) &&
              isOptStr(data, 'activeApkFileName', 200) &&
@@ -290,6 +296,7 @@ service cloud.firestore {
              isOptStr(data, 'sha256Checksum', 128) &&
              isOptStr(data, 'driveFileId', 200) &&
              isValidStr(data.downloadUrl, 8, 1000) &&
+             data.downloadUrl.matches('^https://.*') &&
              isOptStr(data, 'releaseTitle', 200) &&
              isOptStr(data, 'releaseNotes', 2000) &&
              data.status in ['STAGED', 'ACTIVE', 'ROLLED_BACK', 'ARCHIVED'] &&
@@ -321,6 +328,21 @@ service cloud.firestore {
              isServerTime(data.updatedAt);
     }
 
+    function isValidSecurityAuditLog(data) {
+      return data.keys().hasAll(['actorUid', 'action', 'createdAt']) &&
+             data.keys().hasOnly([
+               'actorUid', 'actorEmail', 'action', 'targetId',
+               'details', 'clientTimestampMillis', 'createdAt'
+             ]) &&
+             data.actorUid == request.auth.uid &&
+             isOptStr(data, 'actorEmail', 150) &&
+             isValidStr(data.action, 2, 64) &&
+             isOptStr(data, 'targetId', 128) &&
+             isOptStr(data, 'details', 300) &&
+             (!('clientTimestampMillis' in data) || (data.clientTimestampMillis is int && data.clientTimestampMillis >= 0)) &&
+             isServerTime(data.createdAt);
+    }
+
     // --- Collection Rules ---
 
     // 1. News Articles
@@ -349,14 +371,16 @@ service cloud.firestore {
                            'viewsCount', 'likesCount', 'totalWatchTimeSeconds', 'watchSessionsCount',
                            'likedBy', 'isRealEngagementInitialized', 'updatedAt'
                          ])) ||
-                         (isActiveStaff() && incoming().diff(existing()).affectedKeys().hasOnly([
-                           'title', 'content', 'summary', 'category', 'language', 'newsType',
-                           'fontFamily', 'imageUrl', 'youtubeUrl', 'youtubeThumbnailUrl',
-                           'location', 'isBreaking', 'showComments', 'showLikes', 'showViews', 'updatedAt'
-                         ]))
+                         ((isSuperAdmin() || (isActiveStaff() && existing().authorId == request.auth.uid)) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'title', 'content', 'summary', 'category', 'language', 'newsType',
+                            'fontFamily', 'imageUrl', 'youtubeUrl', 'youtubeThumbnailUrl',
+                            'location', 'isBreaking', 'showComments', 'showLikes', 'showViews', 'updatedAt'
+                          ]))
                        );
 
-      allow delete: if isValidId(articleId) && isActiveStaff();
+      allow delete: if isValidId(articleId) &&
+                       (isSuperAdmin() || (isActiveStaff() && existing().authorId == request.auth.uid));
     }
 
     // 2. Deleted Article Tombstones
@@ -512,6 +536,16 @@ service cloud.firestore {
                                isValidId(releaseId) &&
                                isValidApkRelease(incoming());
       allow delete: if isValidId(releaseId) && isSuperAdmin();
+    }
+
+    // 10. Immutable Security Audit Logs (Append-Only by Signed-In Actor, Read-Only by SuperAdmin)
+    match /security_audit_logs/{logId} {
+      allow get: if isSuperAdmin() && isValidId(logId);
+      allow list: if isSuperAdmin();
+      allow create: if isSignedIn() &&
+                       isValidId(logId) &&
+                       isValidSecurityAuditLog(incoming());
+      allow update, delete: if false;
     }
   }
 }

@@ -789,4 +789,206 @@ test("APK Releases: strictly SuperAdmin-only, validates schema/status, and suppo
   await assertSucceeds(adminDb.collection("apk_releases").doc(relId1).delete());
 });
 
+// --- 10. SECURITY HARDENING: EXPIRED LICENSE, CROSS-REPORTER ISOLATION, STRICT HTTPS/YOUTUBE, BOUNDED WATCH, IMMUTABLE AUDIT LOGS ---
+
+test("Security hardening: expired license denied, cross-reporter edit/delete denied, cleartext/non-YouTube URLs rejected, bounded watch delta, immutable audit logs", async () => {
+  const adminDb = adminContext().firestore();
+  const aliceDb = verifiedContext(ALICE_UID, ALICE_EMAIL).firestore();
+  const repADb = verifiedContext(REPORTER_UID, REPORTER_EMAIL).firestore();
+  const repBUid = "reporter_b_888";
+  const repBEmail = "reporterb@test.com";
+  const repBDb = verifiedContext(repBUid, repBEmail).firestore();
+  const expiredRepUid = "reporter_expired_999";
+  const expiredRepEmail = "expired@test.com";
+  const expiredRepDb = verifiedContext(expiredRepUid, expiredRepEmail).firestore();
+
+  // Seed Reporter A (active), Reporter B (active), and Expired Reporter (licenseExpiresAtMillis in past)
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("users").doc(REPORTER_UID).set({
+      email: REPORTER_EMAIL,
+      displayName: "Reporter A",
+      role: "REPORTER",
+      isActive: true,
+      status: "ACTIVE",
+      licenseDays: 30,
+      licenseExpiresAtMillis: Date.now() + 86400000,
+      createdAt: tsNow(),
+      updatedAt: tsNow(),
+    });
+    await db.collection("users").doc(repBUid).set({
+      email: repBEmail,
+      displayName: "Reporter B",
+      role: "REPORTER",
+      isActive: true,
+      status: "ACTIVE",
+      licenseDays: 30,
+      licenseExpiresAtMillis: Date.now() + 86400000,
+      createdAt: tsNow(),
+      updatedAt: tsNow(),
+    });
+    await db.collection("users").doc(expiredRepUid).set({
+      email: expiredRepEmail,
+      displayName: "Expired Reporter",
+      role: "REPORTER",
+      isActive: true,
+      status: "ACTIVE",
+      licenseDays: 1,
+      licenseExpiresAtMillis: Date.now() - 60000,
+      createdAt: tsNow(),
+      updatedAt: tsNow(),
+    });
+  });
+
+  // 1. Expired reporter license is rejected server-side even if isActive was still true
+  await assertFails(
+    expiredRepDb.collection("news_articles").doc("art_expired").set({
+      title: "Expired Publish Attempt",
+      content: "Should be blocked by server-side license expiry check",
+      category: "Local",
+      language: "English",
+      newsType: "FEED",
+      authorName: "Expired Reporter",
+      authorId: expiredRepUid,
+      createdAt: tsNow(),
+      updatedAt: tsNow(),
+    })
+  );
+
+  // 2. Reporter A publishes own story with valid HTTPS YouTube URL
+  await assertSucceeds(
+    repADb.collection("news_articles").doc("art_rep_a").set({
+      title: "Reporter A Original",
+      content: "Original body",
+      category: "Local",
+      language: "English",
+      newsType: "FEED",
+      authorName: "Reporter A",
+      authorId: REPORTER_UID,
+      youtubeUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+      viewsCount: 0,
+      likesCount: 0,
+      totalWatchTimeSeconds: 10,
+      watchSessionsCount: 1,
+      likedBy: [],
+      createdAt: tsNow(),
+      updatedAt: tsNow(),
+    })
+  );
+
+  // 3. Invalid / non-YouTube / cleartext youtubeUrl is rejected
+  await assertFails(
+    repADb.collection("news_articles").doc("art_bad_yt").set({
+      title: "Phishing Link",
+      content: "Should be rejected",
+      category: "Local",
+      language: "English",
+      newsType: "FEED",
+      authorName: "Reporter A",
+      authorId: REPORTER_UID,
+      youtubeUrl: "https://evil.example.com/phish",
+      createdAt: tsNow(),
+      updatedAt: tsNow(),
+    })
+  );
+
+  // 4. Reporter B CANNOT edit or delete Reporter A's article; Reporter A CAN edit own; SuperAdmin CAN moderate/delete any
+  await assertFails(
+    repBDb.collection("news_articles").doc("art_rep_a").update({
+      title: "Hijacked by Reporter B",
+      updatedAt: tsNow(),
+    })
+  );
+  await assertFails(repBDb.collection("news_articles").doc("art_rep_a").delete());
+
+  await assertSucceeds(
+    repADb.collection("news_articles").doc("art_rep_a").update({
+      title: "Reporter A Updated Own Story",
+      updatedAt: tsNow(),
+    })
+  );
+
+  // 5. Unbounded watch-time increment (> 86400s in one write) is rejected; valid bounded increment succeeds
+  await assertFails(
+    aliceDb.collection("news_articles").doc("art_rep_a").update({
+      totalWatchTimeSeconds: 999999,
+      watchSessionsCount: 2,
+      updatedAt: tsNow(),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("news_articles").doc("art_rep_a").update({
+      totalWatchTimeSeconds: 130,
+      watchSessionsCount: 2,
+      updatedAt: tsNow(),
+    })
+  );
+
+  // SuperAdmin can moderate & delete Reporter A's article
+  await assertSucceeds(
+    adminDb.collection("news_articles").doc("art_rep_a").update({
+      title: "Admin Moderated Headline",
+      updatedAt: tsNow(),
+    })
+  );
+  await assertSucceeds(adminDb.collection("news_articles").doc("art_rep_a").delete());
+
+  // 6. Cleartext http:// URLs are rejected in app_config and apk_releases
+  await assertFails(
+    adminDb.collection("app_config").doc("general").set({
+      appName: "CityVoice",
+      updateApkUrl: "http://insecure.example.com/app.apk",
+      isAppSuspended: false,
+      termsAndConditionsNote: "Terms",
+      updatedAt: tsNow(),
+    })
+  );
+  await assertFails(
+    adminDb.collection("apk_releases").doc("rel_http_bad").set({
+      versionName: "3.2.17",
+      versionCode: 35,
+      fileName: "CityVoice.apk",
+      fileSizeBytes: 1024,
+      downloadUrl: "http://insecure.example.com/app.apk",
+      status: "STAGED",
+      mandatory: false,
+      uploadedBy: ADMIN_EMAIL,
+      uploadedAtMillis: Date.now(),
+      updatedAt: tsNow(),
+    })
+  );
+
+  // 7. Immutable security_audit_logs: signed-in user can append own log, cannot spoof actorUid, cannot read/modify/delete; SuperAdmin can read but CANNOT modify or delete
+  await assertSucceeds(
+    aliceDb.collection("security_audit_logs").doc("audit_1").set({
+      actorUid: ALICE_UID,
+      actorEmail: ALICE_EMAIL,
+      action: "ADMIN_LOGIN_DENIED",
+      targetId: "admin_portal",
+      details: "Reader attempted staff portal",
+      clientTimestampMillis: Date.now(),
+      createdAt: tsNow(),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("security_audit_logs").doc("audit_spoof").set({
+      actorUid: ADMIN_UID,
+      actorEmail: ADMIN_EMAIL,
+      action: "FAKE_EVENT",
+      createdAt: tsNow(),
+    })
+  );
+  await assertFails(aliceDb.collection("security_audit_logs").get());
+  await assertFails(aliceDb.collection("security_audit_logs").doc("audit_1").get());
+  await assertSucceeds(adminDb.collection("security_audit_logs").get());
+  await assertSucceeds(adminDb.collection("security_audit_logs").doc("audit_1").get());
+  await assertFails(
+    adminDb.collection("security_audit_logs").doc("audit_1").update({
+      details: "Tampered audit trail",
+    })
+  );
+  await assertFails(adminDb.collection("security_audit_logs").doc("audit_1").delete());
+});
+
+
 

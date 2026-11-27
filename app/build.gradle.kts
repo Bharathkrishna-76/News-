@@ -45,7 +45,8 @@ android {
   buildTypes {
     release {
       isCrunchPngs = false
-      isMinifyEnabled = false
+      isMinifyEnabled = true
+      isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
@@ -120,7 +121,8 @@ dependencies {
   // implementation(libs.firebase.ai)
   // Uncomment to use Firestore:
   implementation(libs.firebase.firestore)
-  implementation(libs.firebase.storage)
+  // Unused SDK removed to shrink APK and reduce attack surface:
+  // implementation(libs.firebase.storage)
 
   // Uncomment ALL FOUR of the following dependencies together to use Firebase Auth and Google
   // Sign-In via Credential Manager:
@@ -129,8 +131,10 @@ dependencies {
   implementation(libs.androidx.credentials.play.services)
   implementation(libs.googleid)
   implementation(libs.play.services.auth)
-  implementation(libs.firebase.appcheck.recaptcha)
-  implementation(libs.firebase.appcheck.debug)
+  // Firebase App Check: Play Integrity in production, Debug provider strictly in debug builds
+  implementation(libs.firebase.appcheck.playintegrity)
+  // implementation(libs.firebase.appcheck.recaptcha)
+  debugImplementation(libs.firebase.appcheck.debug)
   
   // Google Drive API (unused; Drive links are handled directly via OkHttp)
   // implementation(libs.google.api.client.android)

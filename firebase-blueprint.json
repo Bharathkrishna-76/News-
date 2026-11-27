@@ -200,6 +200,21 @@
         "updatedAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()." }
       },
       "required": ["versionName", "versionCode", "fileName", "fileSizeBytes", "downloadUrl", "status", "mandatory", "uploadedBy", "uploadedAtMillis", "updatedAt"]
+    },
+    "SecurityAuditLog": {
+      "title": "SecurityAuditLog",
+      "description": "Immutable append-only security and admin action audit record.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string" },
+        "actorEmail": { "type": "string" },
+        "action": { "type": "string" },
+        "targetId": { "type": "string" },
+        "details": { "type": "string" },
+        "clientTimestampMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()." }
+      },
+      "required": ["actorUid", "action", "createdAt"]
     }
   },
   "firestore": {
@@ -238,6 +253,10 @@
     "/apk_releases/{releaseId}": {
       "schema": { "$ref": "#/entities/ApkRelease" },
       "description": "SuperAdmin-only Google Drive APK release staging, rollout, and rollback history."
+    },
+    "/security_audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/SecurityAuditLog" },
+      "description": "Immutable append-only audit trail for auth, role, suspension, and APK release events."
     }
   }
 }

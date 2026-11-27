@@ -44,6 +44,7 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = NewsRepository(application)
     private var reportersJob: Job? = null
     private var cloudObserversJob: Job? = null
+    private var lastObservedUid: String? = null
     private val _currentUser = MutableStateFlow<FirebaseUser?>(Firebase.auth.currentUser)
     val currentUser: StateFlow<FirebaseUser?> = _currentUser
 
@@ -374,17 +375,23 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
         cloudObserversJob = null
         reportersJob?.cancel()
         reportersJob = null
+        lastObservedUid = null
         hasReceivedLiveArticleSnapshot = false
-        repository.clearCachedUserProfile()
+        repository.clearSensitiveSessionCaches()
         _currentUserProfile.value = null
         _activeInAppNotification.value = null
+        _inAppNotifications.value = emptyList()
+        _unreadNotificationCount.value = 0
         _reportersList.value = emptyList()
         _watchTimeLogs.value = emptyList()
         _allUserStreaks.value = emptyList()
         _allComments.value = emptyList()
         _apkReleases.value = emptyList()
         _apkUploadProgress.value = ApkUploadProgressState.Idle
+        pendingLocalArticles.clear()
+        locallyPublishedIdsThisSession.clear()
         com.example.util.GoogleDriveApkService.disconnect()
+        com.example.util.DownloadHelper.resetDownloadState()
         _bookmarkedIds.value = repository.getLocalBookmarkedArticleIds("device_reader") - _deletedArticleIds.value
         _likedIds.value = repository.getLocalLikedArticleIds("device_reader") - _deletedArticleIds.value
         _currentUserStreak.value = repository.getCachedUserStreak(repository.getOrCreateDeviceStreakId())
@@ -394,6 +401,27 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun startCloudObservers(user: FirebaseUser) {
         cloudObserversJob?.cancel()
+        reportersJob?.cancel()
+        reportersJob = null
+        // Account-switch isolation: wipe previous user's sensitive state before observing the new UID
+        if (lastObservedUid != null && lastObservedUid != user.uid) {
+            repository.clearSensitiveSessionCaches()
+            _currentUserProfile.value = null
+            _activeInAppNotification.value = null
+            _inAppNotifications.value = emptyList()
+            _unreadNotificationCount.value = 0
+            _reportersList.value = emptyList()
+            _watchTimeLogs.value = emptyList()
+            _allUserStreaks.value = emptyList()
+            _allComments.value = emptyList()
+            _apkReleases.value = emptyList()
+            _apkUploadProgress.value = ApkUploadProgressState.Idle
+            pendingLocalArticles.clear()
+            locallyPublishedIdsThisSession.clear()
+            com.example.util.GoogleDriveApkService.disconnect()
+            com.example.util.DownloadHelper.resetDownloadState()
+        }
+        lastObservedUid = user.uid
         hasReceivedLiveArticleSnapshot = false
         _isLoading.value = latestFirestoreArticles.isEmpty()
         val localDeleted = _deletedArticleIds.value + repository.getLocalDeletedArticleIds()
@@ -906,7 +934,13 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
 
     fun verifySecretPin(pin: String): Boolean {
         val currentSecret = _appConfig.value.secretPin.ifBlank { "7676" }
-        return pin.trim() == currentSecret.trim()
+        return com.example.util.SecurityHelper.verifyGatewayPin(pin, currentSecret) is com.example.util.PinVerifyResult.Success
+    }
+
+    fun logSecurityAuditEvent(action: String, targetId: String = "", details: String = "") {
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.logSecurityAuditEvent(action, targetId, details)
+        }
     }
 
     fun startObservingReporters() {
@@ -956,7 +990,7 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
                 _currentUserProfile.value = null
             } catch (e: Exception) {
                 Log.e("NewsViewModel", "Error loading profile", e)
-                if (repository.isUserAdmin(user.email)) {
+                if (user.isEmailVerified && repository.isUserAdmin(user.email)) {
                     _currentUserProfile.value = UserProfile(
                         id = user.uid,
                         email = user.email ?: "",

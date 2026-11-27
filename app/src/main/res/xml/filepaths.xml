@@ -1,8 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
-    <external-path name="external_files" path="." />
-    <external-cache-path name="external_cache" path="." />
-    <external-files-path name="external_data" path="." />
-    <files-path name="internal_files" path="." />
-    <cache-path name="internal_cache" path="." />
+    <!-- Strictly scoped to APK update directories only (principle of least privilege) -->
+    <external-cache-path name="apk_updates_external_cache" path="updates/" />
+    <cache-path name="apk_updates_internal_cache" path="updates/" />
+    <external-path name="public_apk_downloads" path="Download/" />
 </paths>

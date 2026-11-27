@@ -16,7 +16,6 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.snapshots
-import com.google.firebase.storage.FirebaseStorage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -378,6 +377,10 @@ class NewsRepository(
             "SCROLLING_TICKER" -> "SCROLLING_TICKER"
             else -> "FEED"
         }
+        val safeYoutubeUrl = article.youtubeUrl.trim().let { raw ->
+            if (raw.isBlank()) ""
+            else com.example.util.SecurityHelper.safeHttpsYoutubeUri(raw)?.toString().orEmpty()
+        }.take(500)
         // Do NOT include "id" in the document map so @DocumentId mappers never throw
         val payload = mapOf(
             "title" to safeTitle,
@@ -390,8 +393,8 @@ class NewsRepository(
             "authorName" to article.authorName.trim().ifBlank { "CityVoice Reporter" }.take(100),
             "authorId" to uid,
             "imageUrl" to resolvedImageUrl,
-            "youtubeUrl" to article.youtubeUrl.trim().take(500),
-            "youtubeThumbnailUrl" to autoThumbnail.take(500),
+            "youtubeUrl" to safeYoutubeUrl,
+            "youtubeThumbnailUrl" to (if (safeYoutubeUrl.isNotBlank()) autoThumbnail.take(500) else ""),
             "location" to article.location.trim().ifBlank { "City Center" }.take(120),
             "isBreaking" to (article.isBreaking || normalizedNewsType == "BREAKING"),
             "viewsCount" to article.viewsCount.coerceAtLeast(0L),
@@ -469,6 +472,11 @@ class NewsRepository(
             else -> "FEED"
         }
 
+        val safeYoutubeUrl = article.youtubeUrl.trim().let { raw ->
+            if (raw.isBlank()) ""
+            else com.example.util.SecurityHelper.safeHttpsYoutubeUri(raw)?.toString().orEmpty()
+        }.take(500)
+
         val updates = mapOf(
             "title" to safeTitle,
             "content" to safeContent,
@@ -478,8 +486,8 @@ class NewsRepository(
             "newsType" to normalizedNewsType,
             "fontFamily" to article.fontFamily.trim().ifBlank { "Default" }.take(80),
             "imageUrl" to resolvedImageUrl,
-            "youtubeUrl" to article.youtubeUrl.trim().take(500),
-            "youtubeThumbnailUrl" to autoThumbnail.take(500),
+            "youtubeUrl" to safeYoutubeUrl,
+            "youtubeThumbnailUrl" to (if (safeYoutubeUrl.isNotBlank()) autoThumbnail.take(500) else ""),
             "location" to article.location.trim().ifBlank { "City Center" }.take(120),
             "isBreaking" to (article.isBreaking || normalizedNewsType == "BREAKING"),
             "showComments" to article.showComments,
@@ -1255,6 +1263,7 @@ class NewsRepository(
             "updatedAt" to FieldValue.serverTimestamp()
         )
         docRef.set(payload, SetOptions.merge()).await()
+        logSecurityAuditEvent("INVITE_REPORTER", inviteDocId, "Invited $cleanEmail ($safeRole, ${safeDays}d)")
         return invitedProfile
     }
 
@@ -1362,6 +1371,7 @@ class NewsRepository(
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
+                logSecurityAuditEvent("UPDATE_REPORTER_STATUS", userId, "status=$nextStatus active=$isActive")
             }
         } catch (e: Exception) {
             Log.e("NewsRepo", "Failed to update reporter status", e)
@@ -1391,6 +1401,7 @@ class NewsRepository(
                     }
                 } catch (_: Exception) {}
             }
+            logSecurityAuditEvent("DELETE_REPORTER", userId, "Removed staff access")
         } catch (e: Exception) {
             Log.e("NewsRepo", "Failed to delete reporter", e)
             throw e
@@ -1478,6 +1489,7 @@ class NewsRepository(
                     }
                 }
             }
+            logSecurityAuditEvent("RENEW_REPORTER_LICENSE", userId, "days=$safeDays status=$nextStatus")
         } catch (e: Exception) {
             Log.e("NewsRepo", "Failed to renew reporter license", e)
             throw e
@@ -1495,6 +1507,7 @@ class NewsRepository(
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
+                logSecurityAuditEvent("UPDATE_REPORTER_ROLE", userId, "role=$newRole")
             }
         } catch (e: Exception) {
             Log.e("NewsRepo", "Failed to update reporter role", e)
@@ -1527,6 +1540,55 @@ class NewsRepository(
     fun clearCachedUserProfile() {
         val sp = appContext?.getSharedPreferences("cityvoice_user_profile", Context.MODE_PRIVATE) ?: return
         sp.edit().clear().apply()
+    }
+
+    /**
+     * Wipes account-scoped local caches and temporary staged APK artifacts on sign-out or
+     * account switch so a subsequent device user cannot inspect prior staff metadata.
+     */
+    fun clearSensitiveSessionCaches() {
+        clearCachedUserProfile()
+        appContext?.getSharedPreferences("cityvoice_apk_releases", Context.MODE_PRIVATE)
+            ?.edit()?.clear()?.apply()
+        appContext?.getSharedPreferences("cityvoice_config", Context.MODE_PRIVATE)
+            ?.edit()?.remove("secretPin")?.apply()
+        appContext?.let { ctx ->
+            com.example.util.ApkMetadataExtractor.cleanupAllStagedFiles(ctx)
+        }
+    }
+
+    /**
+     * Appends an immutable, sanitized security audit event to `/security_audit_logs/{logId}`.
+     * Never stores passwords, OAuth tokens, or secret PINs, and never blocks core user flows.
+     */
+    suspend fun logSecurityAuditEvent(
+        action: String,
+        targetId: String = "",
+        details: String = ""
+    ) {
+        val currentUser = auth.currentUser ?: return
+        val cleanAction = action.trim().uppercase()
+            .replace(Regex("[^A-Z0-9_\\-]"), "_")
+            .take(64)
+            .ifBlank { return }
+        val cleanTarget = targetId.trim().take(128)
+        val cleanDetails = details.trim().take(300)
+        val now = System.currentTimeMillis()
+        val logId = "audit_${now}_${java.util.UUID.randomUUID().toString().replace("-", "").take(8)}"
+        val payload = mapOf(
+            "actorUid" to currentUser.uid,
+            "actorEmail" to currentUser.email.orEmpty().trim().lowercase().take(150),
+            "action" to cleanAction,
+            "targetId" to cleanTarget,
+            "details" to cleanDetails,
+            "clientTimestampMillis" to now,
+            "createdAt" to FieldValue.serverTimestamp()
+        )
+        try {
+            db.collection("security_audit_logs").document(logId).set(payload).await()
+        } catch (e: Exception) {
+            Log.w("NewsRepo", "Audit log write skipped: ${e.message}")
+        }
     }
 
     fun saveCachedUserProfile(profile: UserProfile) {
@@ -1939,7 +2001,8 @@ class NewsRepository(
             .putString("helpContactPhone", config.helpContactPhone)
             .putString("helplineAddress", config.helplineAddress)
             .putString("appVersion", config.appVersion)
-            .putString("secretPin", config.secretPin)
+            // Never persist plaintext admin gateway PIN on local disk
+            .remove("secretPin")
             .putString("customLogoUrl", config.customLogoUrl)
             .putString("defaultFontFamily", config.defaultFontFamily)
             .putString("scrollingMarqueeText", config.scrollingMarqueeText)
@@ -2054,6 +2117,9 @@ class NewsRepository(
         db.collection("app_config").document("general")
             .set(payload)
             .await()
+        if (config.isAppSuspended) {
+            logSecurityAuditEvent("APP_KILLSWITCH_ENABLED", "general", "App suspended by SuperAdmin")
+        }
     }
 
     // --- Image Handling ---
@@ -2366,6 +2432,11 @@ class NewsRepository(
         val updatedCache = (listOf(normalized) + getCachedApkReleases().filterNot { it.id == cleanId })
             .sortedByDescending { it.uploadedAtMillis }
         saveCachedApkReleases(updatedCache)
+        logSecurityAuditEvent(
+            action = "APK_RELEASE_SAVED",
+            targetId = cleanId,
+            details = "v${normalized.versionName} b${normalized.versionCode} status=${normalized.status}"
+        )
         return normalized
     }
 
@@ -2423,6 +2494,11 @@ class NewsRepository(
         )
 
         updateAppConfig(nextConfig)
+        logSecurityAuditEvent(
+            action = "APK_ROLLOUT",
+            targetId = liveRelease.id,
+            details = "Rolled out v${liveRelease.versionName} (Build ${liveRelease.versionCode}) mandatory=$mandatory"
+        )
         return liveRelease to nextConfig
     }
 
@@ -2493,6 +2569,11 @@ class NewsRepository(
         }
 
         updateAppConfig(updatedConfig)
+        logSecurityAuditEvent(
+            action = "APK_ROLLBACK",
+            targetId = fallbackRelease?.id ?: "HALTED",
+            details = cleanReason.take(250)
+        )
         return updatedConfig
     }
 
@@ -2506,6 +2587,7 @@ class NewsRepository(
         db.collection("apk_releases").document(release.id).delete().await()
         val remaining = getCachedApkReleases().filterNot { it.id == release.id }
         saveCachedApkReleases(remaining)
+        logSecurityAuditEvent("APK_RELEASE_DELETED", release.id, "v${release.versionName} b${release.versionCode}")
     }
 
     // --- Seed Initial Data (Multilingual: Kannada, English, Telugu, Hindi, YouTube Video) ---

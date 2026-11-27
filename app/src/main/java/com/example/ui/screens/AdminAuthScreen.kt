@@ -40,6 +40,7 @@ fun AdminAuthScreen(
     onAuthSuccess: () -> Unit,
     onBack: () -> Unit
 ) {
+    com.example.util.SecurityHelper.SecureScreenFlag()
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val credentialManager = remember { CredentialManager.create(context) }
@@ -208,11 +209,20 @@ fun AdminAuthScreen(
                                 scope = coroutineScope,
                                 onSuccess = { user ->
                                     val email = user.email?.trim()?.lowercase() ?: ""
-                                    val isAdmin = email == "echo.cloud76@gmail.com"
-                                    
+                                    val isAdmin = user.isEmailVerified && email == "echo.cloud76@gmail.com"
+
                                     coroutineScope.launch {
+                                        if (!user.isEmailVerified) {
+                                            viewModel.logSecurityAuditEvent("UNAUTHORIZED_ADMIN_LOGIN", user.uid, "Unverified email rejected")
+                                            viewModel.detachObserversBeforeSignOut()
+                                            com.example.util.GoogleSignInHelper.signOutAsync(credentialManager, coroutineScope)
+                                            isLoading = false
+                                            errorMessage = "🚫 Access Denied: Your Google account email is not verified."
+                                            return@launch
+                                        }
                                         if (isAdmin) {
                                             viewModel.loadUserProfile(user)
+                                            viewModel.logSecurityAuditEvent("ADMIN_LOGIN", user.uid, "SuperAdmin authenticated")
                                             showLoginNotification(context, "Administrator Logged In", "Welcome SuperAdmin (${user.email})")
                                             isLoading = false
                                             onAuthSuccess()
@@ -226,7 +236,14 @@ fun AdminAuthScreen(
                                                 val userRole = uidDoc.getString("role").orEmpty()
                                                 val isDocActive = uidDoc.getBoolean("isActive") ?: true
                                                 val docStatus = uidDoc.getString("status").orEmpty()
-                                                val isBlockedStaff = uidDoc.exists() && (!isDocActive || docStatus.equals("BLOCKED", ignoreCase = true) || docStatus.equals("EXPIRED", ignoreCase = true))
+                                                val licenseExpires = uidDoc.getLong("licenseExpiresAtMillis") ?: 0L
+                                                val isLicenseExpiredNow = licenseExpires > 0L && System.currentTimeMillis() > licenseExpires
+                                                val isBlockedStaff = uidDoc.exists() && (
+                                                    !isDocActive ||
+                                                        isLicenseExpiredNow ||
+                                                        docStatus.equals("BLOCKED", ignoreCase = true) ||
+                                                        docStatus.equals("EXPIRED", ignoreCase = true)
+                                                    )
                                                 val isStaffInDoc = uidDoc.exists() && !isBlockedStaff &&
                                                     (userRole.equals("ADMIN", ignoreCase = true) || userRole.equals("REPORTER", ignoreCase = true))
 
@@ -253,16 +270,19 @@ fun AdminAuthScreen(
 
                                                 if (isWhitelisted) {
                                                     viewModel.loadUserProfile(user)
+                                                    viewModel.logSecurityAuditEvent("REPORTER_LOGIN", user.uid, "Verified editorial login")
                                                     showLoginNotification(context, "Newsroom Access Granted", "Welcome ${user.displayName ?: "Reporter"} ($email)")
                                                     android.widget.Toast.makeText(context, "✅ Successfully Done! Logged in as Reporter.", android.widget.Toast.LENGTH_SHORT).show()
                                                     isLoading = false
                                                     onAuthSuccess()
                                                 } else if (isBlockedStaff) {
+                                                    viewModel.logSecurityAuditEvent("BLOCKED_STAFF_LOGIN_ATTEMPT", user.uid, "Blocked or expired editorial account")
                                                     viewModel.detachObserversBeforeSignOut()
                                                     com.example.util.GoogleSignInHelper.signOutAsync(credentialManager, coroutineScope)
                                                     isLoading = false
                                                     errorMessage = "⛔ Account Suspended / Expired: Your editorial access for $email is currently inactive. Contact echo.cloud76@gmail.com to renew."
                                                 } else {
+                                                    viewModel.logSecurityAuditEvent("UNAUTHORIZED_ADMIN_LOGIN", user.uid, "Non-invited account attempted admin portal")
                                                     viewModel.detachObserversBeforeSignOut()
                                                     com.example.util.GoogleSignInHelper.signOutAsync(credentialManager, coroutineScope)
                                                     isLoading = false

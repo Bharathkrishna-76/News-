@@ -47,7 +47,7 @@ class MainActivity : ComponentActivity() {
             pendingArticleIdState = extraId
         }
         val uri = intent.data
-        if (uri?.scheme == "cityvoice" && uri.host == "invite") {
+        if (com.example.util.SecurityHelper.isValidInviteDeepLink(uri)) {
             pendingInviteLinkState = true
         }
     }
@@ -80,7 +80,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         val inviteUri = intent?.data
-        val isInviteLink = inviteUri?.scheme == "cityvoice" && inviteUri.host == "invite"
+        val isInviteLink = com.example.util.SecurityHelper.isValidInviteDeepLink(inviteUri)
         pendingArticleIdState = intent?.getStringExtra(com.example.util.AppNotificationHelper.EXTRA_ARTICLE_ID)
 
         setContent {
@@ -124,24 +124,29 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    var currentScreen by remember { 
+                    var currentScreen by remember {
                         mutableStateOf<Screen>(
                             if (isInviteLink) {
                                 val currentUser = Firebase.auth.currentUser
-                                if (currentUser != null) {
+                                val isVerifiedSuperAdmin = currentUser != null &&
+                                    currentUser.isEmailVerified &&
+                                    currentUser.email.equals("echo.cloud76@gmail.com", ignoreCase = true)
+                                if (isVerifiedSuperAdmin) {
                                     viewModel.loadUserProfile(currentUser)
                                     Screen.AdminReports
                                 } else {
+                                    // Fail-closed: always verify invite & staff role via AdminAuthScreen
                                     Screen.AdminAuth
                                 }
                             } else {
                                 Screen.Feed
                             }
-                        ) 
+                        )
                     }
 
                     val articlesList by viewModel.articles.collectAsState()
                     val activeInAppNotification by viewModel.activeInAppNotification.collectAsState()
+                    val currentUserProfile by viewModel.currentUserProfile.collectAsState()
                     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
                     DisposableEffect(Unit) {
                         val listener = com.google.firebase.auth.FirebaseAuth.AuthStateListener { firebaseAuth ->
@@ -152,21 +157,52 @@ class MainActivity : ComponentActivity() {
                             Firebase.auth.removeAuthStateListener(listener)
                         }
                     }
-                    val isSuperAdminUser = currentUser?.email?.equals("echo.cloud76@gmail.com", ignoreCase = true) == true
+                    val isSuperAdminUser = currentUser?.isEmailVerified == true &&
+                        currentUser?.email?.equals("echo.cloud76@gmail.com", ignoreCase = true) == true
+
+                    // Fail-closed route guard: immediately evict unauthenticated, unverified,
+                    // reader, deactivated, or license-expired users from Screen.AdminReports.
+                    LaunchedEffect(currentScreen, currentUser, currentUserProfile) {
+                        if (currentScreen is Screen.AdminReports) {
+                            val user = currentUser
+                            if (user == null || !user.isEmailVerified) {
+                                currentScreen = Screen.Feed
+                            } else if (!isSuperAdminUser) {
+                                val profile = currentUserProfile
+                                if (profile != null) {
+                                    val allowedStaff = (profile.isAdmin || profile.isReporter) &&
+                                        profile.isActive &&
+                                        !profile.isLicenseExpired &&
+                                        !profile.status.equals("BLOCKED", ignoreCase = true) &&
+                                        !profile.status.equals("EXPIRED", ignoreCase = true)
+                                    if (!allowedStaff) {
+                                        currentScreen = Screen.Feed
+                                    }
+                                }
+                            }
+                        }
+                    }
 
                     // Universal Root Killswitch:
                     // When app is suspended, block ALL non-Admin mobile screens (Readers AND Reporters, even if on AdminReports) immediately!
-                    // Only SuperAdmin (echo.cloud76@gmail.com) can stay in AdminReports, or AdminAuth to sign in as Admin.
+                    // Only verified SuperAdmin (echo.cloud76@gmail.com) can stay in AdminReports, or AdminAuth to sign in as Admin.
                     val isBlockedBySuspend = appConfig.isAppSuspended &&
                         !(isSuperAdminUser && currentScreen is Screen.AdminReports) &&
                         currentScreen !is Screen.AdminAuth
 
-                    LaunchedEffect(pendingInviteLinkState, currentUser) {
+                    LaunchedEffect(pendingInviteLinkState, currentUser, currentUserProfile) {
                         if (pendingInviteLinkState) {
                             val user = Firebase.auth.currentUser
-                            val profile = viewModel.currentUserProfile.value
-                            val isStaff = user?.email?.equals("echo.cloud76@gmail.com", ignoreCase = true) == true ||
-                                (profile?.isAdmin == true || profile?.isReporter == true) && profile.isActive
+                            val profile = currentUserProfile
+                            val isVerifiedSa = user?.isEmailVerified == true &&
+                                user.email?.equals("echo.cloud76@gmail.com", ignoreCase = true) == true
+                            val isStaff = isVerifiedSa || (
+                                user?.isEmailVerified == true &&
+                                    profile != null &&
+                                    (profile.isAdmin || profile.isReporter) &&
+                                    profile.isActive &&
+                                    !profile.isLicenseExpired
+                                )
                             currentScreen = if (user != null && isStaff) {
                                 viewModel.loadUserProfile(user)
                                 Screen.AdminReports
@@ -223,8 +259,15 @@ class MainActivity : ComponentActivity() {
                                         onNavigateToAdmin = {
                                             val user = Firebase.auth.currentUser
                                             val profile = viewModel.currentUserProfile.value
-                                            val isSuperAdmin = user?.email?.equals("echo.cloud76@gmail.com", ignoreCase = true) == true
-                                            val isStaff = isSuperAdmin || profile?.isAdmin == true || profile?.isReporter == true
+                                            val isSuperAdmin = user?.isEmailVerified == true &&
+                                                user.email?.equals("echo.cloud76@gmail.com", ignoreCase = true) == true
+                                            val isStaff = isSuperAdmin || (
+                                                user?.isEmailVerified == true &&
+                                                    profile != null &&
+                                                    (profile.isAdmin || profile.isReporter) &&
+                                                    profile.isActive &&
+                                                    !profile.isLicenseExpired
+                                                )
                                             if (user != null && isStaff) {
                                                 viewModel.loadUserProfile(user)
                                                 currentScreen = Screen.AdminReports

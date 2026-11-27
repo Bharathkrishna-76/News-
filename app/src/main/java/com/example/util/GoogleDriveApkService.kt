@@ -205,8 +205,13 @@ object GoogleDriveApkService {
                 val errBody = resp.body?.string()?.take(240).orEmpty()
                 throw IOException("Google Drive rejected upload initialization (${resp.code}): $errBody")
             }
-            resp.header("Location")?.trim()
+            val location = resp.header("Location")?.trim()
                 ?: throw IOException("Google Drive did not return a resumable upload session URL.")
+            val expectedScheme = if (uploadBaseUrl.startsWith("https://", ignoreCase = true)) "https://" else "http://"
+            if (!location.startsWith(expectedScheme, ignoreCase = true)) {
+                throw IOException("Rejected unsafe Google Drive upload session URL scheme.")
+            }
+            location
         }
 
         // 3. Stream APK binary bytes with live progress updates
@@ -323,18 +328,25 @@ object GoogleDriveApkService {
         }
     }
 
+    private val SAFE_DRIVE_FILE_ID_REGEX = Regex("^[a-zA-Z0-9_-]{3,128}$")
+
+    internal fun isValidDriveFileId(fileId: String): Boolean =
+        SAFE_DRIVE_FILE_ID_REGEX.matches(fileId.trim())
+
     internal fun makeFilePubliclyReadable(
         accessToken: String,
         fileId: String,
         client: OkHttpClient = defaultClient,
         apiBaseUrl: String = "https://www.googleapis.com/drive/v3"
     ) {
+        val cleanId = fileId.trim()
+        require(isValidDriveFileId(cleanId)) { "Invalid Google Drive file ID." }
         val permJson = JSONObject().apply {
             put("role", "reader")
             put("type", "anyone")
         }
         val permReq = Request.Builder()
-            .url("$apiBaseUrl/files/$fileId/permissions")
+            .url("$apiBaseUrl/files/$cleanId/permissions")
             .header("Authorization", "Bearer $accessToken")
             .post(permJson.toString().toRequestBody(JSON_MEDIA_TYPE.toMediaType()))
             .build()
@@ -355,7 +367,7 @@ object GoogleDriveApkService {
     ): Boolean = withContext(Dispatchers.IO) {
         val token = accessToken?.trim().orEmpty()
         val cleanId = fileId.trim()
-        if (token.isBlank() || cleanId.isBlank()) return@withContext false
+        if (token.isBlank() || !isValidDriveFileId(cleanId)) return@withContext false
         try {
             val req = Request.Builder()
                 .url("$apiBaseUrl/files/$cleanId")

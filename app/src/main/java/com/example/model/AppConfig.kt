@@ -152,8 +152,7 @@ data class AppConfig(
             val trimmed = url.orEmpty().trim()
             if (trimmed.isBlank()) return false
             if (trimmed.equals(LEGACY_PREVIEW_APK_URL, ignoreCase = true)) return false
-            return trimmed.startsWith("https://", ignoreCase = true) ||
-                trimmed.startsWith("http://", ignoreCase = true)
+            return com.example.util.SecurityHelper.isSafeRemoteHttpsUrl(trimmed)
         }
 
         const val DEFAULT_TERMS_AND_CONDITIONS =

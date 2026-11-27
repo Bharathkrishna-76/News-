@@ -55,8 +55,8 @@ object DriveUrlConverter {
     suspend fun checkLinkAccessibility(url: String): String? {
         val trimmed = url.trim()
         if (trimmed.isBlank()) return null
-        if (!trimmed.startsWith("https://", ignoreCase = true) && !trimmed.startsWith("http://", ignoreCase = true)) {
-            return "Invalid URL: Link must start with https:// or http://"
+        if (!SecurityHelper.isSafeRemoteHttpsUrl(trimmed)) {
+            return "Invalid URL: Link must be a valid public https:// address."
         }
 
         return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {

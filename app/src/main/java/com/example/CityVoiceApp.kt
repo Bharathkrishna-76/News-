@@ -1,15 +1,59 @@
 package com.example
 
 import android.app.Application
+import android.util.Log
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
+import com.google.firebase.FirebaseApp
+import com.google.firebase.FirebaseOptions
+import com.google.firebase.appcheck.AppCheckProviderFactory
+import com.google.firebase.appcheck.FirebaseAppCheck
+import com.google.firebase.appcheck.playintegrity.PlayIntegrityAppCheckProviderFactory
 import okhttp3.OkHttpClient
 import java.io.File
 import java.util.concurrent.TimeUnit
 
 class CityVoiceApp : Application(), ImageLoaderFactory {
+
+    override fun onCreate() {
+        super.onCreate()
+        initializeFirebaseAndAppCheck()
+    }
+
+    private fun initializeFirebaseAndAppCheck() {
+        try {
+            if (FirebaseApp.getApps(this).isEmpty()) {
+                val options = FirebaseOptions.fromResource(this)
+                if (options != null) {
+                    FirebaseApp.initializeApp(this, options)
+                } else {
+                    FirebaseApp.initializeApp(this)
+                }
+            }
+            val appCheck = FirebaseAppCheck.getInstance()
+            val factory: AppCheckProviderFactory = if (BuildConfig.DEBUG) {
+                // Loaded dynamically so debugImplementation is completely absent from release APKs
+                try {
+                    val debugFactoryClass = Class.forName(
+                        "com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory"
+                    )
+                    val getInstance = debugFactoryClass.getMethod("getInstance")
+                    getInstance.invoke(null) as AppCheckProviderFactory
+                } catch (_: Throwable) {
+                    PlayIntegrityAppCheckProviderFactory.getInstance()
+                }
+            } else {
+                PlayIntegrityAppCheckProviderFactory.getInstance()
+            }
+            appCheck.installAppCheckProviderFactory(factory)
+        } catch (e: Throwable) {
+            if (BuildConfig.DEBUG) {
+                Log.w("CityVoiceApp", "Firebase/AppCheck init note: ${e.message}")
+            }
+        }
+    }
 
     override fun newImageLoader(): ImageLoader {
         val okHttpClient = OkHttpClient.Builder()

@@ -57,6 +57,7 @@ fun AdminReportsScreen(
     onBack: () -> Unit,
     onSignOut: () -> Unit
 ) {
+    com.example.util.SecurityHelper.SecureScreenFlag()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember { androidx.credentials.CredentialManager.create(context) }
@@ -73,10 +74,18 @@ fun AdminReportsScreen(
     val currentUserProfile by viewModel.currentUserProfile.collectAsState()
     val currentUser by viewModel.currentUser.collectAsState()
 
+    // Fail-closed guard: never render Admin/Editorial UI without a verified signed-in session
+    val activeAuthUser = currentUser
+    if (activeAuthUser == null || !activeAuthUser.isEmailVerified) {
+        LaunchedEffect(Unit) { onSignOut() }
+        return
+    }
+
     val invitationAppLink = appConfig.resolvedUpdateApkUrl()
 
-    // Admin vs Reporter role check - ONLY echo.cloud76 is Admin
-    val isAdmin = currentUser?.email.equals("echo.cloud76@gmail.com", ignoreCase = true)
+    // Admin vs Reporter role check - ONLY verified echo.cloud76@gmail.com is Admin
+    val isAdmin = activeAuthUser.isEmailVerified &&
+        activeAuthUser.email.equals("echo.cloud76@gmail.com", ignoreCase = true)
     val isDeactivated = currentUserProfile != null && !currentUserProfile!!.isActive && !isAdmin
     val isExpired = currentUserProfile != null && currentUserProfile!!.isLicenseExpired && !isAdmin
     val isUnauthorizedReader = currentUserProfile != null && currentUserProfile!!.isReader && !isAdmin

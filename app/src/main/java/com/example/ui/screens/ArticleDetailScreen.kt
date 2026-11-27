@@ -232,10 +232,15 @@ fun ArticleDetailScreen(
                                     .clip(CircleShape)
                                     .background(BreakingRed.copy(alpha = 0.9f))
                                     .clickable {
-                                        try {
-                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(liveArticle.youtubeUrl)))
-                                        } catch (e: Exception) {
-                                            android.widget.Toast.makeText(context, "Unable to open video link.", android.widget.Toast.LENGTH_SHORT).show()
+                                        val safeUri = com.example.util.SecurityHelper.safeHttpsYoutubeUri(liveArticle.youtubeUrl)
+                                        if (safeUri != null) {
+                                            try {
+                                                context.startActivity(Intent(Intent.ACTION_VIEW, safeUri))
+                                            } catch (e: Exception) {
+                                                android.widget.Toast.makeText(context, "Unable to open video link.", android.widget.Toast.LENGTH_SHORT).show()
+                                            }
+                                        } else {
+                                            android.widget.Toast.makeText(context, "Blocked unsafe video link.", android.widget.Toast.LENGTH_SHORT).show()
                                         }
                                     },
                                 contentAlignment = Alignment.Center
@@ -250,10 +255,15 @@ fun ArticleDetailScreen(
                 if (liveArticle.isVideoArticle) {
                     Button(
                         onClick = {
-                            try {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(liveArticle.youtubeUrl)))
-                            } catch (e: Exception) {
-                                android.widget.Toast.makeText(context, "Unable to open YouTube link.", android.widget.Toast.LENGTH_SHORT).show()
+                            val safeUri = com.example.util.SecurityHelper.safeHttpsYoutubeUri(liveArticle.youtubeUrl)
+                            if (safeUri != null) {
+                                try {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, safeUri))
+                                } catch (e: Exception) {
+                                    android.widget.Toast.makeText(context, "Unable to open YouTube link.", android.widget.Toast.LENGTH_SHORT).show()
+                                }
+                            } else {
+                                android.widget.Toast.makeText(context, "Blocked unsafe YouTube link.", android.widget.Toast.LENGTH_SHORT).show()
                             }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = BreakingRed),

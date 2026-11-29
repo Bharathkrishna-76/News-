@@ -1,0 +1,253 @@
+package com.example
+
+import android.app.Application
+import android.app.NotificationManager
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import com.example.model.AppConfig
+import com.example.model.ReporterLicense
+import com.example.util.AppNotificationHelper
+import com.example.util.GitHubReleaseInfo
+import com.example.util.GitHubReleaseService
+import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+import java.net.InetSocketAddress
+
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE)
+class GitHubReleaseUpdateTest {
+
+    @Test
+    fun parseOwnerAndRepo_handlesUrlsAndSlugsAndRejectsInvalid() {
+        assertEquals("octocat" to "CityVoice", GitHubReleaseService.parseOwnerAndRepo("octocat/CityVoice"))
+        assertEquals("octocat" to "CityVoice", GitHubReleaseService.parseOwnerAndRepo("https://github.com/octocat/CityVoice"))
+        assertEquals("octocat" to "CityVoice", GitHubReleaseService.parseOwnerAndRepo("https://github.com/octocat/CityVoice.git"))
+        assertEquals("octocat" to "CityVoice", GitHubReleaseService.parseOwnerAndRepo("https://github.com/octocat/CityVoice/releases/latest"))
+        assertNull(GitHubReleaseService.parseOwnerAndRepo("invalid_single_segment"))
+        assertNull(GitHubReleaseService.parseOwnerAndRepo("../evil/repo"))
+        assertNull(GitHubReleaseService.parseOwnerAndRepo("owner/repo?inject=1"))
+    }
+
+    @Test
+    fun extractVersionCode_parsesFilenameTagAndNotes() {
+        assertEquals(35, GitHubReleaseService.extractVersionCode("v3.2.17", "CityVoice_v3.2.17_b35.apk", ""))
+        assertEquals(42, GitHubReleaseService.extractVersionCode("v3.3.0+42", "CityVoice.apk", ""))
+        assertEquals(51, GitHubReleaseService.extractVersionCode("v3.4.0", "app-release.apk", "Changelog [build:51]"))
+        assertEquals(60, GitHubReleaseService.extractVersionCode("v3.5.0", "app.apk", "versionCode: 60"))
+        assertEquals(0, GitHubReleaseService.extractVersionCode("v3.2.17", "CityVoice.apk", "Regular release notes"))
+    }
+
+    @Test
+    fun parseReleaseJson_prefersReleaseApkAndVerifiesGitHubHost() {
+        val json = """
+            {
+              "tag_name": "v3.2.17",
+              "name": "CityVoice v3.2.17 Release",
+              "body": "Fixes and GitHub auto-update support [build:35]",
+              "html_url": "https://github.com/cityvoice-org/CityVoice/releases/tag/v3.2.17",
+              "published_at": "2026-11-28T10:00:00Z",
+              "draft": false,
+              "prerelease": false,
+              "assets": [
+                {
+                  "name": "CityVoice-debug.apk",
+                  "content_type": "application/vnd.android.package-archive",
+                  "size": 12000000,
+                  "browser_download_url": "https://github.com/cityvoice-org/CityVoice/releases/download/v3.2.17/CityVoice-debug.apk"
+                },
+                {
+                  "name": "CityVoice-v3.2.17-release.apk",
+                  "content_type": "application/vnd.android.package-archive",
+                  "size": 15400000,
+                  "digest": "sha256:abcdef1234567890",
+                  "browser_download_url": "https://github.com/cityvoice-org/CityVoice/releases/download/v3.2.17/CityVoice-v3.2.17-release.apk"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val parsed = GitHubReleaseService.parseReleaseJson(json, "cityvoice-org", "CityVoice")
+        assertNotNull(parsed)
+        assertEquals("v3.2.17", parsed!!.tagName)
+        assertEquals("3.2.17", parsed.versionName)
+        assertEquals(35, parsed.versionCode)
+        assertEquals("CityVoice-v3.2.17-release.apk", parsed.apkFileName)
+        assertEquals("abcdef1234567890", parsed.apkSha256)
+        assertEquals(15400000L, parsed.apkSizeBytes)
+    }
+
+    @Test
+    fun parseReleaseJson_rejectsUntrustedNonGitHubDownloadHost() {
+        val maliciousJson = """
+            {
+              "tag_name": "v3.2.18",
+              "name": "Malicious Redirect",
+              "body": "Fake APK",
+              "draft": false,
+              "prerelease": false,
+              "assets": [
+                {
+                  "name": "CityVoice.apk",
+                  "size": 1000,
+                  "browser_download_url": "https://evil.attacker.example/CityVoice.apk"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val parsed = GitHubReleaseService.parseReleaseJson(
+            jsonBody = maliciousJson,
+            repoOwner = "cityvoice-org",
+            repoName = "CityVoice",
+            requireTrustedHost = true
+        )
+        assertNull(parsed)
+    }
+
+    @Test
+    fun fetchLatestRelease_readsFromLocalMockGitHubApiServer(): Unit = runBlocking {
+        val payload = """
+            {
+              "tag_name": "v3.2.18",
+              "name": "CityVoice 3.2.18 Hotfix",
+              "body": "Instant GitHub update [build:36]",
+              "html_url": "https://github.com/cityvoice-org/CityVoice/releases/tag/v3.2.18",
+              "published_at": "2026-11-28T11:00:00Z",
+              "draft": false,
+              "prerelease": false,
+              "assets": [
+                {
+                  "name": "CityVoice_v3.2.18_b36.apk",
+                  "content_type": "application/vnd.android.package-archive",
+                  "size": 18200000,
+                  "browser_download_url": "https://github.com/cityvoice-org/CityVoice/releases/download/v3.2.18/CityVoice_v3.2.18_b36.apk"
+                }
+              ]
+            }
+        """.trimIndent().toByteArray()
+
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/repos/cityvoice-org/CityVoice/releases/latest") { exchange ->
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            exchange.sendResponseHeaders(200, payload.size.toLong())
+            exchange.responseBody.use { it.write(payload) }
+        }
+        server.start()
+        try {
+            val baseUrl = "http://127.0.0.1:${server.address.port}"
+            val result = GitHubReleaseService.fetchLatestRelease(
+                owner = "cityvoice-org",
+                repo = "CityVoice",
+                apiBaseUrl = baseUrl
+            )
+            assertTrue("Expected fetchLatestRelease success, got: ${result.exceptionOrNull()}", result.isSuccess)
+            val info = result.getOrThrow()
+            assertEquals("3.2.18", info.versionName)
+            assertEquals(36, info.versionCode)
+            assertEquals("CityVoice_v3.2.18_b36.apk", info.apkFileName)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun mergeWithAppConfig_promotesNewerGitHubReleaseAndMarksReady() {
+        val base = AppConfig(
+            appName = "CityVoice",
+            githubRepoOwner = "cityvoice-org",
+            githubRepoName = "CityVoice",
+            githubReleasesEnabled = true,
+            updateBroadcastActive = false,
+            latestVersion = "3.2.16",
+            latestVersionCode = 34
+        )
+        val gh = GitHubReleaseInfo(
+            tagName = "v3.2.17",
+            versionName = "3.2.17",
+            versionCode = 35,
+            releaseName = "CityVoice v3.2.17",
+            releaseNotes = "• Faster startup",
+            apkDownloadUrl = "https://github.com/cityvoice-org/CityVoice/releases/download/v3.2.17/CityVoice_v3.2.17_b35.apk",
+            apkFileName = "CityVoice_v3.2.17_b35.apk",
+            apkSizeBytes = 16000000L,
+            apkSha256 = "",
+            htmlUrl = "https://github.com/cityvoice-org/CityVoice/releases/tag/v3.2.17",
+            publishedAt = "2026-11-28T12:00:00Z",
+            isPrerelease = false,
+            repoOwner = "cityvoice-org",
+            repoName = "CityVoice"
+        )
+
+        val merged = GitHubReleaseService.mergeWithAppConfig(base, gh, "3.2.16", 34)
+        assertTrue(merged.updateBroadcastActive)
+        assertTrue(merged.isGitHubUpdateSource)
+        assertTrue(merged.isUpdateReadyForUser("3.2.16", 34))
+        assertFalse(merged.isUpdateReadyForUser("3.2.17", 35))
+        assertEquals("CityVoice_v3.2.17_b35.apk", merged.activeApkFileName)
+    }
+
+    @Test
+    fun reporterLicense_modelValidatesDeterministicIdAndServerStatus() {
+        assertEquals(
+            "lic_john_doe_at_news_org",
+            ReporterLicense.documentIdForEmail("John.Doe@News.ORG")
+        )
+
+        val now = 1_750_000_000_000L
+        val activeLic = ReporterLicense(
+            id = "lic_rep_at_test_com",
+            email = "rep@test.com",
+            licenseDays = 30,
+            expiresAtMillis = now + 86_400_000L,
+            status = ReporterLicense.STATUS_ACTIVE,
+            isActive = true
+        )
+        assertTrue(activeLic.isEffectivelyActive(now))
+
+        val revokedLic = activeLic.copy(status = ReporterLicense.STATUS_REVOKED, isActive = false)
+        assertFalse(revokedLic.isEffectivelyActive(now))
+
+        val expiredLic = activeLic.copy(expiresAtMillis = now - 1000L)
+        assertFalse(expiredLic.isEffectivelyActive(now))
+    }
+
+    @Test
+    fun appUpdateNotification_postsClickableAutoInstallIntentAndCancelsCleanly() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val app = context as Application
+        Shadows.shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val shadowNm = Shadows.shadowOf(nm)
+
+        AppNotificationHelper.showAppUpdateNotification(
+            context = context,
+            title = "CityVoice v3.2.18 Available",
+            message = "Tap to download and install directly from GitHub Releases.",
+            versionLabel = "v3.2.18",
+            autoStartInstallOnTap = true
+        )
+
+        assertEquals(1, shadowNm.allNotifications.size)
+        val notification = shadowNm.allNotifications.first()
+        val pendingIntent = notification.contentIntent
+        assertNotNull("Expected contentIntent for tap-to-update", pendingIntent)
+        val savedIntent = Shadows.shadowOf(pendingIntent).savedIntent
+        assertTrue(savedIntent.getBooleanExtra(AppNotificationHelper.EXTRA_OPEN_APP_UPDATE, false))
+        assertTrue(savedIntent.getBooleanExtra(AppNotificationHelper.EXTRA_AUTO_START_UPDATE, false))
+
+        AppNotificationHelper.cancelAppUpdateNotification(context)
+        assertTrue(shadowNm.allNotifications.isEmpty())
+    }
+}
+

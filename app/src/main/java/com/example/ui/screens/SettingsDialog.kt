@@ -34,6 +34,7 @@ fun SettingsDialog(
     appConfig: AppConfig,
     currentThemeMode: String,
     onThemeChange: (String) -> Unit,
+    onCheckForUpdatesNow: (((String) -> Unit) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -281,24 +282,36 @@ fun SettingsDialog(
                         ) {
                             OutlinedButton(
                                 onClick = {
-                                    isCheckingUpdate = true
-                                    val cloudBuildText = if (appConfig.latestVersionCode > 0) " (Build ${appConfig.latestVersionCode})" else ""
-                                    updateCheckResult = when {
-                                        isUpdateReady ->
-                                            "🚀 New Update v${appConfig.latestVersion}$cloudBuildText is ready for direct install!"
-                                        appConfig.updateBroadcastActive && !appConfig.hasUploadedApkUrl ->
-                                            "⏳ Update v${appConfig.latestVersion} is pending APK upload by Administrator."
-                                        else ->
-                                            "✅ You have the latest version (v${com.example.BuildConfig.VERSION_NAME} Build ${com.example.BuildConfig.VERSION_CODE})."
+                                    if (onCheckForUpdatesNow != null) {
+                                        isCheckingUpdate = true
+                                        updateCheckResult = "Checking for the latest APK release..."
+                                        onCheckForUpdatesNow { resultMsg ->
+                                            updateCheckResult = resultMsg
+                                            isCheckingUpdate = false
+                                        }
+                                    } else {
+                                        val cloudBuildText = if (appConfig.latestVersionCode > 0) " (Build ${appConfig.latestVersionCode})" else ""
+                                        updateCheckResult = when {
+                                            isUpdateReady ->
+                                                "🚀 New Update v${appConfig.latestVersion}$cloudBuildText is ready for direct install!"
+                                            appConfig.updateBroadcastActive && !appConfig.hasUploadedApkUrl ->
+                                                "⏳ Update v${appConfig.latestVersion} is pending APK upload by Administrator."
+                                            else ->
+                                                "✅ You have the latest version (v${com.example.BuildConfig.VERSION_NAME} Build ${com.example.BuildConfig.VERSION_CODE})."
+                                        }
                                     }
-                                    isCheckingUpdate = false
                                 },
+                                enabled = !isCheckingUpdate,
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
+                                if (isCheckingUpdate) {
+                                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                                } else {
+                                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
+                                }
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("Check Updates", fontSize = 12.sp)
+                                Text(if (isCheckingUpdate) "Checking..." else "Check Updates", fontSize = 12.sp)
                             }
 
                             Button(

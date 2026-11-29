@@ -221,80 +221,50 @@ fun AdminAuthScreen(
                                             return@launch
                                         }
                                         if (isAdmin) {
-                                            viewModel.loadUserProfile(user)
+                                            viewModel.verifyAndLoadEditorialProfile(user)
                                             viewModel.logSecurityAuditEvent("ADMIN_LOGIN", user.uid, "SuperAdmin authenticated")
                                             showLoginNotification(context, "Administrator Logged In", "Welcome SuperAdmin (${user.email})")
                                             isLoading = false
                                             onAuthSuccess()
                                         } else {
-                                            try {
-                                                val dbId = context.getString(R.string.firestore_database_id).trim()
-                                                val app = FirebaseApp.getInstance()
-                                                val firestore = FirebaseFirestore.getInstance(app, dbId)
+                                            val result = viewModel.verifyAndLoadEditorialProfile(user)
+                                            result.fold(
+                                                onSuccess = { profile ->
+                                                    val isStaffRole = profile.isAdmin || profile.isReporter
+                                                    val isBlockedOrExpired = !profile.isActive ||
+                                                        profile.isLicenseExpired ||
+                                                        profile.status.equals("BLOCKED", ignoreCase = true) ||
+                                                        profile.status.equals("EXPIRED", ignoreCase = true)
 
-                                                val uidDoc = firestore.collection("users").document(user.uid).get().await()
-                                                val userRole = uidDoc.getString("role").orEmpty()
-                                                val isDocActive = uidDoc.getBoolean("isActive") ?: true
-                                                val docStatus = uidDoc.getString("status").orEmpty()
-                                                val licenseExpires = uidDoc.getLong("licenseExpiresAtMillis") ?: 0L
-                                                val isLicenseExpiredNow = licenseExpires > 0L && System.currentTimeMillis() > licenseExpires
-                                                val isBlockedStaff = uidDoc.exists() && (
-                                                    !isDocActive ||
-                                                        isLicenseExpiredNow ||
-                                                        docStatus.equals("BLOCKED", ignoreCase = true) ||
-                                                        docStatus.equals("EXPIRED", ignoreCase = true)
-                                                    )
-                                                val isStaffInDoc = uidDoc.exists() && !isBlockedStaff &&
-                                                    (userRole.equals("ADMIN", ignoreCase = true) || userRole.equals("REPORTER", ignoreCase = true))
-
-                                                val inviteDocId = "invite_" + email.replace("@", "_at_").replace(".", "_")
-                                                val inviteDoc = if (!isStaffInDoc && !isBlockedStaff) {
-                                                    try { firestore.collection("users").document(inviteDocId).get().await() } catch (_: Exception) { null }
-                                                } else null
-                                                val isValidInviteDoc = inviteDoc != null && inviteDoc.exists() &&
-                                                    (inviteDoc.getBoolean("isActive") ?: true) &&
-                                                    (inviteDoc.getString("role").equals("REPORTER", ignoreCase = true) || inviteDoc.getString("role").equals("ADMIN", ignoreCase = true))
-
-                                                val emailQuery = if (!isStaffInDoc && !isBlockedStaff && !isValidInviteDoc) {
-                                                    try { firestore.collection("users").whereEqualTo("email", email).get().await() } catch (_: Exception) { null }
-                                                } else null
-
-                                                val isInvitedInQuery = emailQuery != null && !emailQuery.isEmpty && emailQuery.documents.any { doc ->
-                                                    val r = doc.getString("role").orEmpty()
-                                                    val active = doc.getBoolean("isActive") ?: true
-                                                    active && (r.equals("REPORTER", ignoreCase = true) || r.equals("ADMIN", ignoreCase = true)) &&
-                                                        doc.getString("status").equals("INVITED", ignoreCase = true)
-                                                }
-
-                                                val isWhitelisted = isStaffInDoc || isValidInviteDoc || isInvitedInQuery
-
-                                                if (isWhitelisted) {
-                                                    viewModel.loadUserProfile(user)
-                                                    viewModel.logSecurityAuditEvent("REPORTER_LOGIN", user.uid, "Verified editorial login")
-                                                    showLoginNotification(context, "Newsroom Access Granted", "Welcome ${user.displayName ?: "Reporter"} ($email)")
-                                                    android.widget.Toast.makeText(context, "✅ Successfully Done! Logged in as Reporter.", android.widget.Toast.LENGTH_SHORT).show()
-                                                    isLoading = false
-                                                    onAuthSuccess()
-                                                } else if (isBlockedStaff) {
-                                                    viewModel.logSecurityAuditEvent("BLOCKED_STAFF_LOGIN_ATTEMPT", user.uid, "Blocked or expired editorial account")
+                                                    if (isStaffRole && !isBlockedOrExpired) {
+                                                        val roleLabel = if (profile.isAdmin) "Administrator" else "Reporter"
+                                                        viewModel.logSecurityAuditEvent("REPORTER_LOGIN", user.uid, "Verified editorial login ($roleLabel)")
+                                                        showLoginNotification(context, "Newsroom Access Granted", "Welcome ${profile.displayName.ifBlank { roleLabel }} ($email)")
+                                                        android.widget.Toast.makeText(context, "✅ Successfully Done! Logged in as $roleLabel.", android.widget.Toast.LENGTH_SHORT).show()
+                                                        isLoading = false
+                                                        onAuthSuccess()
+                                                    } else if (isStaffRole && isBlockedOrExpired) {
+                                                        viewModel.logSecurityAuditEvent("BLOCKED_STAFF_LOGIN_ATTEMPT", user.uid, "Blocked or expired editorial account (${profile.status})")
+                                                        viewModel.detachObserversBeforeSignOut()
+                                                        com.example.util.GoogleSignInHelper.signOutAsync(credentialManager, coroutineScope)
+                                                        isLoading = false
+                                                        errorMessage = "⛔ Account Suspended / Expired: Your editorial access for $email is currently inactive. Contact echo.cloud76@gmail.com to renew."
+                                                    } else {
+                                                        viewModel.logSecurityAuditEvent("UNAUTHORIZED_ADMIN_LOGIN", user.uid, "Non-invited account attempted admin portal")
+                                                        viewModel.detachObserversBeforeSignOut()
+                                                        com.example.util.GoogleSignInHelper.signOutAsync(credentialManager, coroutineScope)
+                                                        isLoading = false
+                                                        errorMessage = "🚫 Access Denied: Your Google account ($email) has not been invited by the Newsroom Administrator. Only official administrator invites can access the editorial desk. Contact echo.cloud76@gmail.com for access."
+                                                    }
+                                                },
+                                                onFailure = { e ->
+                                                    Log.w("AdminAuth", "Auth check failed: ${e.message}")
                                                     viewModel.detachObserversBeforeSignOut()
                                                     com.example.util.GoogleSignInHelper.signOutAsync(credentialManager, coroutineScope)
                                                     isLoading = false
-                                                    errorMessage = "⛔ Account Suspended / Expired: Your editorial access for $email is currently inactive. Contact echo.cloud76@gmail.com to renew."
-                                                } else {
-                                                    viewModel.logSecurityAuditEvent("UNAUTHORIZED_ADMIN_LOGIN", user.uid, "Non-invited account attempted admin portal")
-                                                    viewModel.detachObserversBeforeSignOut()
-                                                    com.example.util.GoogleSignInHelper.signOutAsync(credentialManager, coroutineScope)
-                                                    isLoading = false
-                                                    errorMessage = "🚫 Access Denied: Your Google account ($email) has not been invited by the Newsroom Administrator. Only official administrator invites can access the editorial desk. Contact echo.cloud76@gmail.com for access."
+                                                    errorMessage = "Security verification failed: ${e.localizedMessage ?: "Account not authorized"}"
                                                 }
-                                            } catch (e: Exception) {
-                                                Log.w("AdminAuth", "Auth check failed: ${e.message}")
-                                                viewModel.detachObserversBeforeSignOut()
-                                                com.example.util.GoogleSignInHelper.signOutAsync(credentialManager, coroutineScope)
-                                                isLoading = false
-                                                errorMessage = "Security verification failed: ${e.localizedMessage ?: "Account not authorized"}"
-                                            }
+                                            )
                                         }
                                     }
                                 },

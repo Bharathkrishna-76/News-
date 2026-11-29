@@ -453,48 +453,4 @@ class NewsModelUnitTest {
     )
     assertEquals(NewsArticle.DEFAULT_NEWS_IMAGE_URL, emptyImagesFallback.effectiveThumbnail)
   }
-
-  @Test
-  fun testDriveUrlConverterNormalizesAllDriveFormatsAndRejectsInvalidSchemes() {
-    val expected = "https://drive.usercontent.google.com/download?id=1HCrk1qBpbDWANnL1fRNgM1ViUZYkU_oe&confirm=t&export=download"
-
-    assertEquals(
-      expected,
-      com.example.util.DriveUrlConverter.convertToDirectDownload(
-        "https://drive.google.com/file/d/1HCrk1qBpbDWANnL1fRNgM1ViUZYkU_oe/view?usp=sharing"
-      )
-    )
-    assertEquals(
-      expected,
-      com.example.util.DriveUrlConverter.convertToDirectDownload(
-        "https://drive.google.com/open?id=1HCrk1qBpbDWANnL1fRNgM1ViUZYkU_oe"
-      )
-    )
-    assertEquals(
-      expected,
-      com.example.util.DriveUrlConverter.convertToDirectDownload(
-        "https://docs.google.com/file/d/1HCrk1qBpbDWANnL1fRNgM1ViUZYkU_oe/edit"
-      )
-    )
-    assertEquals(
-      expected,
-      com.example.util.DriveUrlConverter.convertToDirectDownload(
-        "https://drive.usercontent.google.com/download?id=1HCrk1qBpbDWANnL1fRNgM1ViUZYkU_oe&export=download"
-      )
-    )
-    assertEquals(
-      "https://example.com/releases/CityVoice.apk",
-      com.example.util.DriveUrlConverter.convertToDirectDownload("  https://example.com/releases/CityVoice.apk  ")
-    )
-
-    assertTrue(com.example.util.DriveUrlConverter.isDriveUrl("https://drive.usercontent.google.com/download?id=abc123"))
-    assertTrue(com.example.util.DriveUrlConverter.isDriveUrl("https://drive.google.com/file/d/abc123/view"))
-    assertEquals(false, com.example.util.DriveUrlConverter.isDriveUrl("https://example.com/CityVoice.apk"))
-
-    val invalidSchemeError = kotlinx.coroutines.runBlocking {
-      com.example.util.DriveUrlConverter.checkLinkAccessibility("ftp://example.com/CityVoice.apk")
-    }
-    assertNotNull(invalidSchemeError)
-    assertTrue(invalidSchemeError!!.contains("Invalid URL", ignoreCase = true))
-  }
 }

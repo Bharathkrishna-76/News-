@@ -213,6 +213,7 @@ fun PublicFeedScreen(
         val effectiveTerms = appConfig.termsAndConditionsNote.ifBlank {
             com.example.model.AppConfig.DEFAULT_TERMS_AND_CONDITIONS
         }
+        var startupSignInError by remember { mutableStateOf<String?>(null) }
         AlertDialog(
             onDismissRequest = { /* mandatory */ },
             properties = androidx.compose.ui.window.DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
@@ -341,12 +342,28 @@ fun PublicFeedScreen(
                         CircularProgressIndicator(modifier = Modifier.size(36.dp), color = PrimaryIndigo)
                         Text("Signing in with Google...", style = MaterialTheme.typography.bodySmall, color = PrimaryIndigo)
                     }
+
+                    if (!startupSignInError.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = startupSignInError.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
                 }
             },
             confirmButton = {
                 Button(
                     onClick = {
                         viewModel.acceptTermsAndConditions()
+                        startupSignInError = null
                         isSigningInGoogle = true
                         com.example.util.GoogleSignInHelper.signIn(
                             context = context,
@@ -354,12 +371,14 @@ fun PublicFeedScreen(
                             scope = scope,
                             onSuccess = { user ->
                                 isSigningInGoogle = false
+                                startupSignInError = null
                                 showStartupSignInDialog = false
                                 viewModel.loadUserProfile(user)
                                 android.widget.Toast.makeText(context, "✅ Successfully Done! Signed in as ${user.displayName?.ifBlank { user.email } ?: user.email}", android.widget.Toast.LENGTH_SHORT).show()
                             },
                             onError = { err ->
                                 isSigningInGoogle = false
+                                startupSignInError = err
                                 android.widget.Toast.makeText(context, err, android.widget.Toast.LENGTH_LONG).show()
                             },
                             onCancelled = {
@@ -401,16 +420,18 @@ fun PublicFeedScreen(
         activeNavTab = FeedNavigationTab.HEADLINES
     }
 
+    val effectiveUpdateConfig by viewModel.effectiveUpdateConfig.collectAsState()
+
     LaunchedEffect(
-        appConfig.updateBroadcastActive,
-        appConfig.latestVersion,
-        appConfig.latestVersionCode,
-        appConfig.activeReleaseId,
-        appConfig.isAppSuspended,
-        appConfig.updateApkUrl
+        effectiveUpdateConfig.updateBroadcastActive,
+        effectiveUpdateConfig.latestVersion,
+        effectiveUpdateConfig.latestVersionCode,
+        effectiveUpdateConfig.activeReleaseId,
+        effectiveUpdateConfig.isAppSuspended,
+        effectiveUpdateConfig.updateApkUrl
     ) {
-        val identityKey = appConfig.updateIdentityKey()
-        val isReady = appConfig.isUpdateReadyForUser(currentAppVersion, currentAppVersionCode)
+        val identityKey = effectiveUpdateConfig.updateIdentityKey()
+        val isReady = effectiveUpdateConfig.isUpdateReadyForUser(currentAppVersion, currentAppVersionCode)
         if (isReady && dismissedVersion != identityKey) {
             dismissedUpdateSession = false
             showAppUpdateModal = true
@@ -1046,8 +1067,8 @@ fun PublicFeedScreen(
                     }
                 }
 
-                // In-App Update Top Floating Alert Banner (only when broadcast is active, build/version is newer, AND admin uploaded an APK)
-                val isUpdateAvailable = appConfig.isUpdateReadyForUser(currentAppVersion, currentAppVersionCode) && !dismissedUpdateSession
+                // In-App Update Top Floating Alert Banner (triggers from GitHub Releases OR Admin Google Drive rollout)
+                val isUpdateAvailable = effectiveUpdateConfig.isUpdateReadyForUser(currentAppVersion, currentAppVersionCode) && !dismissedUpdateSession
 
                 if (isUpdateAvailable) {
                     Surface(
@@ -1075,13 +1096,15 @@ fun PublicFeedScreen(
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Column {
                                     Text(
-                                        text = "Update Available: v${appConfig.latestVersion}",
+                                        text = buildString {
+                                            append("Update Available: v${effectiveUpdateConfig.latestVersion}")
+                                        },
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold,
                                         color = PrimaryIndigo
                                     )
                                     Text(
-                                        text = appConfig.updateTitle.ifBlank { "Tap to install the latest CityVoice app version" },
+                                        text = effectiveUpdateConfig.updateTitle.ifBlank { "Tap to install the latest CityVoice app version" },
                                         style = MaterialTheme.typography.labelSmall,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -1394,9 +1417,43 @@ fun PublicFeedScreen(
     // Settings Dialog
     if (showSettingsDialog) {
         SettingsDialog(
-            appConfig = appConfig,
+            appConfig = effectiveUpdateConfig,
             currentThemeMode = themeMode,
             onThemeChange = { viewModel.setThemeMode(it) },
+            onCheckForUpdatesNow = { onResult ->
+                if (viewModel.hasConfiguredGitHubReleaseSource()) {
+                    viewModel.checkForGitHubUpdates(force = true) { res ->
+                        res.fold(
+                            onSuccess = { rel ->
+                                val isNewer = com.example.util.GitHubReleaseService.isReleaseNewerThan(
+                                    rel.versionName,
+                                    rel.versionCode,
+                                    currentAppVersion,
+                                    currentAppVersionCode
+                                )
+                                if (isNewer) {
+                                    onResult("🚀 Update ${rel.tagName} is ready! Tap 'Update App' to install.")
+                                } else {
+                                    onResult("✅ You are on the latest release (v$currentAppVersion Build $currentAppVersionCode).")
+                                }
+                            },
+                            onFailure = { err ->
+                                onResult("⚠️ Could not check for updates: ${err.localizedMessage ?: "Network error"}")
+                            }
+                        )
+                    }
+                } else {
+                    val cfg = effectiveUpdateConfig
+                    val cloudBuildText = if (cfg.latestVersionCode > 0) " (Build ${cfg.latestVersionCode})" else ""
+                    val msg = when {
+                        cfg.isUpdateReadyForUser(currentAppVersion, currentAppVersionCode) ->
+                            "🚀 New Update v${cfg.latestVersion}$cloudBuildText is ready for direct install!"
+                        else ->
+                            "✅ You have the latest version (v$currentAppVersion Build $currentAppVersionCode)."
+                    }
+                    onResult(msg)
+                }
+            },
             onDismiss = { showSettingsDialog = false }
         )
     }
@@ -1413,14 +1470,14 @@ fun PublicFeedScreen(
         )
     }
 
-    // Real-Time Firebase In-App Update Dialog
+    // Real-Time Firebase / GitHub Releases In-App Update Dialog
     if (showAppUpdateModal && !dismissedUpdateSession && !appConfig.isAppSuspended) {
         AppUpdateDialog(
-            appConfig = appConfig,
+            appConfig = effectiveUpdateConfig,
             onDismiss = {
                 showAppUpdateModal = false
                 dismissedUpdateSession = true
-                val newDismissed = appConfig.updateIdentityKey()
+                val newDismissed = effectiveUpdateConfig.updateIdentityKey()
                 prefs.edit().putString("dismissed_version", newDismissed).apply()
                 dismissedVersion = newDismissed
             }

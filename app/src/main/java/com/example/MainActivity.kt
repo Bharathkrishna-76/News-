@@ -38,6 +38,8 @@ class MainActivity : ComponentActivity() {
 
     private var pendingArticleIdState by mutableStateOf<String?>(null)
     private var pendingInviteLinkState by mutableStateOf(false)
+    private var pendingOpenAppUpdateState by mutableStateOf(false)
+    private var pendingAutoStartUpdateState by mutableStateOf(false)
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -45,6 +47,13 @@ class MainActivity : ComponentActivity() {
         val extraId = intent.getStringExtra(com.example.util.AppNotificationHelper.EXTRA_ARTICLE_ID)
         if (!extraId.isNullOrBlank()) {
             pendingArticleIdState = extraId
+        }
+        if (intent.getBooleanExtra(com.example.util.AppNotificationHelper.EXTRA_OPEN_APP_UPDATE, false)) {
+            pendingOpenAppUpdateState = true
+            pendingAutoStartUpdateState = intent.getBooleanExtra(
+                com.example.util.AppNotificationHelper.EXTRA_AUTO_START_UPDATE,
+                true
+            )
         }
         val uri = intent.data
         if (com.example.util.SecurityHelper.isValidInviteDeepLink(uri)) {
@@ -82,6 +91,13 @@ class MainActivity : ComponentActivity() {
         val inviteUri = intent?.data
         val isInviteLink = com.example.util.SecurityHelper.isValidInviteDeepLink(inviteUri)
         pendingArticleIdState = intent?.getStringExtra(com.example.util.AppNotificationHelper.EXTRA_ARTICLE_ID)
+        if (intent?.getBooleanExtra(com.example.util.AppNotificationHelper.EXTRA_OPEN_APP_UPDATE, false) == true) {
+            pendingOpenAppUpdateState = true
+            pendingAutoStartUpdateState = intent.getBooleanExtra(
+                com.example.util.AppNotificationHelper.EXTRA_AUTO_START_UPDATE,
+                true
+            )
+        }
 
         setContent {
             val viewModel: NewsViewModel = viewModel()
@@ -113,8 +129,26 @@ class MainActivity : ComponentActivity() {
 
             val themeMode by viewModel.themeMode.collectAsState()
             val appConfig by viewModel.appConfig.collectAsState()
+            val effectiveUpdateConfig by viewModel.effectiveUpdateConfig.collectAsState()
             val systemDark = isSystemInDarkTheme()
             val isDark = com.example.data.NewsRepository.resolveIsDarkTheme(themeMode, systemDark)
+
+            // Automatically check GitHub Releases on launch, notification click, and app resume
+            val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+            LaunchedEffect(pendingOpenAppUpdateState, appConfig.githubReleasesEnabled, appConfig.githubRepoOwner, appConfig.githubRepoName) {
+                if (viewModel.hasConfiguredGitHubReleaseSource()) {
+                    viewModel.checkForGitHubUpdates(force = pendingOpenAppUpdateState)
+                }
+            }
+            DisposableEffect(lifecycleOwner) {
+                val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                    if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME && viewModel.hasConfiguredGitHubReleaseSource()) {
+                        viewModel.checkForGitHubUpdates(force = false)
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(observer)
+                onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+            }
 
             CityVoiceTheme(
                 darkTheme = isDark,
@@ -169,7 +203,7 @@ class MainActivity : ComponentActivity() {
                                 currentScreen = Screen.Feed
                             } else if (!isSuperAdminUser) {
                                 val profile = currentUserProfile
-                                if (profile != null) {
+                                if (profile != null && profile.id == user.uid) {
                                     val allowedStaff = (profile.isAdmin || profile.isReporter) &&
                                         profile.isActive &&
                                         !profile.isLicenseExpired &&
@@ -199,6 +233,7 @@ class MainActivity : ComponentActivity() {
                             val isStaff = isVerifiedSa || (
                                 user?.isEmailVerified == true &&
                                     profile != null &&
+                                    profile.id == user.uid &&
                                     (profile.isAdmin || profile.isReporter) &&
                                     profile.isActive &&
                                     !profile.isLicenseExpired
@@ -264,6 +299,7 @@ class MainActivity : ComponentActivity() {
                                             val isStaff = isSuperAdmin || (
                                                 user?.isEmailVerified == true &&
                                                     profile != null &&
+                                                    profile.id == user.uid &&
                                                     (profile.isAdmin || profile.isReporter) &&
                                                     profile.isActive &&
                                                     !profile.isLicenseExpired
@@ -320,6 +356,18 @@ class MainActivity : ComponentActivity() {
                                     },
                                     onDismiss = { viewModel.dismissActiveInAppNotification() },
                                     modifier = Modifier.align(Alignment.TopCenter)
+                                )
+                            }
+
+                            // Direct Update Modal triggered by clicking the Android App Update Notification
+                            if (pendingOpenAppUpdateState && effectiveUpdateConfig.hasUploadedApkUrl && !appConfig.isAppSuspended) {
+                                com.example.ui.screens.AppUpdateDialog(
+                                    appConfig = effectiveUpdateConfig,
+                                    autoStartDownload = pendingAutoStartUpdateState,
+                                    onDismiss = {
+                                        pendingOpenAppUpdateState = false
+                                        pendingAutoStartUpdateState = false
+                                    }
                                 )
                             }
                         }

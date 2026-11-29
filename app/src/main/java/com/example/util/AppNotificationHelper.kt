@@ -19,10 +19,13 @@ object AppNotificationHelper {
     const val CHANNEL_SYSTEM_ID = "cityvoice_system_channel"
 
     const val EXTRA_ARTICLE_ID = "extra_article_id"
+    const val EXTRA_OPEN_APP_UPDATE = "extra_open_app_update"
+    const val EXTRA_AUTO_START_UPDATE = "extra_auto_start_update"
 
     private const val NOTIFICATION_ID_NEWS = 2001
     private const val NOTIFICATION_ID_SUSPENSION = 2002
     private const val NOTIFICATION_ID_AUTH = 2003
+    private const val NOTIFICATION_ID_APP_UPDATE = 2004
 
     fun initChannels(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -214,5 +217,74 @@ object AppNotificationHelper {
         } catch (e: Exception) {
             Log.w("NotificationHelper", "Auth notification skipped: ${e.message}")
         }
+    }
+
+    /**
+     * Displays a high-priority app update notification. Tapping the notification launches
+     * MainActivity directly into AppUpdateDialog and automatically starts downloading/installing the APK.
+     */
+    fun showAppUpdateNotification(
+        context: Context,
+        title: String,
+        message: String,
+        versionLabel: String = "",
+        autoStartInstallOnTap: Boolean = true
+    ) {
+        initChannels(context)
+        if (!hasNotificationPermission(context)) {
+            Log.i("NotificationHelper", "POST_NOTIFICATIONS not yet granted for app update alert")
+            return
+        }
+
+        try {
+            val intent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                putExtra(EXTRA_OPEN_APP_UPDATE, true)
+                putExtra(EXTRA_AUTO_START_UPDATE, autoStartInstallOnTap)
+            }
+            val pendingIntent = PendingIntent.getActivity(
+                context,
+                NOTIFICATION_ID_APP_UPDATE,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val resolvedTitle = title.ifBlank {
+                if (versionLabel.isNotBlank()) "🚀 CityVoice $versionLabel Update Ready" else "🚀 New CityVoice Update Available"
+            }
+            val resolvedBody = message.ifBlank {
+                "Tap here to download and install the latest CityVoice APK update automatically."
+            }
+
+            val notification = NotificationCompat.Builder(context, CHANNEL_SYSTEM_ID)
+                .setSmallIcon(R.drawable.ic_stat_news)
+                .setContentTitle(resolvedTitle)
+                .setContentText(resolvedBody)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(resolvedBody))
+                .setPriority(NotificationCompat.PRIORITY_MAX)
+                .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setDefaults(NotificationCompat.DEFAULT_ALL)
+                .setAutoCancel(true)
+                .setContentIntent(pendingIntent)
+                .addAction(
+                    R.drawable.ic_stat_news,
+                    "Update APK Now",
+                    pendingIntent
+                )
+                .build()
+
+            val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            notificationManager?.notify(NOTIFICATION_ID_APP_UPDATE, notification)
+        } catch (e: Exception) {
+            Log.w("NotificationHelper", "Failed to show app update notification: ${e.message}")
+        }
+    }
+
+    fun cancelAppUpdateNotification(context: Context) {
+        try {
+            val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            notificationManager?.cancel(NOTIFICATION_ID_APP_UPDATE)
+        } catch (_: Exception) {}
     }
 }

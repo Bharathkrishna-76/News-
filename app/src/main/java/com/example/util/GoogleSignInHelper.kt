@@ -143,7 +143,15 @@ object GoogleSignInHelper {
                 onError("No Google account found on this device. Please add a Google account in device Settings and try again.")
             } catch (e: Exception) {
                 Log.e(TAG, "Google Sign-In failed", e)
-                onError(e.localizedMessage ?: "Google Sign-In failed. Please try again.")
+                val raw = e.localizedMessage.orEmpty()
+                val friendlyMessage = if (raw.contains("Requests from this Android client application", ignoreCase = true) &&
+                    raw.contains("are blocked", ignoreCase = true)
+                ) {
+                    "Firebase blocked sign-in for this APK's package/SHA-1. In Google Cloud Console -> APIs & Services -> Credentials, open your Firebase Android API key and allow package com.aistudio.cityvoice.vnmzqa with this APK's SHA-1 (or set Application restrictions to None) and allow Identity Toolkit API."
+                } else {
+                    raw.ifBlank { "Google Sign-In failed. Please try again." }
+                }
+                onError(friendlyMessage)
             }
         }
     }

@@ -2,8 +2,6 @@ package com.example
 
 import com.example.model.AppConfig
 import com.example.util.ApkMetadataExtractor
-import com.example.util.DriveUrlConverter
-import com.example.util.GoogleDriveApkService
 import com.example.util.PinVerifyResult
 import com.example.util.SecurityHelper
 import org.junit.After
@@ -25,7 +23,6 @@ class SecurityAuditTest {
     @After
     fun tearDown() {
         SecurityHelper.resetPinRateLimiterForTest()
-        GoogleDriveApkService.disconnect()
     }
 
     @Test
@@ -126,32 +123,6 @@ class SecurityAuditTest {
         // After 60 seconds, lockout expires and valid PIN succeeds and resets failure counter
         val recovered = SecurityHelper.verifyGatewayPin("7676", "7676", nowMillis = 85_000L)
         assertTrue("Valid PIN after lockout expiry must succeed", recovered is PinVerifyResult.Success)
-    }
-
-    @Test
-    fun driveFileIdValidation_blocksPathTraversalAndQueryInjection() {
-        assertTrue(GoogleDriveApkService.isValidDriveFileId("1AbCdEfGhIjKlMnOpQrStUvWxYz"))
-        assertTrue(GoogleDriveApkService.isValidDriveFileId("drv_apk_991"))
-        assertFalse(GoogleDriveApkService.isValidDriveFileId("../permissions"))
-        assertFalse(GoogleDriveApkService.isValidDriveFileId("abc?fields=*"))
-        assertFalse(GoogleDriveApkService.isValidDriveFileId("ab"))
-        assertFalse(GoogleDriveApkService.isValidDriveFileId(""))
-    }
-
-    @Test
-    fun driveTokenHandling_staysVolatileAndClearsImmediatelyOnDisconnect() {
-        assertFalse(GoogleDriveApkService.hasActiveAccessToken())
-        GoogleDriveApkService.setAccessTokenForSession("ephemeral_oauth_token")
-        assertTrue(GoogleDriveApkService.hasActiveAccessToken())
-        GoogleDriveApkService.disconnect()
-        assertFalse(GoogleDriveApkService.hasActiveAccessToken())
-        assertEquals(null, GoogleDriveApkService.currentAccessToken())
-    }
-
-    @Test
-    fun driveUrlConverter_alwaysGeneratesHttpsDirectDownloadUrl() {
-        val converted = DriveUrlConverter.convertToDirectDownload("https://drive.google.com/file/d/1AbCdEfGhIj12345/view?usp=sharing")
-        assertTrue(converted.startsWith("https://drive.usercontent.google.com/download?id=1AbCdEfGhIj12345"))
     }
 
     @Test

@@ -69,8 +69,7 @@ fun AdminReportsScreen(
     val allUserStreaks by viewModel.allUserStreaks.collectAsState()
     val appConfig by viewModel.appConfig.collectAsState()
     val customFonts by viewModel.customFonts.collectAsState()
-    val apkReleases by viewModel.apkReleases.collectAsState()
-    val apkUploadProgress by viewModel.apkUploadProgress.collectAsState()
+    val serverReporterLicenses by viewModel.serverReporterLicenses.collectAsState()
     val currentUserProfile by viewModel.currentUserProfile.collectAsState()
     val currentUser by viewModel.currentUser.collectAsState()
 
@@ -86,9 +85,10 @@ fun AdminReportsScreen(
     // Admin vs Reporter role check - ONLY verified echo.cloud76@gmail.com is Admin
     val isAdmin = activeAuthUser.isEmailVerified &&
         activeAuthUser.email.equals("echo.cloud76@gmail.com", ignoreCase = true)
-    val isDeactivated = currentUserProfile != null && !currentUserProfile!!.isActive && !isAdmin
-    val isExpired = currentUserProfile != null && currentUserProfile!!.isLicenseExpired && !isAdmin
-    val isUnauthorizedReader = currentUserProfile != null && currentUserProfile!!.isReader && !isAdmin
+    val verifiedProfile = currentUserProfile?.takeIf { it.id == activeAuthUser.uid }
+    val isDeactivated = verifiedProfile != null && !verifiedProfile.isActive && !isAdmin
+    val isExpired = verifiedProfile != null && verifiedProfile.isLicenseExpired && !isAdmin
+    val isUnauthorizedReader = verifiedProfile != null && verifiedProfile.isReader && !isAdmin
 
     var selectedAdminTab by remember { mutableIntStateOf(0) } // 0: Reports, 1: Reporters, 2: Comments, 3: App Branding
     var showAddDialog by remember { mutableStateOf(false) }
@@ -267,7 +267,7 @@ fun AdminReportsScreen(
                 .padding(padding)
         ) {
             when {
-                currentUserProfile == null && !isAdmin -> {
+                verifiedProfile == null && !isAdmin -> {
                     // Verifying credentials...
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -482,6 +482,7 @@ fun AdminReportsScreen(
                                 onRenewLicense = { user ->
                                     renewingReporter = user
                                 },
+                                serverReporterLicenses = serverReporterLicenses,
                                 onDeleteReporter = { user ->
                                     viewModel.deleteReporter(
                                         user.id,
@@ -529,73 +530,6 @@ fun AdminReportsScreen(
                             5 -> AdminAppConfigTab(
                                 appConfig = appConfig,
                                 customFonts = customFonts,
-                                apkReleases = apkReleases,
-                                apkUploadProgress = apkUploadProgress,
-                                onUploadApkToDrive = { metadata, title, notes, mandatory, onSuccess, onError ->
-                                    viewModel.uploadStagedApkToDrive(
-                                        metadata = metadata,
-                                        releaseTitle = title,
-                                        releaseNotes = notes,
-                                        mandatory = mandatory,
-                                        onSuccess = { saved ->
-                                            snackbarMessage = "✅ Uploaded v${saved.versionName} (Build ${saved.versionCode}) to Google Drive!"
-                                            onSuccess(saved)
-                                        },
-                                        onError = { err ->
-                                            snackbarMessage = "❌ Drive APK upload failed: $err"
-                                            onError(err)
-                                        }
-                                    )
-                                },
-                                onRolloutApkRelease = { release, title, notes, mandatory, onSuccess, onError ->
-                                    viewModel.rolloutApkRelease(
-                                        release = release,
-                                        releaseTitle = title,
-                                        releaseNotes = notes,
-                                        mandatory = mandatory,
-                                        onSuccess = { live, cfg ->
-                                            snackbarMessage = "🚀 Rolled out v${live.versionName} (Build ${live.versionCode}) to all accounts!"
-                                            onSuccess(live, cfg)
-                                        },
-                                        onError = { err ->
-                                            snackbarMessage = "❌ Rollout failed: $err"
-                                            onError(err)
-                                        }
-                                    )
-                                },
-                                onRollbackApkRelease = { fallback, reason, onSuccess, onError ->
-                                    viewModel.rollbackApkRelease(
-                                        fallbackRelease = fallback,
-                                        reason = reason,
-                                        onSuccess = { cfg ->
-                                            snackbarMessage = if (fallback != null) {
-                                                "↩️ Rolled back to v${fallback.versionName} (Build ${fallback.versionCode})!"
-                                            } else {
-                                                "🛑 Active update rollout halted across all accounts!"
-                                            }
-                                            onSuccess(cfg)
-                                        },
-                                        onError = { err ->
-                                            snackbarMessage = "❌ Rollback failed: $err"
-                                            onError(err)
-                                        }
-                                    )
-                                },
-                                onDeleteApkRelease = { release, onSuccess, onError ->
-                                    viewModel.deleteApkRelease(
-                                        release = release,
-                                        deleteFromDrive = true,
-                                        onSuccess = {
-                                            snackbarMessage = "🗑️ Deleted APK release v${release.versionName}"
-                                            onSuccess()
-                                        },
-                                        onError = { err ->
-                                            snackbarMessage = "❌ Delete failed: $err"
-                                            onError(err)
-                                        }
-                                    )
-                                },
-                                onClearApkUploadProgress = { viewModel.clearApkUploadProgress() },
                                 onUploadImage = { uri, onUploaded, onError ->
                                     viewModel.uploadImage(
                                         context,
@@ -652,9 +586,6 @@ fun AdminReportsScreen(
                                                 } catch (_: Exception) {}
                                                 snackbarMessage = "⛔ App Suspended: Killswitch broadcasted to all mobile devices!"
                                                 android.widget.Toast.makeText(context, "⛔ App Suspended: Killswitch broadcasted to all mobile devices!", android.widget.Toast.LENGTH_LONG).show()
-                                            } else if (updatedConfig.updateBroadcastActive) {
-                                                snackbarMessage = "🚀 Update v${updatedConfig.latestVersion} broadcasted to all users!"
-                                                android.widget.Toast.makeText(context, "🚀 Update v${updatedConfig.latestVersion} broadcasted to all users!", android.widget.Toast.LENGTH_LONG).show()
                                             } else {
                                                 snackbarMessage = "✅ Settings synced to Firebase!"
                                                 android.widget.Toast.makeText(context, "✅ Settings saved & synced!", android.widget.Toast.LENGTH_SHORT).show()
@@ -662,7 +593,7 @@ fun AdminReportsScreen(
                                         },
                                         onError = {
                                             snackbarMessage = "❌ Sync Failed: $it"
-                                            android.widget.Toast.makeText(context, "❌ Broadcast failed: $it", android.widget.Toast.LENGTH_LONG).show()
+                                            android.widget.Toast.makeText(context, "❌ Save failed: $it", android.widget.Toast.LENGTH_LONG).show()
                                         }
                                     )
                                 }
@@ -1909,6 +1840,7 @@ fun AdminReportItemCard(
 @Composable
 fun AdminReportersManagementTab(
     reporters: List<UserProfile>,
+    serverReporterLicenses: Map<String, com.example.model.ReporterLicense> = emptyMap(),
     onRefresh: () -> Unit = {},
     onInviteClick: () -> Unit,
     onShareInvite: (UserProfile) -> Unit,
@@ -2286,6 +2218,31 @@ fun AdminReportersManagementTab(
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = if (reporter.isLicenseExpired) Color.Red else MaterialTheme.colorScheme.onSurfaceVariant
                                             )
+                                            val serverLic = serverReporterLicenses[reporter.email.trim().lowercase()]
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Icon(
+                                                    imageVector = if (serverLic != null && serverLic.isEffectivelyActive()) Icons.Default.VerifiedUser else Icons.Default.GppMaybe,
+                                                    contentDescription = null,
+                                                    tint = if (serverLic != null && serverLic.isEffectivelyActive()) SuccessGreen else AccentAmber,
+                                                    modifier = Modifier.size(13.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Text(
+                                                    text = when {
+                                                        serverLic != null && serverLic.isEffectivelyActive() ->
+                                                            "Server Registry: VERIFIED (${serverLic.status} • ${serverLic.licenseDays}d)"
+                                                        serverLic != null ->
+                                                            "Server Registry: ${serverLic.status} (Anti-Tamper Locked)"
+                                                        else ->
+                                                            "Server Registry: Tap Manage License to register"
+                                                    },
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = if (serverLic != null && serverLic.isEffectivelyActive()) SuccessGreen else AccentAmber
+                                                )
+                                            }
                                         }
 
                                         Spacer(modifier = Modifier.width(8.dp))
@@ -2487,36 +2444,6 @@ private fun StatusChip(reporter: UserProfile) {
 fun AdminAppConfigTab(
     appConfig: AppConfig,
     customFonts: List<com.example.model.CustomFontItem> = emptyList(),
-    apkReleases: List<com.example.model.ApkRelease> = emptyList(),
-    apkUploadProgress: com.example.ui.viewmodel.ApkUploadProgressState = com.example.ui.viewmodel.ApkUploadProgressState.Idle,
-    onUploadApkToDrive: ((
-        com.example.util.ExtractedApkMetadata,
-        String,
-        String,
-        Boolean,
-        (com.example.model.ApkRelease) -> Unit,
-        (String) -> Unit
-    ) -> Unit)? = null,
-    onRolloutApkRelease: ((
-        com.example.model.ApkRelease,
-        String,
-        String,
-        Boolean,
-        (com.example.model.ApkRelease, AppConfig) -> Unit,
-        (String) -> Unit
-    ) -> Unit)? = null,
-    onRollbackApkRelease: ((
-        com.example.model.ApkRelease?,
-        String,
-        (AppConfig) -> Unit,
-        (String) -> Unit
-    ) -> Unit)? = null,
-    onDeleteApkRelease: ((
-        com.example.model.ApkRelease,
-        () -> Unit,
-        (String) -> Unit
-    ) -> Unit)? = null,
-    onClearApkUploadProgress: () -> Unit = {},
     onUploadImage: ((Uri, (String) -> Unit, (String) -> Unit) -> Unit)? = null,
     onUploadCustomFont: ((Uri, String, (com.example.model.CustomFontItem) -> Unit, (String) -> Unit) -> Unit)? = null,
     onDeleteCustomFont: ((com.example.model.CustomFontItem, () -> Unit, (String) -> Unit) -> Unit)? = null,
@@ -2534,12 +2461,6 @@ fun AdminAppConfigTab(
     var customLogoUrl by remember(appConfig.customLogoUrl) { mutableStateOf(appConfig.customLogoUrl) }
     var defaultFontFamily by remember(appConfig.defaultFontFamily) { mutableStateOf(appConfig.defaultFontFamily) }
     var scrollingMarqueeText by remember(appConfig.scrollingMarqueeText) { mutableStateOf(appConfig.scrollingMarqueeText) }
-    var latestVersion by remember(appConfig.latestVersion) { mutableStateOf(appConfig.latestVersion) }
-    var updateTitle by remember(appConfig.updateTitle) { mutableStateOf(appConfig.updateTitle) }
-    var updateNotes by remember(appConfig.updateNotes) { mutableStateOf(appConfig.updateNotes) }
-    var updateApkUrl by remember(appConfig.updateApkUrl) { mutableStateOf(appConfig.updateApkUrl) }
-    var isUpdateForce by remember(appConfig.isUpdateForce) { mutableStateOf(appConfig.isUpdateForce) }
-    var updateBroadcastActive by remember(appConfig.updateBroadcastActive) { mutableStateOf(appConfig.updateBroadcastActive) }
     var isAppSuspended by remember(appConfig.isAppSuspended) { mutableStateOf(appConfig.isAppSuspended) }
     var suspensionMessage by remember(appConfig.suspensionMessage) { mutableStateOf(appConfig.suspensionMessage) }
     var termsAndConditionsNote by remember(appConfig.termsAndConditionsNote) { mutableStateOf(appConfig.termsAndConditionsNote) }
@@ -2612,12 +2533,6 @@ fun AdminAppConfigTab(
         customLogoUrl = appConfig.customLogoUrl
         defaultFontFamily = appConfig.defaultFontFamily
         scrollingMarqueeText = appConfig.scrollingMarqueeText
-        latestVersion = appConfig.latestVersion
-        updateTitle = appConfig.updateTitle
-        updateNotes = appConfig.updateNotes
-        updateApkUrl = appConfig.updateApkUrl
-        isUpdateForce = appConfig.isUpdateForce
-        updateBroadcastActive = appConfig.updateBroadcastActive
         isAppSuspended = appConfig.isAppSuspended
         suspensionMessage = appConfig.suspensionMessage
         termsAndConditionsNote = appConfig.termsAndConditionsNote
@@ -2631,9 +2546,6 @@ fun AdminAppConfigTab(
 
     fun buildUpdatedConfig(
         overrideSuspended: Boolean = isAppSuspended,
-        overrideForce: Boolean = isUpdateForce,
-        overrideBroadcast: Boolean = updateBroadcastActive,
-        overrideApkUrl: String = updateApkUrl,
         overrideDefaultFont: String = defaultFontFamily
     ): AppConfig {
         return appConfig.copy(
@@ -2648,12 +2560,9 @@ fun AdminAppConfigTab(
             customLogoUrl = customLogoUrl,
             defaultFontFamily = overrideDefaultFont,
             scrollingMarqueeText = scrollingMarqueeText,
-            latestVersion = latestVersion,
-            updateTitle = updateTitle,
-            updateNotes = updateNotes,
-            updateApkUrl = overrideApkUrl,
-            isUpdateForce = overrideForce,
-            updateBroadcastActive = overrideBroadcast,
+            isUpdateForce = false,
+            updateBroadcastActive = false,
+            activeDriveFileId = "",
             isAppSuspended = overrideSuspended,
             suspensionMessage = suspensionMessage,
             termsAndConditionsNote = termsAndConditionsNote.ifBlank { AppConfig.DEFAULT_TERMS_AND_CONDITIONS }
@@ -3266,28 +3175,6 @@ fun AdminAppConfigTab(
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        // 🚀 Google Drive APK Release Manager (Direct Upload, Auto Version/Build Detection, Rollout & Instant Rollback)
-        ApkReleaseManagerCard(
-            appConfig = appConfig,
-            apkReleases = apkReleases,
-            uploadProgress = apkUploadProgress,
-            onUploadApkToDrive = { metadata, title, notes, mandatory, onSuccess, onError ->
-                onUploadApkToDrive?.invoke(metadata, title, notes, mandatory, onSuccess, onError)
-            },
-            onRolloutRelease = { release, title, notes, mandatory, onSuccess, onError ->
-                onRolloutApkRelease?.invoke(release, title, notes, mandatory, onSuccess, onError)
-            },
-            onRollbackRelease = { fallback, reason, onSuccess, onError ->
-                onRollbackApkRelease?.invoke(fallback, reason, onSuccess, onError)
-            },
-            onDeleteRelease = { release, onSuccess, onError ->
-                onDeleteApkRelease?.invoke(release, onSuccess, onError)
-            },
-            onClearUploadProgress = onClearApkUploadProgress
-        )
-
-        Spacer(modifier = Modifier.height(10.dp))
-
         // ⛔ App Operational Status & Maintenance Toggle
         Card(
             shape = RoundedCornerShape(18.dp),
@@ -3328,16 +3215,8 @@ fun AdminAppConfigTab(
                         checked = isAppSuspended,
                         onCheckedChange = { newValue ->
                             isAppSuspended = newValue
-                            if (newValue) {
-                                isUpdateForce = false
-                                updateBroadcastActive = false
-                            }
                             onSaveConfig(
-                                buildUpdatedConfig(
-                                    overrideSuspended = newValue,
-                                    overrideForce = if (newValue) false else isUpdateForce,
-                                    overrideBroadcast = if (newValue) false else updateBroadcastActive
-                                )
+                                buildUpdatedConfig(overrideSuspended = newValue)
                             )
                         },
                         colors = SwitchDefaults.colors(checkedThumbColor = Color.Red, checkedTrackColor = Color.Red.copy(alpha = 0.3f))
@@ -3361,16 +3240,8 @@ fun AdminAppConfigTab(
                 ) {
                     Button(
                         onClick = {
-                            if (isAppSuspended) {
-                                isUpdateForce = false
-                                updateBroadcastActive = false
-                            }
                             onSaveConfig(
-                                buildUpdatedConfig(
-                                    overrideSuspended = isAppSuspended,
-                                    overrideForce = if (isAppSuspended) false else isUpdateForce,
-                                    overrideBroadcast = if (isAppSuspended) false else updateBroadcastActive
-                                )
+                                buildUpdatedConfig(overrideSuspended = isAppSuspended)
                             )
                         },
                         colors = ButtonDefaults.buttonColors(

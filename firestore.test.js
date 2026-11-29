@@ -219,8 +219,24 @@ test("Users PII isolation, self-registration, privilege escalation guard, and in
   await assertFails(bobDb.collection("users").doc(ALICE_UID).get());
   await assertFails(bobDb.collection("users").get());
 
-  // SuperAdmin can invite reporter and list all users
+  // SuperAdmin can register server-side license + invite reporter and list all users
   const inviteId = "invite_reporter_at_test_com";
+  const licenseId = "lic_reporter_at_test_com";
+  await assertSucceeds(
+    adminDb.collection("reporter_licenses").doc(licenseId).set({
+      email: REPORTER_EMAIL,
+      userId: "",
+      displayName: "Rep One",
+      role: "REPORTER",
+      licenseDays: 30,
+      expiresAtMillis: 0,
+      status: "GRANTED",
+      isActive: true,
+      grantedBy: ADMIN_EMAIL,
+      grantedAt: tsNow(),
+      updatedAt: tsNow(),
+    })
+  );
   await assertSucceeds(
     adminDb.collection("users").doc(inviteId).set({
       email: REPORTER_EMAIL,
@@ -556,8 +572,24 @@ test("New user signing up immediately sees all pre-published old feed articles a
   const multiDotUid = "rep_multidot_uid";
   const multiDotEmail = "john.doe.jr@sub.test.com";
   const multiDotInviteId = "invite_john_doe_jr_at_sub_test_com";
+  const multiDotLicenseId = "lic_john_doe_jr_at_sub_test_com";
   const multiDotDb = verifiedContext(multiDotUid, multiDotEmail).firestore();
 
+  await assertSucceeds(
+    adminDb.collection("reporter_licenses").doc(multiDotLicenseId).set({
+      email: multiDotEmail,
+      userId: "",
+      displayName: "John Doe Jr",
+      role: "REPORTER",
+      licenseDays: 30,
+      expiresAtMillis: 0,
+      status: "GRANTED",
+      isActive: true,
+      grantedBy: ADMIN_EMAIL,
+      grantedAt: tsNow(),
+      updatedAt: tsNow(),
+    })
+  );
   await assertSucceeds(
     adminDb.collection("users").doc(multiDotInviteId).set({
       email: multiDotEmail,
@@ -650,143 +682,32 @@ test("Custom brand fonts: SuperAdmin can upload/delete, signed-in readers can re
   await assertSucceeds(adminDb.collection("custom_fonts").doc(fontDocId).delete());
 });
 
-// --- 9. GOOGLE DRIVE APK RELEASES, ROLLOUT & ROLLBACK ---
+// --- 9. RETIRED APK UPLOAD COLLECTION (DENY BY DEFAULT) ---
 
-test("APK Releases: strictly SuperAdmin-only, validates schema/status, and supports rollout & rollback on app_config", async () => {
+test("Retired apk_releases collection: completely denied for all roles including SuperAdmin", async () => {
   const adminDb = adminContext().firestore();
   const aliceDb = verifiedContext(ALICE_UID, ALICE_EMAIL).firestore();
   const reporterDb = verifiedContext(REPORTER_UID, REPORTER_EMAIL).firestore();
   const unauthDb = testEnv.unauthenticatedContext().firestore();
 
-  const relId1 = "rel_v3_2_15_b18";
-  const validStagedRelease = {
-    versionName: "3.2.15",
-    versionCode: 18,
-    packageName: "com.aistudio.cityvoice.vnmzqa",
-    fileName: "CityVoice_v3.2.15.apk",
+  const payload = {
+    versionName: "3.2.18",
+    versionCode: 36,
+    fileName: "CityVoice_v3.2.18.apk",
     fileSizeBytes: 18452000,
-    sha256Checksum: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    driveFileId: "1AbCdEfGhIjKlMnOpQrStUvWxYz",
-    downloadUrl: "https://drive.usercontent.google.com/download?id=1AbCdEfGhIjKlMnOpQrStUvWxYz&export=download&confirm=t",
-    releaseTitle: "CityVoice v3.2.15 Update",
-    releaseNotes: "Google Drive release manager + seamless install",
+    downloadUrl: "https://github.com/cityvoice-org/CityVoice/releases/download/v3.2.18/CityVoice_v3.2.18.apk",
     status: "STAGED",
     mandatory: false,
     uploadedBy: ADMIN_EMAIL,
     uploadedAtMillis: Date.now(),
-    rolledOutAtMillis: 0,
-    rolledBackAtMillis: 0,
-    rollbackReason: "",
     updatedAt: tsNow(),
   };
 
-  // Unauthenticated, reader, and reporter cannot read or write apk_releases
   await assertFails(unauthDb.collection("apk_releases").get());
   await assertFails(aliceDb.collection("apk_releases").get());
-  await assertFails(aliceDb.collection("apk_releases").doc(relId1).set(validStagedRelease));
   await assertFails(reporterDb.collection("apk_releases").get());
-  await assertFails(reporterDb.collection("apk_releases").doc(relId1).set(validStagedRelease));
-
-  // Invalid payloads rejected even for SuperAdmin (bad status, versionCode <= 0, unknown field)
-  await assertFails(
-    adminDb.collection("apk_releases").doc("rel_bad_status").set({
-      ...validStagedRelease,
-      status: "HACKED_STATE",
-    })
-  );
-  await assertFails(
-    adminDb.collection("apk_releases").doc("rel_bad_code").set({
-      ...validStagedRelease,
-      versionCode: 0,
-    })
-  );
-  await assertFails(
-    adminDb.collection("apk_releases").doc("rel_extra_field").set({
-      ...validStagedRelease,
-      unexpectedSecret: "nope",
-    })
-  );
-
-  // SuperAdmin creates STAGED release and reads release list
-  await assertSucceeds(adminDb.collection("apk_releases").doc(relId1).set(validStagedRelease));
-  const relSnap = await assertSucceeds(adminDb.collection("apk_releases").get());
-  if (!relSnap.docs.some((d) => d.id === relId1)) {
-    throw new Error("Expected SuperAdmin to list staged APK release");
-  }
-  await assertFails(aliceDb.collection("apk_releases").doc(relId1).get());
-
-  // SuperAdmin rolls out release to all accounts (marks release ACTIVE & updates app_config/general)
-  await assertSucceeds(
-    adminDb.collection("apk_releases").doc(relId1).set({
-      ...validStagedRelease,
-      status: "ACTIVE",
-      rolledOutAtMillis: Date.now(),
-      updatedAt: tsNow(),
-    })
-  );
-  await assertSucceeds(
-    adminDb.collection("app_config").doc("general").set({
-      appName: "CityVoice",
-      latestVersion: "3.2.15",
-      latestVersionCode: 18,
-      updateTitle: "CityVoice v3.2.15 Update",
-      updateNotes: "Google Drive release manager + seamless install",
-      updateApkUrl: validStagedRelease.downloadUrl,
-      isUpdateForce: false,
-      updateBroadcastActive: true,
-      activeReleaseId: relId1,
-      activeDriveFileId: validStagedRelease.driveFileId,
-      activeApkFileName: validStagedRelease.fileName,
-      activeApkSizeBytes: validStagedRelease.fileSizeBytes,
-      activeApkSha256: validStagedRelease.sha256Checksum,
-      previousReleaseId: "",
-      rollbackNotice: "",
-      isAppSuspended: false,
-      termsAndConditionsNote: "Updated CityVoice Terms",
-      updatedAtMillis: Date.now(),
-      updatedAt: tsNow(),
-    })
-  );
-
-  // Signed-in reader can read app_config/general to detect new build code
-  const cfgDoc = await assertSucceeds(aliceDb.collection("app_config").doc("general").get());
-  if (cfgDoc.data().latestVersionCode !== 18 || cfgDoc.data().activeReleaseId !== relId1) {
-    throw new Error("Expected reader to see rolled-out latestVersionCode and activeReleaseId");
-  }
-
-  // SuperAdmin rolls back faulty release and halts broadcast
-  await assertSucceeds(
-    adminDb.collection("apk_releases").doc(relId1).set({
-      ...validStagedRelease,
-      status: "ROLLED_BACK",
-      rolledBackAtMillis: Date.now(),
-      rollbackReason: "Crash on older Android 11 device",
-      updatedAt: tsNow(),
-    })
-  );
-  await assertSucceeds(
-    adminDb.collection("app_config").doc("general").set({
-      appName: "CityVoice",
-      latestVersion: "3.2.14",
-      latestVersionCode: 17,
-      updateBroadcastActive: false,
-      activeReleaseId: "",
-      activeDriveFileId: "",
-      activeApkFileName: "",
-      activeApkSizeBytes: 0,
-      activeApkSha256: "",
-      previousReleaseId: "",
-      rollbackNotice: "Crash on older Android 11 device",
-      isAppSuspended: false,
-      termsAndConditionsNote: "Updated CityVoice Terms",
-      updatedAtMillis: Date.now(),
-      updatedAt: tsNow(),
-    })
-  );
-
-  // Reader cannot delete release; SuperAdmin can delete release
-  await assertFails(aliceDb.collection("apk_releases").doc(relId1).delete());
-  await assertSucceeds(adminDb.collection("apk_releases").doc(relId1).delete());
+  await assertFails(adminDb.collection("apk_releases").get());
+  await assertFails(adminDb.collection("apk_releases").doc("rel_retired_1").set(payload));
 });
 
 // --- 10. SECURITY HARDENING: EXPIRED LICENSE, CROSS-REPORTER ISOLATION, STRICT HTTPS/YOUTUBE, BOUNDED WATCH, IMMUTABLE AUDIT LOGS ---
@@ -933,27 +854,13 @@ test("Security hardening: expired license denied, cross-reporter edit/delete den
   );
   await assertSucceeds(adminDb.collection("news_articles").doc("art_rep_a").delete());
 
-  // 6. Cleartext http:// URLs are rejected in app_config and apk_releases
+  // 6. Cleartext http:// URLs are rejected in app_config
   await assertFails(
     adminDb.collection("app_config").doc("general").set({
       appName: "CityVoice",
       updateApkUrl: "http://insecure.example.com/app.apk",
       isAppSuspended: false,
       termsAndConditionsNote: "Terms",
-      updatedAt: tsNow(),
-    })
-  );
-  await assertFails(
-    adminDb.collection("apk_releases").doc("rel_http_bad").set({
-      versionName: "3.2.17",
-      versionCode: 35,
-      fileName: "CityVoice.apk",
-      fileSizeBytes: 1024,
-      downloadUrl: "http://insecure.example.com/app.apk",
-      status: "STAGED",
-      mandatory: false,
-      uploadedBy: ADMIN_EMAIL,
-      uploadedAtMillis: Date.now(),
       updatedAt: tsNow(),
     })
   );
@@ -989,6 +896,367 @@ test("Security hardening: expired license denied, cross-reporter edit/delete den
   );
   await assertFails(adminDb.collection("security_audit_logs").doc("audit_1").delete());
 });
+
+// --- 11. SERVER-SIDE REPORTER LICENSE ANTI-TAMPER REGISTRY & GITHUB RELEASES APP CONFIG ---
+
+test("Server-side reporter_licenses prevents clock spoofing, self-extension, and stale-profile bypass; GitHub Releases config validated", async () => {
+  const adminDb = adminContext().firestore();
+  const aliceDb = verifiedContext(ALICE_UID, ALICE_EMAIL).firestore();
+  const repDb = verifiedContext(REPORTER_UID, REPORTER_EMAIL).firestore();
+  const repInviteId = "invite_reporter_at_test_com";
+  const repLicenseId = "lic_reporter_at_test_com";
+
+  // 1. Reporter/Reader CANNOT create, modify, list, or delete reporter_licenses
+  await assertFails(
+    repDb.collection("reporter_licenses").doc(repLicenseId).set({
+      email: REPORTER_EMAIL,
+      userId: REPORTER_UID,
+      displayName: "Self Granted",
+      role: "REPORTER",
+      licenseDays: 3650,
+      expiresAtMillis: Date.now() + 3650 * 86400000,
+      status: "ACTIVE",
+      isActive: true,
+      grantedBy: REPORTER_EMAIL,
+      grantedAt: tsNow(),
+      updatedAt: tsNow(),
+    })
+  );
+  await assertFails(repDb.collection("reporter_licenses").get());
+  await assertFails(aliceDb.collection("reporter_licenses").get());
+
+  // 2. SuperAdmin grants a 15-day license in server-side registry + invite doc
+  await assertSucceeds(
+    adminDb.collection("reporter_licenses").doc(repLicenseId).set({
+      email: REPORTER_EMAIL,
+      userId: "",
+      displayName: "Verified Rep",
+      role: "REPORTER",
+      licenseDays: 15,
+      expiresAtMillis: 0,
+      status: "GRANTED",
+      isActive: true,
+      grantedBy: ADMIN_EMAIL,
+      grantedAt: tsNow(),
+      updatedAt: tsNow(),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("users").doc(repInviteId).set({
+      email: REPORTER_EMAIL,
+      displayName: "Verified Rep",
+      role: "REPORTER",
+      isActive: true,
+      status: "INVITED",
+      invitedBy: ADMIN_EMAIL,
+      licenseDays: 15,
+      licenseExpiresAtMillis: 0,
+      inviteToken: "inv_sec_15",
+      createdAt: tsNow(),
+      updatedAt: tsNow(),
+    })
+  );
+
+  // Reporter can read OWN server license doc, but Alice cannot read Reporter's license doc
+  await assertSucceeds(repDb.collection("reporter_licenses").doc(repLicenseId).get());
+  await assertFails(aliceDb.collection("reporter_licenses").doc(repLicenseId).get());
+
+  // 3. Anti-clock-manipulation: Reporter tries to activate 15-day invite with 5-year spoofed expiry -> REJECTED!
+  await assertFails(
+    repDb.collection("users").doc(REPORTER_UID).set({
+      email: REPORTER_EMAIL,
+      displayName: "Verified Rep",
+      role: "REPORTER",
+      isActive: true,
+      status: "ACTIVE",
+      licenseDays: 15,
+      licenseExpiresAtMillis: Date.now() + 1825 * 86400000,
+      createdAt: tsNow(),
+      updatedAt: tsNow(),
+    })
+  );
+
+  // Valid 15-day activation succeeds
+  await assertSucceeds(
+    repDb.collection("users").doc(REPORTER_UID).set({
+      email: REPORTER_EMAIL,
+      displayName: "Verified Rep",
+      role: "REPORTER",
+      isActive: true,
+      status: "ACTIVE",
+      licenseDays: 15,
+      licenseExpiresAtMillis: Date.now() + 15 * 86400000,
+      createdAt: tsNow(),
+      updatedAt: tsNow(),
+    })
+  );
+
+  // Active reporter with valid server license can publish
+  await assertSucceeds(
+    repDb.collection("news_articles").doc("art_lic_ok").set({
+      title: "Verified License Report",
+      content: "Published under active server-registered license.",
+      category: "Local",
+      language: "English",
+      newsType: "FEED",
+      authorName: "Verified Rep",
+      authorId: REPORTER_UID,
+      createdAt: tsNow(),
+      updatedAt: tsNow(),
+    })
+  );
+
+  // 4. Server-side revocation overrides even if users/{uid} was left untouched/active!
+  await assertSucceeds(
+    adminDb.collection("reporter_licenses").doc(repLicenseId).set({
+      email: REPORTER_EMAIL,
+      userId: REPORTER_UID,
+      displayName: "Verified Rep",
+      role: "REPORTER",
+      licenseDays: 15,
+      expiresAtMillis: Date.now() + 15 * 86400000,
+      status: "REVOKED",
+      isActive: false,
+      grantedBy: ADMIN_EMAIL,
+      grantedAt: tsNow(),
+      updatedAt: tsNow(),
+    })
+  );
+  await assertFails(
+    repDb.collection("news_articles").doc("art_lic_revoked").set({
+      title: "Revoked License Attempt",
+      content: "Must be rejected by server-side reporter_licenses check.",
+      category: "Local",
+      language: "English",
+      newsType: "FEED",
+      authorName: "Verified Rep",
+      authorId: REPORTER_UID,
+      createdAt: tsNow(),
+      updatedAt: tsNow(),
+    })
+  );
+
+  // Reporter cannot re-enable own server license
+  await assertFails(
+    repDb.collection("reporter_licenses").doc(repLicenseId).update({
+      isActive: true,
+      status: "ACTIVE",
+      updatedAt: tsNow(),
+    })
+  );
+
+  // 5. GitHub Releases fields in app_config/general validate strictly
+  await assertSucceeds(
+    adminDb.collection("app_config").doc("general").set({
+      appName: "CityVoice",
+      githubRepoOwner: "cityvoice-org",
+      githubRepoName: "CityVoice-Android",
+      githubReleasesEnabled: true,
+      githubAutoCheckEnabled: true,
+      githubIncludePrereleases: false,
+      updateSource: "GITHUB",
+      latestVersion: "3.2.17",
+      latestVersionCode: 35,
+      updateApkUrl: "https://github.com/cityvoice-org/CityVoice-Android/releases/download/v3.2.17/CityVoice_v3.2.17_b35.apk",
+      updateBroadcastActive: true,
+      isUpdateForce: false,
+      isAppSuspended: false,
+      termsAndConditionsNote: "CityVoice Terms",
+      updatedAtMillis: Date.now(),
+      updatedAt: tsNow(),
+    })
+  );
+
+  // Path traversal or invalid updateSource rejected even for SuperAdmin
+  await assertFails(
+    adminDb.collection("app_config").doc("general").set({
+      appName: "CityVoice",
+      githubRepoOwner: "../evil/path",
+      githubRepoName: "CityVoice",
+      githubReleasesEnabled: true,
+      updateSource: "GITHUB",
+      isAppSuspended: false,
+      termsAndConditionsNote: "CityVoice Terms",
+      updatedAt: tsNow(),
+    })
+  );
+  await assertFails(
+    adminDb.collection("app_config").doc("general").set({
+      appName: "CityVoice",
+      updateSource: "UNTRUSTED_SOURCE",
+      isAppSuspended: false,
+      termsAndConditionsNote: "CityVoice Terms",
+      updatedAt: tsNow(),
+    })
+  );
+
+  // Signed-in reader can read GitHub Releases config to poll for updates
+  const cfgSnap = await assertSucceeds(aliceDb.collection("app_config").doc("general").get());
+  if (cfgSnap.data().githubRepoOwner !== "cityvoice-org" || cfgSnap.data().githubReleasesEnabled !== true) {
+    throw new Error("Expected signed-in reader to read GitHub Releases config");
+  }
+});
+
+// --- 12. ROLE-BASED LOGIN REGRESSION SUITE (NULL-SAFE GETS, LEGACY INVITES, READER->REPORTER UPGRADE, DIRECT SERVER LICENSE) ---
+
+test("Role-based login: null-safe self invite/license lookup, legacy invite activation, reader-to-reporter upgrade, direct license activation, and revoked-license lockout", async () => {
+  const adminDb = adminContext().firestore();
+  const aliceDb = verifiedContext(ALICE_UID, ALICE_EMAIL).firestore();
+  const bobDb = verifiedContext(BOB_UID, BOB_EMAIL).firestore();
+
+  // 1. Reading OWN non-existent invite_<self> and lic_<self> succeeds cleanly (exists === false)
+  const aliceInvSnap = await assertSucceeds(aliceDb.collection("users").doc("invite_alice_at_test_com").get());
+  if (aliceInvSnap.exists) throw new Error("Expected non-existent self invite to have exists === false");
+  const aliceLicSnap = await assertSucceeds(aliceDb.collection("reporter_licenses").doc("lic_alice_at_test_com").get());
+  if (aliceLicSnap.exists) throw new Error("Expected non-existent self license to have exists === false");
+
+  // Reading ANOTHER user's invite or license (even if non-existent) is strictly DENIED
+  await assertFails(bobDb.collection("users").doc("invite_alice_at_test_com").get());
+  await assertFails(bobDb.collection("reporter_licenses").doc("lic_alice_at_test_com").get());
+
+  // 2. Legacy invited reporter (only users/invite_<slug>, no reporter_licenses doc yet) activates cleanly
+  const legacyUid = "legacy_rep_001";
+  const legacyEmail = "legacy.rep@test.com";
+  const legacyInviteId = "invite_legacy_rep_at_test_com";
+  const legacyDb = verifiedContext(legacyUid, legacyEmail).firestore();
+
+  await assertSucceeds(
+    adminDb.collection("users").doc(legacyInviteId).set({
+      email: legacyEmail,
+      displayName: "Legacy Reporter",
+      role: "REPORTER",
+      isActive: true,
+      status: "INVITED",
+      invitedBy: ADMIN_EMAIL,
+      licenseDays: 30,
+      licenseExpiresAtMillis: 0,
+      inviteToken: "inv_legacy",
+      createdAt: tsNow(),
+      updatedAt: tsNow(),
+    })
+  );
+  await assertSucceeds(
+    legacyDb.collection("users").doc(legacyUid).set({
+      email: legacyEmail,
+      displayName: "Legacy Reporter",
+      role: "REPORTER",
+      isActive: true,
+      status: "ACTIVE",
+      licenseDays: 30,
+      licenseExpiresAtMillis: Date.now() + 30 * 86400000,
+      createdAt: tsNow(),
+      updatedAt: tsNow(),
+    })
+  );
+  await assertSucceeds(legacyDb.collection("users").doc(legacyInviteId).delete());
+
+  // 3. Existing READER upgraded to REPORTER via invite + server license using exact 6 keys
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      email: ALICE_EMAIL,
+      displayName: "Alice Reader",
+      role: "READER",
+      isActive: true,
+      status: "ACTIVE",
+      licenseDays: 0,
+      licenseExpiresAtMillis: 0,
+      createdAt: tsNow(),
+      updatedAt: tsNow(),
+    })
+  );
+
+  // SuperAdmin registers active server license for Alice (even without invite doc)
+  const aliceExpiry = Date.now() + 45 * 86400000;
+  await assertSucceeds(
+    adminDb.collection("reporter_licenses").doc("lic_alice_at_test_com").set({
+      email: ALICE_EMAIL,
+      userId: ALICE_UID,
+      displayName: "Alice Reporter",
+      role: "REPORTER",
+      licenseDays: 45,
+      expiresAtMillis: aliceExpiry,
+      status: "ACTIVE",
+      isActive: true,
+      grantedBy: ADMIN_EMAIL,
+      grantedAt: tsNow(),
+      updatedAt: tsNow(),
+    })
+  );
+
+  // Alice cannot spoof longer expiry than granted
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      role: "REPORTER",
+      licenseDays: 45,
+      licenseExpiresAtMillis: Date.now() + 365 * 86400000,
+      isActive: true,
+      status: "ACTIVE",
+      updatedAt: tsNow(),
+    })
+  );
+
+  // Alice upgrades cleanly using authoritative server license values
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      role: "REPORTER",
+      licenseDays: 45,
+      licenseExpiresAtMillis: aliceExpiry,
+      isActive: true,
+      status: "ACTIVE",
+      updatedAt: tsNow(),
+    })
+  );
+
+  // 4. Revoked server license blocks activation even if invite doc was still present
+  const revokedUid = "revoked_rep_002";
+  const revokedEmail = "revoked.rep@test.com";
+  const revokedDb = verifiedContext(revokedUid, revokedEmail).firestore();
+  await assertSucceeds(
+    adminDb.collection("users").doc("invite_revoked_rep_at_test_com").set({
+      email: revokedEmail,
+      displayName: "Revoked Rep",
+      role: "REPORTER",
+      isActive: true,
+      status: "INVITED",
+      invitedBy: ADMIN_EMAIL,
+      licenseDays: 30,
+      licenseExpiresAtMillis: 0,
+      inviteToken: "inv_revoked",
+      createdAt: tsNow(),
+      updatedAt: tsNow(),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("reporter_licenses").doc("lic_revoked_rep_at_test_com").set({
+      email: revokedEmail,
+      userId: "",
+      displayName: "Revoked Rep",
+      role: "REPORTER",
+      licenseDays: 30,
+      expiresAtMillis: 0,
+      status: "REVOKED",
+      isActive: false,
+      grantedBy: ADMIN_EMAIL,
+      grantedAt: tsNow(),
+      updatedAt: tsNow(),
+    })
+  );
+  await assertFails(
+    revokedDb.collection("users").doc(revokedUid).set({
+      email: revokedEmail,
+      displayName: "Revoked Rep",
+      role: "REPORTER",
+      isActive: true,
+      status: "ACTIVE",
+      licenseDays: 30,
+      licenseExpiresAtMillis: Date.now() + 30 * 86400000,
+      createdAt: tsNow(),
+      updatedAt: tsNow(),
+    })
+  );
+});
+
+
 
 
 

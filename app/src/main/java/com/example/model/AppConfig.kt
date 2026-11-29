@@ -78,15 +78,15 @@ data class AppConfig(
     val helpContactEmail: String = "echo.cloud76@gmail.com",
     val helpContactPhone: String = "+91 98450 12345",
     val helplineAddress: String = "City Media Complex, 4th Floor, Metro Center",
-    val appVersion: String = "v3.2.16",
+    val appVersion: String = "v3.2.19",
     val secretPin: String = "7676",
     val customLogoUrl: String = "",
     val defaultFontFamily: String = "Default",
     val scrollingMarqueeText: String = "Welcome to CityVoice • Real-time verified local news • Live Kannada, English, Telugu & Hindi reports",
-    val latestVersion: String = "3.2.16",
+    val latestVersion: String = "3.2.19",
     val latestVersionCode: Int = 0,
     val updateTitle: String = "🚀 CityVoice Latest Version Update",
-    val updateNotes: String = "• Added Google Drive APK Release Manager in Admin Brand Kit (direct upload, auto version/build-code extraction, staged rollout & 1-tap rollback)\n• Zero-interruption in-app APK download with SHA-256 verification and automatic installer handoff\n• Brand Kit Custom Fonts Studio (.ttf / .otf) & live newsroom updates",
+    val updateNotes: String = "• Integrated GitHub Releases auto-update with clickable update notifications and 1-tap APK installation\n• Server-side verified reporter license registry with anti-tamper protection\n• Brand Kit Custom Fonts Studio (.ttf / .otf) & live newsroom updates",
     val updateApkUrl: String = "",
     val activeReleaseId: String = "",
     val activeDriveFileId: String = "",
@@ -97,6 +97,12 @@ data class AppConfig(
     val rollbackNotice: String = "",
     val isUpdateForce: Boolean = false,
     val updateBroadcastActive: Boolean = false,
+    val githubRepoOwner: String = "",
+    val githubRepoName: String = "",
+    val githubReleasesEnabled: Boolean = false,
+    val githubAutoCheckEnabled: Boolean = true,
+    val githubIncludePrereleases: Boolean = false,
+    val updateSource: String = "GITHUB",
     val isAppSuspended: Boolean = false,
     val suspensionMessage: String = "App is temporarily undergoing scheduled maintenance. Please check back later.",
     val termsAndConditionsNote: String = DEFAULT_TERMS_AND_CONDITIONS,
@@ -105,10 +111,22 @@ data class AppConfig(
     val hasUploadedApkUrl: Boolean
         get() = isValidUploadedApkUrl(updateApkUrl)
 
+    val hasGitHubReleaseConfig: Boolean
+        get() = githubRepoOwner.trim().isNotBlank() && githubRepoName.trim().isNotBlank()
+
+    val githubRepoSlug: String
+        get() = if (hasGitHubReleaseConfig) "${githubRepoOwner.trim()}/${githubRepoName.trim()}" else ""
+
+    val isGitHubUpdateSource: Boolean
+        get() = updateSource.equals("GITHUB", ignoreCase = true) ||
+            activeReleaseId.startsWith("gh_", ignoreCase = true) ||
+            updateApkUrl.contains("github.com", ignoreCase = true) ||
+            updateApkUrl.contains("githubusercontent.com", ignoreCase = true)
+
     fun resolvedUpdateApkUrl(): String {
         val trimmed = updateApkUrl.trim()
         if (!isValidUploadedApkUrl(trimmed)) return ""
-        return com.example.util.DriveUrlConverter.convertToDirectDownload(trimmed)
+        return trimmed
     }
 
     fun isUpdateReadyForUser(currentVersionName: String, currentVersionCode: Int = 0): Boolean {

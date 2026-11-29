@@ -25,19 +25,12 @@ import kotlinx.coroutines.tasks.await
 import java.util.Calendar
 import java.util.Locale
 
-sealed class ApkUploadProgressState {
-    object Idle : ApkUploadProgressState()
-    data class Uploading(
-        val fraction: Float,
-        val uploadedBytes: Long,
-        val totalBytes: Long,
-        val fileName: String,
-        val versionName: String,
-        val versionCode: Int
-    ) : ApkUploadProgressState()
-    data class SavingRelease(val versionName: String, val versionCode: Int) : ApkUploadProgressState()
-    data class StagedSuccess(val release: com.example.model.ApkRelease) : ApkUploadProgressState()
-    data class Error(val message: String) : ApkUploadProgressState()
+sealed class GitHubReleaseCheckState {
+    object Idle : GitHubReleaseCheckState()
+    object Checking : GitHubReleaseCheckState()
+    data class UpdateAvailable(val release: com.example.util.GitHubReleaseInfo) : GitHubReleaseCheckState()
+    data class UpToDate(val release: com.example.util.GitHubReleaseInfo?) : GitHubReleaseCheckState()
+    data class Error(val message: String) : GitHubReleaseCheckState()
 }
 
 class NewsViewModel(application: Application) : AndroidViewModel(application) {
@@ -136,13 +129,24 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
     private val _customFonts = MutableStateFlow(repository.getCachedCustomFonts())
     val customFonts: StateFlow<List<com.example.model.CustomFontItem>> = _customFonts
 
-    private val _apkReleases = MutableStateFlow(repository.getCachedApkReleases())
-    val apkReleases: StateFlow<List<com.example.model.ApkRelease>> = _apkReleases
+    private val _githubLatestRelease = MutableStateFlow<com.example.util.GitHubReleaseInfo?>(null)
+    val githubLatestRelease: StateFlow<com.example.util.GitHubReleaseInfo?> = _githubLatestRelease
 
-    private val _apkUploadProgress = MutableStateFlow<ApkUploadProgressState>(ApkUploadProgressState.Idle)
-    val apkUploadProgress: StateFlow<ApkUploadProgressState> = _apkUploadProgress
+    private val _githubCheckState = MutableStateFlow<GitHubReleaseCheckState>(GitHubReleaseCheckState.Idle)
+    val githubCheckState: StateFlow<GitHubReleaseCheckState> = _githubCheckState
 
-    private val _currentUserProfile = MutableStateFlow<UserProfile?>(repository.getCachedUserProfile())
+    private val _effectiveUpdateConfig = MutableStateFlow(repository.getCachedAppConfig())
+    val effectiveUpdateConfig: StateFlow<AppConfig> = _effectiveUpdateConfig
+
+    private val _serverReporterLicenses = MutableStateFlow<Map<String, com.example.model.ReporterLicense>>(emptyMap())
+    val serverReporterLicenses: StateFlow<Map<String, com.example.model.ReporterLicense>> = _serverReporterLicenses
+
+    private var lastGitHubCheckAtMillis: Long = 0L
+    private val updateNotifPrefs by lazy {
+        getApplication<Application>().getSharedPreferences("cityvoice_update_notifications", Context.MODE_PRIVATE)
+    }
+
+    private val _currentUserProfile = MutableStateFlow<UserProfile?>(repository.getCachedUserProfileForSession())
     val currentUserProfile: StateFlow<UserProfile?> = _currentUserProfile
 
     private val _reportersList = MutableStateFlow<List<UserProfile>>(emptyList())
@@ -386,11 +390,9 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
         _watchTimeLogs.value = emptyList()
         _allUserStreaks.value = emptyList()
         _allComments.value = emptyList()
-        _apkReleases.value = emptyList()
-        _apkUploadProgress.value = ApkUploadProgressState.Idle
+        _serverReporterLicenses.value = emptyMap()
         pendingLocalArticles.clear()
         locallyPublishedIdsThisSession.clear()
-        com.example.util.GoogleDriveApkService.disconnect()
         com.example.util.DownloadHelper.resetDownloadState()
         _bookmarkedIds.value = repository.getLocalBookmarkedArticleIds("device_reader") - _deletedArticleIds.value
         _likedIds.value = repository.getLocalLikedArticleIds("device_reader") - _deletedArticleIds.value
@@ -404,9 +406,11 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
         reportersJob?.cancel()
         reportersJob = null
         // Account-switch isolation: wipe previous user's sensitive state before observing the new UID
-        if (lastObservedUid != null && lastObservedUid != user.uid) {
-            repository.clearSensitiveSessionCaches()
-            _currentUserProfile.value = null
+        if ((lastObservedUid != null && lastObservedUid != user.uid) || _currentUserProfile.value?.id != user.uid) {
+            if (lastObservedUid != null && lastObservedUid != user.uid) {
+                repository.clearSensitiveSessionCaches()
+            }
+            _currentUserProfile.value = repository.getCachedUserProfileForSession()
             _activeInAppNotification.value = null
             _inAppNotifications.value = emptyList()
             _unreadNotificationCount.value = 0
@@ -414,11 +418,9 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
             _watchTimeLogs.value = emptyList()
             _allUserStreaks.value = emptyList()
             _allComments.value = emptyList()
-            _apkReleases.value = emptyList()
-            _apkUploadProgress.value = ApkUploadProgressState.Idle
+            _serverReporterLicenses.value = emptyMap()
             pendingLocalArticles.clear()
             locallyPublishedIdsThisSession.clear()
-            com.example.util.GoogleDriveApkService.disconnect()
             com.example.util.DownloadHelper.resetDownloadState()
         }
         lastObservedUid = user.uid
@@ -518,6 +520,11 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
                         com.example.util.CustomFontManager.setGlobalFontName(config.defaultFontFamily)
                         prevSuspended = config.isAppSuspended
 
+                        recomputeEffectiveUpdateConfigAndNotify()
+                        if (hasConfiguredGitHubReleaseSource()) {
+                            checkForGitHubUpdates(force = false)
+                        }
+
                         if (wasSuspended != null && !wasSuspended && config.isAppSuspended) {
                             com.example.util.AppNotificationHelper.showSuspensionNotification(
                                 getApplication(),
@@ -546,9 +553,9 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
 
             if (repository.isUserAdmin(user.email)) {
                 launch {
-                    repository.observeApkReleases()
-                        .collect { releases ->
-                            _apkReleases.value = releases
+                    repository.observeReporterLicenses()
+                        .collect { licenses ->
+                            _serverReporterLicenses.value = licenses
                         }
                 }
             }
@@ -585,7 +592,17 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             refreshUserStreaks()
-            loadUserProfile(user)
+            // Sync authoritative role/invite/license first, then listen live for Admin role/license changes
+            launch {
+                val loaded = loadUserProfileAndAwait(user)
+                if (loaded != null) {
+                    repository.observeUserProfile(user).collect { liveProfile ->
+                        if (liveProfile != null && liveProfile.id == user.uid) {
+                            _currentUserProfile.value = liveProfile
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -801,9 +818,132 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun resolveGitHubReleaseTarget(): Pair<String, String>? {
+        val buildRepo = com.example.BuildConfig.GITHUB_RELEASE_REPO.trim()
+        if (buildRepo.isNotBlank()) {
+            val parsed = com.example.util.GitHubReleaseService.parseOwnerAndRepo(buildRepo)
+            if (parsed != null) return parsed
+        }
+        val cfg = _appConfig.value
+        if (cfg.githubReleasesEnabled && cfg.hasGitHubReleaseConfig) {
+            return cfg.githubRepoOwner.trim() to cfg.githubRepoName.trim()
+        }
+        return null
+    }
+
+    fun hasConfiguredGitHubReleaseSource(): Boolean = resolveGitHubReleaseTarget() != null
+
+    private fun recomputeEffectiveUpdateConfigAndNotify() {
+        val rawConfig = _appConfig.value
+        val buildRepo = com.example.util.GitHubReleaseService.parseOwnerAndRepo(
+            com.example.BuildConfig.GITHUB_RELEASE_REPO
+        )
+        val effectiveBase = if (buildRepo != null) {
+            rawConfig.copy(
+                githubRepoOwner = buildRepo.first,
+                githubRepoName = buildRepo.second,
+                githubReleasesEnabled = true,
+                githubAutoCheckEnabled = true
+            )
+        } else {
+            rawConfig
+        }
+
+        val merged = com.example.util.GitHubReleaseService.mergeWithAppConfig(
+            baseConfig = effectiveBase,
+            githubRelease = _githubLatestRelease.value,
+            currentVersionName = com.example.BuildConfig.VERSION_NAME,
+            currentVersionCode = com.example.BuildConfig.VERSION_CODE
+        )
+        _effectiveUpdateConfig.value = merged
+
+        if (merged.isUpdateReadyForUser(com.example.BuildConfig.VERSION_NAME, com.example.BuildConfig.VERSION_CODE)) {
+            val identityKey = merged.updateIdentityKey()
+            val lastNotifiedKey = updateNotifPrefs.getString("last_notified_update_key", "").orEmpty()
+            if (identityKey != lastNotifiedKey) {
+                updateNotifPrefs.edit().putString("last_notified_update_key", identityKey).apply()
+                val versionLabel = buildString {
+                    append("v").append(merged.latestVersion)
+                    if (merged.latestVersionCode > 0) append(" (Build ${merged.latestVersionCode})")
+                }
+                val sourceHint = if (merged.isGitHubUpdateSource) "New Release" else "Official Release"
+                com.example.util.AppNotificationHelper.showAppUpdateNotification(
+                    context = getApplication(),
+                    title = merged.updateTitle.ifBlank { "🚀 ${merged.appName} $versionLabel Ready" },
+                    message = "$sourceHint $versionLabel is live! Tap to download & install the updated APK.",
+                    versionLabel = versionLabel,
+                    autoStartInstallOnTap = true
+                )
+            }
+        }
+    }
+
+    fun checkForGitHubUpdates(
+        force: Boolean = true,
+        ownerOverride: String = "",
+        repoOverride: String = "",
+        includePrereleasesOverride: Boolean? = null,
+        onComplete: ((Result<com.example.util.GitHubReleaseInfo>) -> Unit)? = null
+    ) {
+        val cfg = _appConfig.value
+        val resolved = resolveGitHubReleaseTarget()
+        val targetOwner = ownerOverride.trim().ifBlank { resolved?.first.orEmpty() }
+        val targetRepo = repoOverride.trim().ifBlank { resolved?.second.orEmpty() }
+        val includePre = includePrereleasesOverride ?: cfg.githubIncludePrereleases
+
+        if (targetOwner.isBlank() || targetRepo.isBlank()) {
+            val err = IllegalStateException("Automatic GitHub release repository is not linked in this build.")
+            if (force) {
+                _githubCheckState.value = GitHubReleaseCheckState.Error(err.message ?: "Missing GitHub repository")
+            }
+            onComplete?.invoke(Result.failure(err))
+            return
+        }
+
+        val now = System.currentTimeMillis()
+        if (!force && (now - lastGitHubCheckAtMillis) < 60_000L && _githubLatestRelease.value != null) {
+            return
+        }
+        lastGitHubCheckAtMillis = now
+
+        viewModelScope.launch {
+            _githubCheckState.value = GitHubReleaseCheckState.Checking
+            val result = com.example.util.GitHubReleaseService.fetchLatestRelease(
+                owner = targetOwner,
+                repo = targetRepo,
+                includePrereleases = includePre
+            )
+            result.fold(
+                onSuccess = { release ->
+                    _githubLatestRelease.value = release
+                    val isNewer = com.example.util.GitHubReleaseService.isReleaseNewerThan(
+                        candidateVersionName = release.versionName,
+                        candidateVersionCode = release.versionCode,
+                        installedVersionName = com.example.BuildConfig.VERSION_NAME,
+                        installedVersionCode = com.example.BuildConfig.VERSION_CODE
+                    )
+                    _githubCheckState.value = if (isNewer) {
+                        GitHubReleaseCheckState.UpdateAvailable(release)
+                    } else {
+                        GitHubReleaseCheckState.UpToDate(release)
+                    }
+                    recomputeEffectiveUpdateConfigAndNotify()
+                    onComplete?.invoke(Result.success(release))
+                },
+                onFailure = { error ->
+                    _githubCheckState.value = GitHubReleaseCheckState.Error(
+                        error.localizedMessage ?: "Failed to check GitHub Releases."
+                    )
+                    onComplete?.invoke(Result.failure(error))
+                }
+            )
+        }
+    }
+
     fun updateAppConfig(config: AppConfig, onSuccess: () -> Unit = {}, onError: (String) -> Unit = {}) {
         _appConfig.value = config
         com.example.util.CustomFontManager.setGlobalFontName(config.defaultFontFamily)
+        recomputeEffectiveUpdateConfigAndNotify()
         viewModelScope.launch {
             try {
                 repository.updateAppConfig(config)
@@ -965,6 +1105,91 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
         startObservingReporters()
     }
 
+    suspend fun verifyAndLoadEditorialProfile(user: FirebaseUser): Result<UserProfile> {
+        val deleted = _deletedArticleIds.value
+        val userKey = user.uid.takeIf { it.isNotBlank() } ?: "device_reader"
+        _likedIds.value = repository.getLocalLikedArticleIds(userKey) - deleted
+        _bookmarkedIds.value = repository.getLocalBookmarkedArticleIds(userKey) - deleted
+        return try {
+            val profile = repository.getOrCreateUserProfile(user)
+            _currentUserProfile.value = profile
+            if (user.isEmailVerified && repository.isUserAdmin(user.email)) {
+                refreshReporters()
+            }
+            recordDailyActivity(incrementStoryRead = false)
+            Result.success(profile)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("NewsViewModel", "Editorial profile verification error", e)
+            if (user.isEmailVerified && repository.isUserAdmin(user.email)) {
+                val fallbackAdmin = UserProfile(
+                    id = user.uid,
+                    email = user.email ?: "",
+                    displayName = user.displayName ?: "Administrator",
+                    role = UserRole.ADMIN.name,
+                    photoUrl = user.photoUrl?.toString().orEmpty(),
+                    isActive = true,
+                    status = "ACTIVE"
+                )
+                _currentUserProfile.value = fallbackAdmin
+                refreshReporters()
+                Result.success(fallbackAdmin)
+            } else {
+                Result.failure(e)
+            }
+        }
+    }
+
+    private suspend fun loadUserProfileAndAwait(user: FirebaseUser): UserProfile? {
+        val deleted = _deletedArticleIds.value
+        val userKey = user.uid.takeIf { it.isNotBlank() } ?: "device_reader"
+        _likedIds.value = repository.getLocalLikedArticleIds(userKey) - deleted
+        _bookmarkedIds.value = repository.getLocalBookmarkedArticleIds(userKey) - deleted
+        return try {
+            val profile = repository.getOrCreateUserProfile(user)
+            _currentUserProfile.value = profile
+            if (user.isEmailVerified && repository.isUserAdmin(user.email)) {
+                refreshReporters()
+            }
+            recordDailyActivity(incrementStoryRead = false)
+            profile
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: SecurityException) {
+            _errorMessage.value = e.message
+            _currentUserProfile.value = null
+            null
+        } catch (e: Exception) {
+            Log.e("NewsViewModel", "Error loading profile", e)
+            val existingForUser = _currentUserProfile.value?.takeIf { it.id == user.uid }
+            val fallback = when {
+                user.isEmailVerified && repository.isUserAdmin(user.email) -> UserProfile(
+                    id = user.uid,
+                    email = user.email ?: "",
+                    displayName = user.displayName ?: "Administrator",
+                    role = UserRole.ADMIN.name,
+                    photoUrl = user.photoUrl?.toString().orEmpty(),
+                    isActive = true,
+                    status = "ACTIVE"
+                )
+                existingForUser != null -> existingForUser
+                else -> UserProfile(
+                    id = user.uid,
+                    email = user.email ?: "",
+                    displayName = user.displayName ?: "Citizen Reader",
+                    role = UserRole.READER.name,
+                    photoUrl = user.photoUrl?.toString().orEmpty(),
+                    isActive = true,
+                    status = "ACTIVE"
+                )
+            }
+            _currentUserProfile.value = fallback
+            recordDailyActivity(incrementStoryRead = false)
+            fallback
+        }
+    }
+
     fun loadUserProfile(user: FirebaseUser?) {
         val deleted = _deletedArticleIds.value
         if (user == null) {
@@ -975,42 +1200,8 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
             _currentUserStreak.value = repository.getCachedUserStreak(repository.getOrCreateDeviceStreakId())
             return
         }
-        val userKey = user.uid.takeIf { it.isNotBlank() } ?: "device_reader"
-        _likedIds.value = repository.getLocalLikedArticleIds(userKey) - deleted
-        _bookmarkedIds.value = repository.getLocalBookmarkedArticleIds(userKey) - deleted
         viewModelScope.launch {
-            try {
-                val profile = repository.getOrCreateUserProfile(user)
-                _currentUserProfile.value = profile
-                if (profile.isAdmin) {
-                    refreshReporters()
-                }
-            } catch (e: SecurityException) {
-                _errorMessage.value = e.message
-                _currentUserProfile.value = null
-            } catch (e: Exception) {
-                Log.e("NewsViewModel", "Error loading profile", e)
-                if (user.isEmailVerified && repository.isUserAdmin(user.email)) {
-                    _currentUserProfile.value = UserProfile(
-                        id = user.uid,
-                        email = user.email ?: "",
-                        displayName = user.displayName ?: "Administrator",
-                        role = UserRole.ADMIN.name,
-                        photoUrl = user.photoUrl?.toString().orEmpty(),
-                        isActive = true
-                    )
-                } else {
-                    _currentUserProfile.value = UserProfile(
-                        id = user.uid,
-                        email = user.email ?: "",
-                        displayName = user.displayName ?: "Citizen Reader",
-                        role = UserRole.READER.name,
-                        photoUrl = user.photoUrl?.toString().orEmpty(),
-                        isActive = true
-                    )
-                }
-            }
-            recordDailyActivity(incrementStoryRead = false)
+            loadUserProfileAndAwait(user)
         }
     }
 
@@ -1245,192 +1436,6 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
             } catch (t: Throwable) {
                 Log.e("NewsViewModel", "Custom font deletion failed", t)
                 onError(t.localizedMessage ?: "Failed to delete custom font")
-            }
-        }
-    }
-
-    // --- Google Drive APK Release Manager (Stage Upload -> Rollout to All -> Instant Rollback) ---
-
-    fun clearApkUploadProgress() {
-        _apkUploadProgress.value = ApkUploadProgressState.Idle
-    }
-
-    fun uploadStagedApkToDrive(
-        metadata: com.example.util.ExtractedApkMetadata,
-        releaseTitle: String,
-        releaseNotes: String,
-        mandatory: Boolean,
-        onSuccess: (com.example.model.ApkRelease) -> Unit = {},
-        onError: (String) -> Unit = {}
-    ) {
-        viewModelScope.launch {
-            val token = com.example.util.GoogleDriveApkService.currentAccessToken()
-            if (token.isNullOrBlank()) {
-                val msg = "Connect Google Drive first to upload this APK."
-                _apkUploadProgress.value = ApkUploadProgressState.Error(msg)
-                onError(msg)
-                return@launch
-            }
-            try {
-                _apkUploadProgress.value = ApkUploadProgressState.Uploading(
-                    fraction = 0f,
-                    uploadedBytes = 0L,
-                    totalBytes = metadata.fileSizeBytes,
-                    fileName = metadata.fileName,
-                    versionName = metadata.versionName,
-                    versionCode = metadata.versionCode
-                )
-
-                val driveDisplayName = "CityVoice_v${metadata.versionName}_b${metadata.versionCode}.apk"
-                val driveResult = com.example.util.GoogleDriveApkService.uploadApkToDrive(
-                    accessToken = token,
-                    apkFile = metadata.stagedTempFile,
-                    driveDisplayFileName = driveDisplayName,
-                    description = "CityVoice v${metadata.versionName} (Build ${metadata.versionCode}) • SHA-256: ${metadata.sha256Checksum}",
-                    onProgress = { fraction, uploaded, total ->
-                        _apkUploadProgress.value = ApkUploadProgressState.Uploading(
-                            fraction = fraction,
-                            uploadedBytes = uploaded,
-                            totalBytes = total,
-                            fileName = driveDisplayName,
-                            versionName = metadata.versionName,
-                            versionCode = metadata.versionCode
-                        )
-                    }
-                )
-
-                _apkUploadProgress.value = ApkUploadProgressState.SavingRelease(
-                    versionName = metadata.versionName,
-                    versionCode = metadata.versionCode
-                )
-
-                val now = System.currentTimeMillis()
-                val staged = com.example.model.ApkRelease(
-                    id = "rel_v${metadata.versionName.replace(Regex("[^a-zA-Z0-9]"), "_")}_b${metadata.versionCode}_$now",
-                    versionName = metadata.versionName,
-                    versionCode = metadata.versionCode,
-                    packageName = metadata.packageName,
-                    fileName = driveResult.fileName,
-                    fileSizeBytes = driveResult.fileSizeBytes,
-                    sha256Checksum = metadata.sha256Checksum,
-                    driveFileId = driveResult.fileId,
-                    downloadUrl = driveResult.directDownloadUrl,
-                    releaseTitle = releaseTitle.trim().ifBlank { "🚀 CityVoice v${metadata.versionName} Update" },
-                    releaseNotes = releaseNotes.trim().ifBlank { "• Updated to v${metadata.versionName} (Build ${metadata.versionCode})" },
-                    status = com.example.model.ApkRelease.STATUS_STAGED,
-                    mandatory = mandatory,
-                    uploadedBy = Firebase.auth.currentUser?.email.orEmpty().lowercase(),
-                    uploadedAtMillis = now
-                )
-
-                val saved = repository.saveApkRelease(staged)
-                _apkReleases.value = (listOf(saved) + _apkReleases.value.filterNot { it.id == saved.id })
-                    .sortedByDescending { it.uploadedAtMillis }
-                _apkUploadProgress.value = ApkUploadProgressState.StagedSuccess(saved)
-                com.example.util.ApkMetadataExtractor.cleanupStagedFile(metadata.stagedTempFile)
-                onSuccess(saved)
-            } catch (t: Throwable) {
-                Log.e("NewsViewModel", "Google Drive APK upload failed", t)
-                val msg = t.localizedMessage?.takeIf { it.isNotBlank() } ?: "APK upload to Google Drive failed."
-                _apkUploadProgress.value = ApkUploadProgressState.Error(msg)
-                com.example.util.ApkMetadataExtractor.cleanupStagedFile(metadata.stagedTempFile)
-                onError(msg)
-            }
-        }
-    }
-
-    fun rolloutApkRelease(
-        release: com.example.model.ApkRelease,
-        releaseTitle: String = release.releaseTitle,
-        releaseNotes: String = release.releaseNotes,
-        mandatory: Boolean = release.mandatory,
-        onSuccess: (com.example.model.ApkRelease, AppConfig) -> Unit = { _, _ -> },
-        onError: (String) -> Unit = {}
-    ) {
-        viewModelScope.launch {
-            try {
-                val (liveRelease, updatedConfig) = repository.rolloutApkRelease(
-                    target = release,
-                    currentConfig = _appConfig.value,
-                    existingReleases = _apkReleases.value,
-                    releaseTitle = releaseTitle,
-                    releaseNotes = releaseNotes,
-                    mandatory = mandatory
-                )
-                _appConfig.value = updatedConfig
-                _apkReleases.value = _apkReleases.value.map { existing ->
-                    when {
-                        existing.id == liveRelease.id -> liveRelease
-                        existing.isActive -> existing.copy(status = com.example.model.ApkRelease.STATUS_ARCHIVED)
-                        else -> existing
-                    }
-                }.let { list ->
-                    if (list.any { it.id == liveRelease.id }) list else listOf(liveRelease) + list
-                }.sortedByDescending { it.uploadedAtMillis }
-                onSuccess(liveRelease, updatedConfig)
-            } catch (t: Throwable) {
-                Log.e("NewsViewModel", "Rollout failed", t)
-                onError(t.localizedMessage ?: "Failed to rollout APK update")
-            }
-        }
-    }
-
-    fun rollbackApkRelease(
-        fallbackRelease: com.example.model.ApkRelease?,
-        reason: String,
-        onSuccess: (AppConfig) -> Unit = {},
-        onError: (String) -> Unit = {}
-    ) {
-        viewModelScope.launch {
-            try {
-                val currentCfg = _appConfig.value
-                val updatedConfig = repository.rollbackApkRelease(
-                    currentConfig = currentCfg,
-                    existingReleases = _apkReleases.value,
-                    fallbackRelease = fallbackRelease,
-                    reason = reason
-                )
-                val now = System.currentTimeMillis()
-                val cleanReason = reason.trim().ifBlank { "Rolled back by Administrator" }
-                _appConfig.value = updatedConfig
-                _apkReleases.value = _apkReleases.value.map { item ->
-                    when {
-                        fallbackRelease != null && item.id == fallbackRelease.id ->
-                            item.copy(status = com.example.model.ApkRelease.STATUS_ACTIVE, rolledOutAtMillis = now, rollbackReason = "")
-                        item.isActive || item.id == currentCfg.activeReleaseId ->
-                            item.copy(status = com.example.model.ApkRelease.STATUS_ROLLED_BACK, rolledBackAtMillis = now, rollbackReason = cleanReason)
-                        else -> item
-                    }
-                }.sortedByDescending { it.uploadedAtMillis }
-                onSuccess(updatedConfig)
-            } catch (t: Throwable) {
-                Log.e("NewsViewModel", "Rollback failed", t)
-                onError(t.localizedMessage ?: "Failed to rollback release")
-            }
-        }
-    }
-
-    fun deleteApkRelease(
-        release: com.example.model.ApkRelease,
-        deleteFromDrive: Boolean = true,
-        onSuccess: () -> Unit = {},
-        onError: (String) -> Unit = {}
-    ) {
-        viewModelScope.launch {
-            try {
-                if (release.isActive || release.id == _appConfig.value.activeReleaseId) {
-                    onError("Cannot delete a currently live release. Roll back or halt the rollout first.")
-                    return@launch
-                }
-                if (deleteFromDrive && release.driveFileId.isNotBlank()) {
-                    com.example.util.GoogleDriveApkService.deleteDriveFileBestEffort(release.driveFileId)
-                }
-                repository.deleteApkRelease(release)
-                _apkReleases.value = _apkReleases.value.filterNot { it.id == release.id }
-                onSuccess()
-            } catch (t: Throwable) {
-                Log.e("NewsViewModel", "Delete APK release failed", t)
-                onError(t.localizedMessage ?: "Failed to delete APK release")
             }
         }
     }

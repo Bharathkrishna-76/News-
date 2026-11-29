@@ -45,12 +45,35 @@ import java.util.Locale
 @Composable
 fun AppUpdateDialog(
     appConfig: AppConfig,
+    autoStartDownload: Boolean = false,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val isForced = appConfig.isUpdateForce
     val downloadState by DownloadHelper.downloadState.collectAsState()
+    var hasAutoStarted by remember(appConfig.updateIdentityKey()) { mutableStateOf(false) }
+
+    // If opened by tapping an Android Update Notification, begin downloading & installing automatically
+    LaunchedEffect(autoStartDownload, appConfig.updateApkUrl) {
+        if (autoStartDownload && !hasAutoStarted && appConfig.hasUploadedApkUrl) {
+            val current = DownloadHelper.downloadState.value
+            if (current is UpdateDownloadState.Idle || current is UpdateDownloadState.Error) {
+                hasAutoStarted = true
+                com.example.util.AppNotificationHelper.cancelAppUpdateNotification(context)
+                val targetUrl = appConfig.resolvedUpdateApkUrl()
+                val targetName = appConfig.activeApkFileName.ifBlank {
+                    "CityVoice_v${appConfig.latestVersion.ifBlank { "latest" }}.apk"
+                }
+                DownloadHelper.startSeamlessInAppUpdate(
+                    context = context,
+                    url = targetUrl,
+                    fileName = targetName,
+                    expectedSha256 = appConfig.activeApkSha256
+                )
+            }
+        }
+    }
 
     // Automatically resume APK installation the exact moment the user returns from
     // enabling "Install unknown apps" permission — zero extra taps, zero re-download!
@@ -94,52 +117,60 @@ fun AppUpdateDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(24.dp)
+                    .padding(horizontal = 22.dp, vertical = 18.dp)
                     .verticalScroll(rememberScrollState()),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                if (!isForced && !isDownloadingOrVerifying) {
-                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.TopEnd) {
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    if (!isForced && !isDownloadingOrVerifying) {
                         IconButton(
                             onClick = {
                                 DownloadHelper.resetDownloadState()
                                 onDismiss()
                             },
                             modifier = Modifier
-                                .size(40.dp)
-                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), CircleShape)
+                                .align(Alignment.TopEnd)
+                                .size(48.dp)
                                 .testTag("dialog_close_icon_button")
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = "Close",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(20.dp)
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Close",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                     }
-                    Spacer(modifier = Modifier.height(2.dp))
+
+                    // Rocket Icon with Gradient Circle
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(top = 8.dp)
+                            .size(64.dp)
+                            .clip(CircleShape)
+                            .background(
+                                Brush.linearGradient(listOf(PrimaryIndigo, SecondaryTeal))
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.RocketLaunch,
+                            contentDescription = "Update Available",
+                            tint = Color.White,
+                            modifier = Modifier.size(34.dp)
+                        )
+                    }
                 }
 
-                // Rocket Icon with Gradient Circle
-                Box(
-                    modifier = Modifier
-                        .size(72.dp)
-                        .clip(CircleShape)
-                        .background(
-                            Brush.linearGradient(listOf(PrimaryIndigo, SecondaryTeal))
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.RocketLaunch,
-                        contentDescription = "Update Available",
-                        tint = Color.White,
-                        modifier = Modifier.size(38.dp)
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(18.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
                 Text(
                     text = if (isForced) "⚠️ Mandatory Update Required" else (appConfig.updateTitle.ifBlank { "New Update Available!" }),
@@ -149,7 +180,7 @@ fun AppUpdateDialog(
                     color = if (isForced) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
                 )
 
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(6.dp))
 
                 // Version + Auto-Extracted Build Code Badge
                 Surface(
@@ -171,20 +202,35 @@ fun AppUpdateDialog(
                         color = PrimaryIndigo,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
                     )
                 }
 
-                Spacer(modifier = Modifier.height(18.dp))
+                Spacer(modifier = Modifier.height(5.dp))
+
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = SuccessGreen.copy(alpha = 0.12f)
+                ) {
+                    Text(
+                        text = "Verified Official Release",
+                        color = SuccessGreen,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
 
                 // What's New Box
                 Surface(
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
+                    Column(modifier = Modifier.padding(14.dp)) {
                         Text(
                             text = "WHAT'S NEW",
                             style = MaterialTheme.typography.labelMedium,
@@ -192,19 +238,19 @@ fun AppUpdateDialog(
                             color = PrimaryIndigo,
                             letterSpacing = 0.8.sp
                         )
-                        Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             text = appConfig.updateNotes.ifBlank {
                                 "• Performance improvements and bug fixes\n• Enhanced security and stability"
                             },
                             style = MaterialTheme.typography.bodyMedium,
-                            lineHeight = 22.sp,
+                            lineHeight = 20.sp,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(14.dp))
 
                 // Seamless In-App Download & Install Status Area
                 when (val state = downloadState) {

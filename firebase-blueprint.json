@@ -151,6 +151,12 @@
         "rollbackNotice": { "type": "string" },
         "isUpdateForce": { "type": "boolean" },
         "updateBroadcastActive": { "type": "boolean" },
+        "githubRepoOwner": { "type": "string" },
+        "githubRepoName": { "type": "string" },
+        "githubReleasesEnabled": { "type": "boolean" },
+        "githubAutoCheckEnabled": { "type": "boolean" },
+        "githubIncludePrereleases": { "type": "boolean" },
+        "updateSource": { "type": "string", "enum": ["DRIVE", "GITHUB", "HYBRID"] },
         "isAppSuspended": { "type": "boolean" },
         "suspensionMessage": { "type": "string" },
         "termsAndConditionsNote": { "type": "string" },
@@ -175,32 +181,6 @@
       },
       "required": ["name", "fileName", "format", "fontDataBase64", "fileSizeBytes", "createdBy", "createdAtMillis", "updatedAt"]
     },
-    "ApkRelease": {
-      "title": "ApkRelease",
-      "description": "Staged, active, archived, or rolled-back APK release uploaded to Google Drive from Admin Brand Kit.",
-      "type": "object",
-      "properties": {
-        "versionName": { "type": "string" },
-        "versionCode": { "type": "integer" },
-        "packageName": { "type": "string" },
-        "fileName": { "type": "string" },
-        "fileSizeBytes": { "type": "integer" },
-        "sha256Checksum": { "type": "string" },
-        "driveFileId": { "type": "string" },
-        "downloadUrl": { "type": "string" },
-        "releaseTitle": { "type": "string" },
-        "releaseNotes": { "type": "string" },
-        "status": { "type": "string", "enum": ["STAGED", "ACTIVE", "ROLLED_BACK", "ARCHIVED"] },
-        "mandatory": { "type": "boolean" },
-        "uploadedBy": { "type": "string" },
-        "uploadedAtMillis": { "type": "integer" },
-        "rolledOutAtMillis": { "type": "integer" },
-        "rolledBackAtMillis": { "type": "integer" },
-        "rollbackReason": { "type": "string" },
-        "updatedAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()." }
-      },
-      "required": ["versionName", "versionCode", "fileName", "fileSizeBytes", "downloadUrl", "status", "mandatory", "uploadedBy", "uploadedAtMillis", "updatedAt"]
-    },
     "SecurityAuditLog": {
       "title": "SecurityAuditLog",
       "description": "Immutable append-only security and admin action audit record.",
@@ -215,6 +195,25 @@
         "createdAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()." }
       },
       "required": ["actorUid", "action", "createdAt"]
+    },
+    "ReporterLicense": {
+      "title": "ReporterLicense",
+      "description": "Authoritative server-side reporter license registry controlled solely by SuperAdmin to prevent client clock spoofing or license tampering.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string" },
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "role": { "type": "string", "enum": ["ADMIN", "REPORTER"] },
+        "licenseDays": { "type": "integer" },
+        "expiresAtMillis": { "type": "integer" },
+        "status": { "type": "string", "enum": ["GRANTED", "ACTIVE", "REVOKED", "EXPIRED"] },
+        "isActive": { "type": "boolean" },
+        "grantedBy": { "type": "string" },
+        "grantedAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()." }
+      },
+      "required": ["email", "displayName", "role", "licenseDays", "status", "isActive", "grantedBy", "grantedAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -244,19 +243,19 @@
     },
     "/app_config/{configId}": {
       "schema": { "$ref": "#/entities/AppConfig" },
-      "description": "Global CityVoice configuration including killswitch, active APK release rollout metadata, and Terms & Conditions."
+      "description": "Global CityVoice configuration including killswitch, GitHub Releases repo settings, and Terms & Conditions."
     },
     "/custom_fonts/{fontId}": {
       "schema": { "$ref": "#/entities/CustomFontItem" },
       "description": "Custom brand fonts (.ttf/.otf) uploaded by SuperAdmin and synced to all signed-in users."
     },
-    "/apk_releases/{releaseId}": {
-      "schema": { "$ref": "#/entities/ApkRelease" },
-      "description": "SuperAdmin-only Google Drive APK release staging, rollout, and rollback history."
-    },
     "/security_audit_logs/{logId}": {
       "schema": { "$ref": "#/entities/SecurityAuditLog" },
-      "description": "Immutable append-only audit trail for auth, role, suspension, and APK release events."
+      "description": "Immutable append-only audit trail for auth, role, suspension, and license events."
+    },
+    "/reporter_licenses/{licenseId}": {
+      "schema": { "$ref": "#/entities/ReporterLicense" },
+      "description": "SuperAdmin-managed authoritative server-side reporter license records keyed by lic_<email_slug>."
     }
   }
 }

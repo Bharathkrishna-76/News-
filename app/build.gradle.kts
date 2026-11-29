@@ -18,8 +18,20 @@ android {
     applicationId = "com.aistudio.cityvoice.vnmzqa"
     minSdk = 24
     targetSdk = 34
-    versionCode = 34
-    versionName = "3.2.16"
+    val baseVersionCode = 37
+    val baseVersionName = "3.2.19"
+    val ciVersionCode = project.findProperty("ciVersionCode")?.toString()?.toIntOrNull()
+    val ciVersionName = project.findProperty("ciVersionName")?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+    versionCode = ciVersionCode ?: baseVersionCode
+    versionName = ciVersionName ?: baseVersionName
+
+    val configuredGitHubRepo = (
+      project.findProperty("githubReleaseRepo")?.toString()
+        ?: System.getenv("GITHUB_REPOSITORY")
+        ?: System.getenv("GITHUB_RELEASE_REPO")
+        ?: ""
+    ).trim()
+    buildConfigField("String", "GITHUB_RELEASE_REPO", "\"${configuredGitHubRepo.replace("\"", "")}\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -130,11 +142,11 @@ dependencies {
   implementation(libs.androidx.credentials)
   implementation(libs.androidx.credentials.play.services)
   implementation(libs.googleid)
-  implementation(libs.play.services.auth)
-  // Firebase App Check: Play Integrity in production, Debug provider strictly in debug builds
-  implementation(libs.firebase.appcheck.playintegrity)
+  // implementation(libs.play.services.auth)
+  // Firebase App Check (commented out because App Check is not provisioned on this Firestore-only backend)
+  // implementation(libs.firebase.appcheck.playintegrity)
   // implementation(libs.firebase.appcheck.recaptcha)
-  debugImplementation(libs.firebase.appcheck.debug)
+  // debugImplementation(libs.firebase.appcheck.debug)
   
   // Google Drive API (unused; Drive links are handled directly via OkHttp)
   // implementation(libs.google.api.client.android)

@@ -80,34 +80,44 @@ jobs:
           echo "${GRADLE_DIR}/bin" >> "$GITHUB_PATH"
           "${GRADLE_DIR}/bin/gradle" --version
 
-      - name: Prepare signing keystore
+      - name: Restore Firebase config & signing keystore
         id: keystore
         shell: bash
         env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           if [ ! -f app/google-services.json ]; then
-            echo "::error::app/google-services.json is missing from the repository."
-            exit 1
+            if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+              if printf '%s' "$GOOGLE_SERVICES_JSON" | grep -q '"project_info"'; then
+                printf '%s\n' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+              else
+                printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '\r\n ' | base64 -d > app/google-services.json
+              fi
+              echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON secret."
+            else
+              echo "::error::Missing GOOGLE_SERVICES_JSON secret. In GitHub: Settings -> Secrets and variables -> Actions -> New repository secret -> Name: GOOGLE_SERVICES_JSON, Value: paste contents of app/google-services.json."
+              exit 1
+            fi
           fi
 
           if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
-            echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > my-upload-key.jks
             echo "build_type=release" >> "$GITHUB_OUTPUT"
             echo "Using release signing keystore from GitHub repository secrets."
           elif [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
-            echo "$DEBUG_KEYSTORE_BASE64" | base64 -d > debug.keystore
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > debug.keystore
             echo "build_type=debug" >> "$GITHUB_OUTPUT"
             echo "Using debug signing keystore from DEBUG_KEYSTORE_BASE64 secret."
           elif [ -f debug.keystore.base64 ]; then
-            base64 -d debug.keystore.base64 > debug.keystore
+            tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
             echo "build_type=debug" >> "$GITHUB_OUTPUT"
             echo "Decoded debug.keystore.base64 so APK upgrades seamlessly over existing installs."
           else
-            echo "::error::No signing keystore found. Commit debug.keystore.base64 or add DEBUG_KEYSTORE_BASE64 / RELEASE_KEYSTORE_BASE64 secret."
+            echo "::error::Missing signing keystore. In GitHub: Settings -> Secrets and variables -> Actions -> New repository secret -> Name: DEBUG_KEYSTORE_BASE64, Value: paste contents of debug.keystore.base64."
             exit 1
           fi
 

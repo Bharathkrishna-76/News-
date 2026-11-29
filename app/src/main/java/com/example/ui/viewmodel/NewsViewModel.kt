@@ -541,6 +541,16 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
                     }
             }
 
+            // Periodic GitHub Releases polling while app is open so newly published releases appear without restarting
+            launch {
+                while (true) {
+                    kotlinx.coroutines.delay(120_000L)
+                    if (hasConfiguredGitHubReleaseSource()) {
+                        checkForGitHubUpdates(force = false)
+                    }
+                }
+            }
+
             launch {
                 repository.observeCustomFonts()
                     .collect { fonts ->

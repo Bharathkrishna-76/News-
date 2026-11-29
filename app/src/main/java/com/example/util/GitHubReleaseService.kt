@@ -25,7 +25,8 @@ data class GitHubReleaseInfo(
     val publishedAt: String,
     val isPrerelease: Boolean,
     val repoOwner: String,
-    val repoName: String
+    val repoName: String,
+    val minVersionCode: Int = 0
 ) {
     val identityKey: String
         get() = "gh_${repoOwner.lowercase()}_${repoName.lowercase()}_${tagName}_b${versionCode}"
@@ -45,6 +46,10 @@ object GitHubReleaseService {
         Regex("""\[build[:\s#=-]*(\d{1,9})\]""", RegexOption.IGNORE_CASE),
         Regex("""versionCode[:\s=]+(\d{1,9})""", RegexOption.IGNORE_CASE),
         Regex("""(?:^|[\s_\-\(])(?:build|b)[\s._#-]*(\d{1,9})(?:$|[\s_\-\)\.])""", RegexOption.IGNORE_CASE)
+    )
+    private val MIN_BUILD_PATTERNS = listOf(
+        Regex("""\[min_build[:\s#=-]*(\d{1,9})\]""", RegexOption.IGNORE_CASE),
+        Regex("""minimum_version_code[:\s=]+(\d{1,9})""", RegexOption.IGNORE_CASE)
     )
 
     private val TRUSTED_GITHUB_DOWNLOAD_HOSTS = setOf(
@@ -141,6 +146,16 @@ object GitHubReleaseService {
         return 0
     }
 
+    fun extractMinVersionCode(releaseNotes: String): Int {
+        if (releaseNotes.isBlank()) return 0
+        for (pattern in MIN_BUILD_PATTERNS) {
+            val match = pattern.find(releaseNotes)
+            val parsed = match?.groupValues?.getOrNull(1)?.toIntOrNull()
+            if (parsed != null && parsed > 0) return parsed
+        }
+        return 0
+    }
+
     fun parseReleaseJson(
         jsonBody: String,
         repoOwner: String,
@@ -217,6 +232,7 @@ object GitHubReleaseService {
 
         val versionName = normalizeVersionName(tagName)
         val versionCode = extractVersionCode(tagName, apkName, body)
+        val minVersionCode = extractMinVersionCode(body)
 
         return GitHubReleaseInfo(
             tagName = tagName,
@@ -232,7 +248,8 @@ object GitHubReleaseService {
             publishedAt = publishedAt,
             isPrerelease = isPrerelease,
             repoOwner = repoOwner.trim(),
-            repoName = repoName.trim()
+            repoName = repoName.trim(),
+            minVersionCode = minVersionCode
         )
     }
 
@@ -338,6 +355,10 @@ object GitHubReleaseService {
 
         if (!shouldPreferGitHub) return baseConfig
 
+        val forceFromMinCode = githubRelease.minVersionCode > 0 &&
+            currentVersionCode > 0 &&
+            currentVersionCode < githubRelease.minVersionCode
+
         return baseConfig.copy(
             latestVersion = githubRelease.versionName,
             latestVersionCode = githubRelease.versionCode,
@@ -351,6 +372,7 @@ object GitHubReleaseService {
             activeApkFileName = githubRelease.apkFileName,
             activeApkSizeBytes = githubRelease.apkSizeBytes,
             activeApkSha256 = githubRelease.apkSha256,
+            isUpdateForce = baseConfig.isUpdateForce || forceFromMinCode,
             updateBroadcastActive = true,
             updateSource = "GITHUB"
         )

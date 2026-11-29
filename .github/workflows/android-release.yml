@@ -31,58 +31,98 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "21"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android SDK 36 & Build Tools
+      - name: Configure Android SDK 36 & Build Tools
+        shell: bash
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "platforms;android-36" "build-tools;36.0.0"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ ! -d "$SDK_ROOT" ]; then
+            echo "::error::Android SDK directory not found at $SDK_ROOT"
+            exit 1
+          fi
 
-      - name: Set up Gradle 9.3.1
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "9.3.1"
+          SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" -type f -name "sdkmanager" 2>/dev/null | head -n 1 || true)
+          if [ -z "$SDKMANAGER" ]; then
+            echo "::error::sdkmanager binary not found inside $SDK_ROOT/cmdline-tools"
+            exit 1
+          fi
+
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+
+          # Accept SDK licenses safely without triggering pipefail SIGPIPE
+          set +o pipefail
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null 2>&1 || true
+          set -o pipefail
+
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Install Gradle 9.3.1
+        shell: bash
+        run: |
+          GRADLE_VER="9.3.1"
+          GRADLE_DIR="$HOME/.gradle-dist/gradle-${GRADLE_VER}"
+          if [ ! -x "${GRADLE_DIR}/bin/gradle" ]; then
+            mkdir -p "$HOME/.gradle-dist"
+            curl -fsSL "https://services.gradle.org/distributions/gradle-${GRADLE_VER}-bin.zip" -o /tmp/gradle.zip
+            unzip -q /tmp/gradle.zip -d "$HOME/.gradle-dist"
+            rm -f /tmp/gradle.zip
+          fi
+          echo "${GRADLE_DIR}/bin" >> "$GITHUB_PATH"
+          "${GRADLE_DIR}/bin/gradle" --version
 
       - name: Prepare signing keystore
         id: keystore
+        shell: bash
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          if [ ! -f app/google-services.json ]; then
+            echo "::error::app/google-services.json is missing from the repository."
+            exit 1
+          fi
+
           if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
             echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
             echo "build_type=release" >> "$GITHUB_OUTPUT"
-            echo "Using release signing keystore from repository secrets."
+            echo "Using release signing keystore from GitHub repository secrets."
+          elif [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            echo "$DEBUG_KEYSTORE_BASE64" | base64 -d > debug.keystore
+            echo "build_type=debug" >> "$GITHUB_OUTPUT"
+            echo "Using debug signing keystore from DEBUG_KEYSTORE_BASE64 secret."
           elif [ -f debug.keystore.base64 ]; then
             base64 -d debug.keystore.base64 > debug.keystore
             echo "build_type=debug" >> "$GITHUB_OUTPUT"
             echo "Decoded debug.keystore.base64 so APK upgrades seamlessly over existing installs."
           else
-            echo "::error::Neither RELEASE_KEYSTORE_BASE64 secret nor debug.keystore.base64 was found."
+            echo "::error::No signing keystore found. Commit debug.keystore.base64 or add DEBUG_KEYSTORE_BASE64 / RELEASE_KEYSTORE_BASE64 secret."
             exit 1
           fi
 
       - name: Resolve app version and build number
         id: version
+        shell: bash
         run: |
-          BASE_VERSION_NAME=$(grep -E 'baseVersionName\s*=\s*"[^"]+"' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
-          BASE_VERSION_CODE=$(grep -E 'baseVersionCode\s*=\s*[0-9]+' app/build.gradle.kts | head -n 1 | sed -E 's/[^0-9]*([0-9]+).*/\1/')
+          BASE_VERSION_NAME=$(grep -E 'baseVersionName\s*=\s*"[^"]+"' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/' || true)
+          BASE_VERSION_CODE=$(grep -E 'baseVersionCode\s*=\s*[0-9]+' app/build.gradle.kts | head -n 1 | sed -E 's/[^0-9]*([0-9]+).*/\1/' || true)
 
           if [ -z "$BASE_VERSION_NAME" ]; then
-            BASE_VERSION_NAME=$(grep -E 'versionName\s*=\s*"[^"]+"' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
+            BASE_VERSION_NAME=$(grep -E 'versionName\s*=\s*"[^"]+"' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/' || true)
           fi
           if [ -z "$BASE_VERSION_CODE" ]; then
-            BASE_VERSION_CODE=$(grep -E 'versionCode\s*=\s*[0-9]+' app/build.gradle.kts | head -n 1 | sed -E 's/[^0-9]*([0-9]+).*/\1/')
+            BASE_VERSION_CODE=$(grep -E 'versionCode\s*=\s*[0-9]+' app/build.gradle.kts | head -n 1 | sed -E 's/[^0-9]*([0-9]+).*/\1/' || true)
           fi
 
           BASE_VERSION_NAME="${BASE_VERSION_NAME:-3.2.19}"
@@ -98,6 +138,7 @@ jobs:
           echo "Resolved release: ${TAG_NAME} (versionCode=${CI_VERSION_CODE})"
 
       - name: Build Android APK
+        shell: bash
         env:
           KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -108,19 +149,19 @@ jobs:
               -PciVersionCode=${{ steps.version.outputs.version_code }} \
               -PciVersionName=${{ steps.version.outputs.version_name }} \
               -PgithubReleaseRepo="${{ github.repository }}" \
-              --no-daemon
+              --no-daemon --stacktrace
             cp app/build/outputs/apk/release/app-release.apk "${{ steps.version.outputs.apk_name }}"
           else
             gradle :app:assembleDebug \
               -PciVersionCode=${{ steps.version.outputs.version_code }} \
               -PciVersionName=${{ steps.version.outputs.version_name }} \
               -PgithubReleaseRepo="${{ github.repository }}" \
-              --no-daemon
+              --no-daemon --stacktrace
             cp app/build/outputs/apk/debug/app-debug.apk "${{ steps.version.outputs.apk_name }}"
           fi
 
       - name: Compute APK SHA-256 & prepare release notes
-        id: notes
+        shell: bash
         run: |
           APK_FILE="${{ steps.version.outputs.apk_name }}"
           APK_SHA256=$(sha256sum "$APK_FILE" | awk '{print $1}')
@@ -143,13 +184,20 @@ jobs:
           } > release_notes.md
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ steps.version.outputs.tag_name }}
-          name: CityVoice v${{ steps.version.outputs.version_name }} (Build ${{ steps.version.outputs.version_code }})
-          body_path: release_notes.md
-          draft: false
-          prerelease: false
-          make_latest: true
-          files: |
-            ${{ steps.version.outputs.apk_name }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ steps.version.outputs.tag_name }}"
+          TITLE="CityVoice v${{ steps.version.outputs.version_name }} (Build ${{ steps.version.outputs.version_code }})"
+          APK_FILE="${{ steps.version.outputs.apk_name }}"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK_FILE" --clobber
+            gh release edit "$TAG" --title "$TITLE" --notes-file release_notes.md --latest
+          else
+            gh release create "$TAG" "$APK_FILE" \
+              --title "$TITLE" \
+              --notes-file release_notes.md \
+              --latest
+          fi

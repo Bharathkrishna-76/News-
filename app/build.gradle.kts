@@ -18,8 +18,8 @@ android {
     applicationId = "com.aistudio.cityvoice.vnmzqa"
     minSdk = 24
     targetSdk = 34
-    val baseVersionCode = 39
-    val baseVersionName = "3.2.21"
+    val baseVersionCode = 40
+    val baseVersionName = "3.2.22"
     val ciVersionCode = project.findProperty("ciVersionCode")?.toString()?.toIntOrNull()
     val ciVersionName = project.findProperty("ciVersionName")?.toString()?.trim()?.takeIf { it.isNotEmpty() }
     versionCode = ciVersionCode ?: baseVersionCode
@@ -29,7 +29,7 @@ android {
       project.findProperty("githubReleaseRepo")?.toString()
         ?: System.getenv("GITHUB_REPOSITORY")
         ?: System.getenv("GITHUB_RELEASE_REPO")
-        ?: ""
+        ?: "Bharathkrishna-76/News-"
     ).trim()
     buildConfigField("String", "GITHUB_RELEASE_REPO", "\"${configuredGitHubRepo.replace("\"", "")}\"")
 

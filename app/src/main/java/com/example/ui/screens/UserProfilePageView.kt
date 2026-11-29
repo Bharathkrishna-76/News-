@@ -1,5 +1,10 @@
 package com.example.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -12,7 +17,11 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -22,17 +31,22 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.BuildConfig
+import com.example.R
 import com.example.model.UserProfile
 import com.example.model.UserStreak
 import com.example.ui.theme.*
 import com.google.firebase.auth.FirebaseUser
+import kotlinx.coroutines.delay
 
 @Composable
 fun UserProfilePageView(
@@ -48,6 +62,10 @@ fun UserProfilePageView(
     commentsCount: Int = 0,
     userStreak: UserStreak? = null,
     onOpenStreakDetails: () -> Unit = {},
+    appName: String = "CityVoice",
+    inviteDownloadUrl: String = "",
+    isRefreshingInviteLink: Boolean = false,
+    onRefreshInviteLink: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val scrollState = rememberScrollState()
@@ -221,6 +239,14 @@ fun UserProfilePageView(
             UserStreakProfileCard(
                 streak = userStreak,
                 onOpenDetails = onOpenStreakDetails
+            )
+
+            InviteFriendsProfileCard(
+                appName = appName,
+                inviterName = if (isSignedIn) displayName else "",
+                inviteDownloadUrl = inviteDownloadUrl,
+                isRefreshing = isRefreshingInviteLink,
+                onRefreshLink = onRefreshInviteLink
             )
 
             // Reader Benefits Card
@@ -428,6 +454,14 @@ fun UserProfilePageView(
                     value = "$commentsCount"
                 )
             }
+
+            InviteFriendsProfileCard(
+                appName = appName,
+                inviterName = displayName,
+                inviteDownloadUrl = inviteDownloadUrl,
+                isRefreshing = isRefreshingInviteLink,
+                onRefreshLink = onRefreshInviteLink
+            )
 
             // Personal & Regional Information Card
             Text(
@@ -670,6 +704,289 @@ private fun ProfileDetailRow(
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface
             )
+        }
+    }
+}
+
+@Composable
+private fun InviteFriendsProfileCard(
+    appName: String,
+    inviterName: String,
+    inviteDownloadUrl: String,
+    isRefreshing: Boolean,
+    onRefreshLink: () -> Unit
+) {
+    val context = LocalContext.current
+    val resolvedAppName = appName.trim().ifBlank { stringResource(R.string.app_name) }
+    val cleanUrl = inviteDownloadUrl.trim()
+    val hasValidUrl = cleanUrl.startsWith("https://", ignoreCase = true)
+    var justCopied by remember(cleanUrl) { mutableStateOf(false) }
+
+    LaunchedEffect(justCopied) {
+        if (justCopied) {
+            delay(2500L)
+            justCopied = false
+        }
+    }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("profile_invite_card"),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, PrimaryIndigo.copy(alpha = 0.28f)),
+        shadowElevation = 2.dp
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            PrimaryIndigo.copy(alpha = 0.10f),
+                            SecondaryTeal.copy(alpha = 0.04f),
+                            MaterialTheme.colorScheme.surface
+                        )
+                    )
+                )
+                .padding(18.dp)
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(
+                                Brush.linearGradient(
+                                    colors = listOf(PrimaryIndigo, SecondaryTeal)
+                                )
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PersonAdd,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.width(12.dp))
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.profile_invite_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = stringResource(R.string.profile_invite_subtitle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            lineHeight = 17.sp
+                        )
+                    }
+                }
+
+                // Direct Download Link Preview Box + Refresh Button
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.profile_invite_link_label),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.8.sp,
+                                    fontSize = 10.sp
+                                ),
+                                color = PrimaryIndigo
+                            )
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Text(
+                                text = when {
+                                    hasValidUrl -> cleanUrl
+                                    isRefreshing -> stringResource(R.string.profile_invite_loading)
+                                    else -> stringResource(R.string.profile_invite_unavailable)
+                                },
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = if (hasValidUrl) FontFamily.Monospace else FontFamily.Default,
+                                    fontSize = 12.sp
+                                ),
+                                color = if (hasValidUrl) {
+                                    MaterialTheme.colorScheme.onSurface
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("profile_invite_link_text")
+                            )
+                        }
+
+                        IconButton(
+                            onClick = onRefreshLink,
+                            enabled = !isRefreshing,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("profile_invite_refresh_button")
+                        ) {
+                            if (isRefreshing) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = PrimaryIndigo
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.Refresh,
+                                    contentDescription = stringResource(R.string.profile_invite_refresh_desc),
+                                    tint = PrimaryIndigo,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Share & Copy Action Buttons (48dp touch targets)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            if (!hasValidUrl) return@Button
+                            val shareText = buildString {
+                                if (inviterName.isNotBlank() && !inviterName.equals("Citizen Reader", ignoreCase = true)) {
+                                    append("$inviterName invited you to $resolvedAppName — Live Local News & Public Voice!\n\n")
+                                } else {
+                                    append("Join me on $resolvedAppName — Live Local News & Public Voice!\n\n")
+                                }
+                                append("Tap this link to automatically download & install the latest $resolvedAppName app:\n")
+                                append(cleanUrl)
+                            }
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, "Download $resolvedAppName App")
+                                putExtra(Intent.EXTRA_TEXT, shareText)
+                            }
+                            runCatching {
+                                context.startActivity(
+                                    Intent.createChooser(shareIntent, "Invite via $resolvedAppName Link")
+                                )
+                            }.onFailure {
+                                Toast.makeText(context, "Unable to open share menu", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        enabled = hasValidUrl,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = PrimaryIndigo,
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier
+                            .weight(1.2f)
+                            .height(48.dp)
+                            .testTag("profile_invite_share_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Share,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.profile_invite_share_cta),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            maxLines = 1
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            if (!hasValidUrl) return@OutlinedButton
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            clipboard?.setPrimaryClip(
+                                ClipData.newPlainText("$resolvedAppName Direct Install Link", cleanUrl)
+                            )
+                            justCopied = true
+                            Toast.makeText(
+                                context,
+                                "Direct install link copied! Share it with friends.",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        },
+                        enabled = hasValidUrl,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (justCopied) SuccessGreen else PrimaryIndigo.copy(alpha = 0.45f)
+                        ),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = if (justCopied) SuccessGreen else PrimaryIndigo
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("profile_invite_copy_button")
+                    ) {
+                        Icon(
+                            imageVector = if (justCopied) Icons.Default.Check else Icons.Default.ContentCopy,
+                            contentDescription = null,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(
+                                if (justCopied) R.string.profile_invite_copied else R.string.profile_invite_copy_cta
+                            ),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                // Clear 1-tap auto-download & install guidance
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.DownloadForOffline,
+                        contentDescription = null,
+                        tint = SecondaryTeal,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.profile_invite_how_it_works),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        lineHeight = 15.sp
+                    )
+                }
+            }
         }
     }
 }

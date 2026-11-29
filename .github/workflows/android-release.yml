@@ -1,22 +1,15 @@
 name: Build & Publish
 
+# Manual-only release trigger: pushing code will NOT auto-run this workflow or push mobile updates.
+# Trigger manually via GitHub -> Actions -> Build & Publish -> Run workflow.
 on:
-  push:
-    branches:
-      - main
-      - master
-    paths-ignore:
-      - "README.md"
-      - "*.md"
-      - "CityVoice.apk"
-      - "public/CityVoice.apk"
   workflow_dispatch:
     inputs:
       tag_name:
-        description: "Release tag (e.g. v3.2.21)"
+        description: "Release tag (e.g. v3.2.22)"
         required: true
         type: string
-        default: "v3.2.21"
+        default: "v3.2.22"
       build_type:
         description: "Build variant (auto uses release if signing secrets exist, else signed debug APK)"
         required: true
@@ -190,8 +183,8 @@ jobs:
             BASE_VERSION_CODE=$(grep -E 'versionCode\s*=\s*[0-9]+' app/build.gradle.kts | head -n 1 | sed -E 's/[^0-9]*([0-9]+).*/\1/' || true)
           fi
 
-          BASE_VERSION_NAME="${BASE_VERSION_NAME:-3.2.21}"
-          BASE_VERSION_CODE="${BASE_VERSION_CODE:-39}"
+          BASE_VERSION_NAME="${BASE_VERSION_NAME:-3.2.22}"
+          BASE_VERSION_CODE="${BASE_VERSION_CODE:-40}"
           CI_VERSION_CODE=$((BASE_VERSION_CODE + ${{ github.run_number }}))
 
           CLEAN_INPUT_TAG=$(printf '%s' "$INPUT_TAG" | tr -d ' \r\n')
@@ -249,6 +242,7 @@ jobs:
           fi
 
           cp "$APK_SRC" "${{ steps.version.outputs.apk_name }}"
+          cp "$APK_SRC" "CityVoice.apk"
 
       - name: Compute APK SHA-256 & prepare release notes
         shell: bash
@@ -296,7 +290,7 @@ jobs:
 
           set +e
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$APK_FILE" --clobber 2>&1 | tee gh_release.log
+            gh release upload "$TAG" "$APK_FILE" "CityVoice.apk" --clobber 2>&1 | tee gh_release.log
             GH_EXIT=${PIPESTATUS[0]}
             if [ "$GH_EXIT" -eq 0 ]; then
               if [ "$IS_PRERELEASE" = "true" ]; then
@@ -307,7 +301,7 @@ jobs:
               GH_EXIT=${PIPESTATUS[0]}
             fi
           else
-            gh release create "$TAG" "$APK_FILE" \
+            gh release create "$TAG" "$APK_FILE" "CityVoice.apk" \
               --title "$TITLE" \
               --notes-file release_notes.md \
               "${RELEASE_FLAGS[@]}" 2>&1 | tee gh_release.log

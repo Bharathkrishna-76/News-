@@ -421,6 +421,19 @@ fun PublicFeedScreen(
     }
 
     val effectiveUpdateConfig by viewModel.effectiveUpdateConfig.collectAsState()
+    val githubLatestRelease by viewModel.githubLatestRelease.collectAsState()
+    val githubCheckState by viewModel.githubCheckState.collectAsState()
+    val inviteDownloadUrl = remember(githubLatestRelease, effectiveUpdateConfig, appConfig) {
+        viewModel.resolveDirectInviteDownloadUrl()
+    }
+    LaunchedEffect(activeNavTab) {
+        if (activeNavTab == FeedNavigationTab.PROFILE &&
+            githubLatestRelease == null &&
+            viewModel.hasConfiguredGitHubReleaseSource()
+        ) {
+            viewModel.checkForGitHubUpdates(force = false)
+        }
+    }
 
     LaunchedEffect(
         effectiveUpdateConfig.updateBroadcastActive,
@@ -1012,7 +1025,13 @@ fun PublicFeedScreen(
                     savedCount = activeSavedCount,
                     commentsCount = allComments.count { it.userId == (currentUser?.uid ?: "") || (it.userEmail.isNotBlank() && it.userEmail.equals(currentUser?.email, ignoreCase = true)) },
                     userStreak = currentUserStreak,
-                    onOpenStreakDetails = { showStreakDialog = true }
+                    onOpenStreakDetails = { showStreakDialog = true },
+                    appName = appConfig.appName.ifBlank { "CityVoice" },
+                    inviteDownloadUrl = inviteDownloadUrl,
+                    isRefreshingInviteLink = githubCheckState is com.example.ui.viewmodel.GitHubReleaseCheckState.Checking,
+                    onRefreshInviteLink = {
+                        viewModel.checkForGitHubUpdates(force = true)
+                    }
                 )
             } else {
                 Column(modifier = Modifier.fillMaxSize()) {

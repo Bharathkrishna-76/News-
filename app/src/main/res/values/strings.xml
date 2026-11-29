@@ -7,4 +7,14 @@
     <string name="splash_latest_wire">LATEST LOCAL DISPATCH</string>
     <string name="splash_default_wire_headline">Connecting to verified hyper-local reporters across your city…</string>
     <string name="splash_edition_label">HYPER-LOCAL CIVIC BROADCAST</string>
+    <string name="profile_invite_title">Invite Friends via Direct Link</string>
+    <string name="profile_invite_subtitle">Share your direct install link — when a new user taps it, the latest CityVoice APK automatically downloads ready to install.</string>
+    <string name="profile_invite_link_label">DIRECT DOWNLOAD &amp; INSTALL LINK</string>
+    <string name="profile_invite_share_cta">Share Link</string>
+    <string name="profile_invite_copy_cta">Copy Link</string>
+    <string name="profile_invite_copied">Copied!</string>
+    <string name="profile_invite_how_it_works">1 tap opens download automatically • Tap Open after download to install</string>
+    <string name="profile_invite_refresh_desc">Refresh latest download link</string>
+    <string name="profile_invite_loading">Fetching latest direct download link…</string>
+    <string name="profile_invite_unavailable">Publish a release in GitHub Actions to activate your direct download link.</string>
 </resources>

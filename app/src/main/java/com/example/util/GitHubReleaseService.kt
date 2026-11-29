@@ -26,7 +26,8 @@ data class GitHubReleaseInfo(
     val isPrerelease: Boolean,
     val repoOwner: String,
     val repoName: String,
-    val minVersionCode: Int = 0
+    val minVersionCode: Int = 0,
+    val stableApkDownloadUrl: String = ""
 ) {
     val identityKey: String
         get() = "gh_${repoOwner.lowercase()}_${repoName.lowercase()}_${tagName}_b${versionCode}"
@@ -195,6 +196,7 @@ object GitHubReleaseService {
 
         val assets = releaseObj.optJSONArray("assets") ?: JSONArray()
         var bestApk: JSONObject? = null
+        var hasStableCityVoiceApk = false
         for (i in 0 until assets.length()) {
             val asset = assets.optJSONObject(i) ?: continue
             val name = asset.optString("name", "").trim()
@@ -205,7 +207,11 @@ object GitHubReleaseService {
             if (!isApk || downloadUrl.isBlank()) continue
             if (requireTrustedHost && !isTrustedGitHubDownloadUrl(downloadUrl)) continue
 
-            // Prefer release/universal APK over debug APK when multiple .apk assets exist
+            if (name.equals("CityVoice.apk", ignoreCase = true)) {
+                hasStableCityVoiceApk = true
+            }
+
+            // Prefer versioned/release APK over generic or debug APK when multiple .apk assets exist
             if (bestApk == null) {
                 bestApk = asset
             } else {
@@ -213,7 +219,9 @@ object GitHubReleaseService {
                 val candidateName = name.lowercase()
                 val currentIsDebug = currentBestName.contains("debug")
                 val candidateIsDebug = candidateName.contains("debug")
-                if (currentIsDebug && !candidateIsDebug) {
+                val currentIsGeneric = currentBestName == "cityvoice.apk"
+                val candidateIsGeneric = candidateName == "cityvoice.apk"
+                if ((currentIsDebug && !candidateIsDebug) || (currentIsGeneric && !candidateIsGeneric && !candidateIsDebug)) {
                     bestApk = asset
                 }
             }
@@ -233,6 +241,13 @@ object GitHubReleaseService {
         val versionName = normalizeVersionName(tagName)
         val versionCode = extractVersionCode(tagName, apkName, body)
         val minVersionCode = extractMinVersionCode(body)
+        val cleanOwner = repoOwner.trim()
+        val cleanRepo = repoName.trim()
+        val stableUrl = if (hasStableCityVoiceApk && cleanOwner.isNotBlank() && cleanRepo.isNotBlank()) {
+            "https://github.com/$cleanOwner/$cleanRepo/releases/latest/download/CityVoice.apk"
+        } else {
+            ""
+        }
 
         return GitHubReleaseInfo(
             tagName = tagName,
@@ -247,9 +262,10 @@ object GitHubReleaseService {
             htmlUrl = htmlUrl,
             publishedAt = publishedAt,
             isPrerelease = isPrerelease,
-            repoOwner = repoOwner.trim(),
-            repoName = repoName.trim(),
-            minVersionCode = minVersionCode
+            repoOwner = cleanOwner,
+            repoName = cleanRepo,
+            minVersionCode = minVersionCode,
+            stableApkDownloadUrl = stableUrl
         )
     }
 
@@ -389,5 +405,38 @@ object GitHubReleaseService {
             if (candidateVersionCode < installedVersionCode) return false
         }
         return AppConfig.isVersionNewer(candidateVersionName, installedVersionName)
+    }
+
+    /**
+     * Resolves the best direct 1-tap APK download link for inviting new users.
+     * Prefers the evergreen `/releases/latest/download/CityVoice.apk` asset when present,
+     * falls back to the latest release's verified direct `.apk` download URL, then configured
+     * update APK URL, then the repository's stable latest download URL.
+     */
+    fun buildDirectInviteApkUrl(
+        latestRelease: GitHubReleaseInfo?,
+        effectiveConfig: AppConfig,
+        repoTarget: Pair<String, String>?
+    ): String {
+        if (latestRelease != null) {
+            if (latestRelease.stableApkDownloadUrl.isNotBlank() &&
+                isTrustedGitHubDownloadUrl(latestRelease.stableApkDownloadUrl)
+            ) {
+                return latestRelease.stableApkDownloadUrl
+            }
+            if (isTrustedGitHubDownloadUrl(latestRelease.apkDownloadUrl)) {
+                return latestRelease.apkDownloadUrl
+            }
+        }
+        if (effectiveConfig.hasUploadedApkUrl) {
+            return effectiveConfig.resolvedUpdateApkUrl()
+        }
+        if (repoTarget != null) {
+            val (owner, repo) = repoTarget
+            if (isValidGitHubIdentifier(owner) && isValidGitHubIdentifier(repo)) {
+                return "https://github.com/$owner/$repo/releases/latest/download/CityVoice.apk"
+            }
+        }
+        return ""
     }
 }

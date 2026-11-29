@@ -843,6 +843,13 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
 
     fun hasConfiguredGitHubReleaseSource(): Boolean = resolveGitHubReleaseTarget() != null
 
+    fun resolveDirectInviteDownloadUrl(): String =
+        com.example.util.GitHubReleaseService.buildDirectInviteApkUrl(
+            latestRelease = _githubLatestRelease.value,
+            effectiveConfig = _effectiveUpdateConfig.value,
+            repoTarget = resolveGitHubReleaseTarget()
+        )
+
     private fun recomputeEffectiveUpdateConfigAndNotify() {
         val rawConfig = _appConfig.value
         val buildRepo = com.example.util.GitHubReleaseService.parseOwnerAndRepo(

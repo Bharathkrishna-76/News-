@@ -1,3 +1,10 @@
 <resources>
     <string name="app_name">CityVoice</string>
+    <string name="splash_icon_desc">CityVoice broadcast emblem</string>
+    <string name="splash_live_badge">LIVE</string>
+    <string name="splash_tuning_wire">TUNING LIVE NEWSROOM</string>
+    <string name="splash_breaking_wire">LIVE BREAKING WIRE</string>
+    <string name="splash_latest_wire">LATEST LOCAL DISPATCH</string>
+    <string name="splash_default_wire_headline">Connecting to verified hyper-local reporters across your city…</string>
+    <string name="splash_edition_label">HYPER-LOCAL CIVIC BROADCAST</string>
 </resources>

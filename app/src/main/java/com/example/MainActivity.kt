@@ -6,12 +6,17 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -20,6 +25,7 @@ import com.example.ui.screens.AdminAuthScreen
 import com.example.ui.screens.AdminReportsScreen
 import com.example.ui.screens.AppSuspendedView
 import com.example.ui.screens.ArticleDetailScreen
+import com.example.ui.screens.CityVoiceSplashScreen
 import com.example.ui.screens.InAppNewsAlertBanner
 import com.example.ui.screens.PublicFeedScreen
 import com.example.ui.theme.CityVoiceTheme
@@ -181,6 +187,18 @@ class MainActivity : ComponentActivity() {
                     val articlesList by viewModel.articles.collectAsState()
                     val activeInAppNotification by viewModel.activeInAppNotification.collectAsState()
                     val currentUserProfile by viewModel.currentUserProfile.collectAsState()
+                    var showSplash by rememberSaveable {
+                        mutableStateOf(
+                            !isInviteLink &&
+                                !pendingOpenAppUpdateState &&
+                                pendingArticleIdState.isNullOrBlank()
+                        )
+                    }
+                    LaunchedEffect(pendingOpenAppUpdateState, pendingInviteLinkState, pendingArticleIdState) {
+                        if (pendingOpenAppUpdateState || pendingInviteLinkState || !pendingArticleIdState.isNullOrBlank()) {
+                            showSplash = false
+                        }
+                    }
                     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
                     DisposableEffect(Unit) {
                         val listener = com.google.firebase.auth.FirebaseAuth.AuthStateListener { firebaseAuth ->
@@ -370,6 +388,21 @@ class MainActivity : ComponentActivity() {
                                     }
                                 )
                             }
+                        }
+
+                        // Content-driven animated broadcast splash screen on cold start
+                        // (runs over live feed so Firestore stories load underneath with zero wait)
+                        AnimatedVisibility(
+                            visible = showSplash,
+                            exit = fadeOut(animationSpec = tween(durationMillis = 420)) +
+                                scaleOut(targetScale = 1.06f, animationSpec = tween(durationMillis = 420)),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            CityVoiceSplashScreen(
+                                appConfig = appConfig,
+                                articles = articlesList,
+                                onSplashFinished = { showSplash = false }
+                            )
                         }
                     }
                 }

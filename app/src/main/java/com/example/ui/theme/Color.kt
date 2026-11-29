@@ -51,3 +51,10 @@ val TopBarGradient = Brush.verticalGradient(
 val CardGlassBorder = Color(0xFF38BDF8).copy(alpha = 0.15f)
 val DarkGlassBorder = Color(0xFF94A3B8).copy(alpha = 0.12f)
 
+// Splash Broadcast Backdrop Palette (matches adaptive launcher icon #1D1A4F)
+val SplashBackdropTop = Color(0xFF1D1A4F)
+val SplashBackdropMid = Color(0xFF13133A)
+val SplashSkylineColor = Color(0xFF282566)
+val SplashWindowGlow = Color(0xFF38BDF8)
+
+

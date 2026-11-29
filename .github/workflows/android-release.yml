@@ -80,7 +80,7 @@ jobs:
           echo "${GRADLE_DIR}/bin" >> "$GITHUB_PATH"
           "${GRADLE_DIR}/bin/gradle" --version
 
-      - name: Restore Firebase config & signing keystore
+      - name: Restore Firebase config, .env.example & signing keystore
         id: keystore
         shell: bash
         env:
@@ -90,12 +90,18 @@ jobs:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          # Ensure .env.example exists for secrets-gradle-plugin even if excluded during push
+          if [ ! -f .env.example ]; then
+            printf 'GEMINI_API_KEY=\n' > .env.example
+            echo "Created fallback .env.example for Secrets Gradle Plugin."
+          fi
+
           if [ ! -f app/google-services.json ]; then
             if [ -n "$GOOGLE_SERVICES_JSON" ]; then
               if printf '%s' "$GOOGLE_SERVICES_JSON" | grep -q '"project_info"'; then
                 printf '%s\n' "$GOOGLE_SERVICES_JSON" > app/google-services.json
               else
-                printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '\r\n ' | base64 -d > app/google-services.json
+                printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '\r\n\t ' | base64 -d > app/google-services.json
               fi
               echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON secret."
             else
@@ -104,20 +110,32 @@ jobs:
             fi
           fi
 
+          if ! python3 -m json.tool app/google-services.json > /dev/null 2>&1; then
+            echo "::error::app/google-services.json is not valid JSON. Re-copy the entire app/google-services.json file into the GOOGLE_SERVICES_JSON secret."
+            exit 1
+          fi
+
           if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
-            printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > my-upload-key.jks
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\r\n\t ' | base64 -d > my-upload-key.jks
             echo "build_type=release" >> "$GITHUB_OUTPUT"
             echo "Using release signing keystore from GitHub repository secrets."
           elif [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
-            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > debug.keystore
+            if ! printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n\t ' | base64 -d > debug.keystore; then
+              echo "::error::DEBUG_KEYSTORE_BASE64 secret could not be base64-decoded. Re-copy the exact base64 string without extra text."
+              exit 1
+            fi
+            if ! keytool -list -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android > /dev/null 2>&1; then
+              echo "::error::Decoded debug.keystore failed keytool validation. Re-copy the full DEBUG_KEYSTORE_BASE64 string from start to finish."
+              exit 1
+            fi
             echo "build_type=debug" >> "$GITHUB_OUTPUT"
-            echo "Using debug signing keystore from DEBUG_KEYSTORE_BASE64 secret."
+            echo "Using verified debug signing keystore from DEBUG_KEYSTORE_BASE64 secret."
           elif [ -f debug.keystore.base64 ]; then
-            tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
+            tr -d '\r\n\t ' < debug.keystore.base64 | base64 -d > debug.keystore
             echo "build_type=debug" >> "$GITHUB_OUTPUT"
             echo "Decoded debug.keystore.base64 so APK upgrades seamlessly over existing installs."
           else
-            echo "::error::Missing signing keystore. In GitHub: Settings -> Secrets and variables -> Actions -> New repository secret -> Name: DEBUG_KEYSTORE_BASE64, Value: paste contents of debug.keystore.base64."
+            echo "::error::Missing signing keystore. Add GitHub secret DEBUG_KEYSTORE_BASE64."
             exit 1
           fi
 
@@ -154,21 +172,33 @@ jobs:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          set +e
           if [ "${{ steps.keystore.outputs.build_type }}" = "release" ]; then
             gradle :app:assembleRelease \
               -PciVersionCode=${{ steps.version.outputs.version_code }} \
               -PciVersionName=${{ steps.version.outputs.version_name }} \
               -PgithubReleaseRepo="${{ github.repository }}" \
-              --no-daemon --stacktrace
-            cp app/build/outputs/apk/release/app-release.apk "${{ steps.version.outputs.apk_name }}"
+              --no-daemon --no-configuration-cache --stacktrace 2>&1 | tee gradle_build.log
+            BUILD_EXIT=${PIPESTATUS[0]}
+            APK_SRC="app/build/outputs/apk/release/app-release.apk"
           else
             gradle :app:assembleDebug \
               -PciVersionCode=${{ steps.version.outputs.version_code }} \
               -PciVersionName=${{ steps.version.outputs.version_name }} \
               -PgithubReleaseRepo="${{ github.repository }}" \
-              --no-daemon --stacktrace
-            cp app/build/outputs/apk/debug/app-debug.apk "${{ steps.version.outputs.apk_name }}"
+              --no-daemon --no-configuration-cache --stacktrace 2>&1 | tee gradle_build.log
+            BUILD_EXIT=${PIPESTATUS[0]}
+            APK_SRC="app/build/outputs/apk/debug/app-debug.apk"
           fi
+          set -e
+
+          if [ "$BUILD_EXIT" -ne 0 ] || [ ! -f "$APK_SRC" ]; then
+            ERR_SUMMARY=$(grep -E '^> |FAILURE:|Exception:|Error:|e: ' gradle_build.log | tail -n 8 | tr '\n' ' ')
+            echo "::error::Gradle build failed: ${ERR_SUMMARY:-See Build Android APK step log}"
+            exit 1
+          fi
+
+          cp "$APK_SRC" "${{ steps.version.outputs.apk_name }}"
 
       - name: Compute APK SHA-256 & prepare release notes
         shell: bash
@@ -202,12 +232,25 @@ jobs:
           TITLE="CityVoice v${{ steps.version.outputs.version_name }} (Build ${{ steps.version.outputs.version_code }})"
           APK_FILE="${{ steps.version.outputs.apk_name }}"
 
+          set +e
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$APK_FILE" --clobber
-            gh release edit "$TAG" --title "$TITLE" --notes-file release_notes.md --latest
+            gh release upload "$TAG" "$APK_FILE" --clobber 2>&1 | tee gh_release.log
+            GH_EXIT=${PIPESTATUS[0]}
+            if [ "$GH_EXIT" -eq 0 ]; then
+              gh release edit "$TAG" --title "$TITLE" --notes-file release_notes.md --latest 2>&1 | tee -a gh_release.log
+              GH_EXIT=${PIPESTATUS[0]}
+            fi
           else
             gh release create "$TAG" "$APK_FILE" \
               --title "$TITLE" \
               --notes-file release_notes.md \
-              --latest
+              --latest 2>&1 | tee gh_release.log
+            GH_EXIT=${PIPESTATUS[0]}
+          fi
+          set -e
+
+          if [ "$GH_EXIT" -ne 0 ]; then
+            ERR_SUMMARY=$(tail -n 6 gh_release.log | tr '\n' ' ')
+            echo "::error::GitHub Release publish failed: ${ERR_SUMMARY:-Ensure Settings -> Actions -> General -> Workflow permissions allows Read and write.}"
+            exit 1
           fi

@@ -18,8 +18,8 @@ android {
     applicationId = "com.aistudio.cityvoice.vnmzqa"
     minSdk = 24
     targetSdk = 34
-    val baseVersionCode = 40
-    val baseVersionName = "3.2.22"
+    val baseVersionCode = 41
+    val baseVersionName = "3.2.23"
     val ciVersionCode = project.findProperty("ciVersionCode")?.toString()?.toIntOrNull()
     val ciVersionName = project.findProperty("ciVersionName")?.toString()?.trim()?.takeIf { it.isNotEmpty() }
     versionCode = ciVersionCode ?: baseVersionCode

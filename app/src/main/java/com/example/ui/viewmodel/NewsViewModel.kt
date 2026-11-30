@@ -958,15 +958,56 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateAppConfig(config: AppConfig, onSuccess: () -> Unit = {}, onError: (String) -> Unit = {}) {
+        val previous = _appConfig.value
         _appConfig.value = config
         com.example.util.CustomFontManager.setGlobalFontName(config.defaultFontFamily)
         recomputeEffectiveUpdateConfigAndNotify()
         viewModelScope.launch {
             try {
-                repository.updateAppConfig(config)
+                val saved = repository.updateAppConfig(config)
+                _appConfig.value = saved
+                com.example.util.CustomFontManager.setGlobalFontName(saved.defaultFontFamily)
+                recomputeEffectiveUpdateConfigAndNotify()
                 onSuccess()
             } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                // Roll back optimistic local state so UI reflects true server state
+                _appConfig.value = previous
+                com.example.util.CustomFontManager.setGlobalFontName(previous.defaultFontFamily)
+                recomputeEffectiveUpdateConfigAndNotify()
                 onError(e.localizedMessage ?: "Failed to save settings")
+            }
+        }
+    }
+
+    fun setAppSuspended(
+        suspended: Boolean,
+        suspensionMessage: String,
+        onSuccess: (AppConfig) -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
+        val previous = _appConfig.value
+        val optimistic = previous.copy(
+            isAppSuspended = suspended,
+            suspensionMessage = suspensionMessage.trim()
+        )
+        _appConfig.value = optimistic
+        recomputeEffectiveUpdateConfigAndNotify()
+        viewModelScope.launch {
+            try {
+                val saved = repository.setAppSuspended(
+                    currentConfig = previous,
+                    suspended = suspended,
+                    suspensionMessage = suspensionMessage
+                )
+                _appConfig.value = saved
+                recomputeEffectiveUpdateConfigAndNotify()
+                onSuccess(saved)
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                _appConfig.value = previous
+                recomputeEffectiveUpdateConfigAndNotify()
+                onError(e.localizedMessage ?: "Failed to update app suspension status")
             }
         }
     }

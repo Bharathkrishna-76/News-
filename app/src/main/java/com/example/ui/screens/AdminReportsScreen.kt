@@ -572,6 +572,34 @@ fun AdminReportsScreen(
                                         }
                                     )
                                 },
+                                onToggleSuspension = { suspendNow, message, onDone, onFail ->
+                                    viewModel.setAppSuspended(
+                                        suspended = suspendNow,
+                                        suspensionMessage = message,
+                                        onSuccess = { saved ->
+                                            try {
+                                                com.example.util.AppNotificationHelper.showSuspensionNotification(
+                                                    context,
+                                                    saved.isAppSuspended,
+                                                    saved.suspensionMessage
+                                                )
+                                            } catch (_: Exception) {}
+                                            val feedback = if (saved.isAppSuspended) {
+                                                "⛔ App Suspended: Killswitch broadcasted to all mobile devices!"
+                                            } else {
+                                                "🟢 App Reactivated: Live feed restored for all users!"
+                                            }
+                                            snackbarMessage = feedback
+                                            android.widget.Toast.makeText(context, feedback, android.widget.Toast.LENGTH_LONG).show()
+                                            onDone()
+                                        },
+                                        onError = { err ->
+                                            snackbarMessage = "❌ Suspension Update Failed: $err"
+                                            android.widget.Toast.makeText(context, "❌ Failed: $err", android.widget.Toast.LENGTH_LONG).show()
+                                            onFail(err)
+                                        }
+                                    )
+                                },
                                 onSaveConfig = { updatedConfig ->
                                     viewModel.updateAppConfig(
                                         updatedConfig,
@@ -2447,6 +2475,7 @@ fun AdminAppConfigTab(
     onUploadImage: ((Uri, (String) -> Unit, (String) -> Unit) -> Unit)? = null,
     onUploadCustomFont: ((Uri, String, (com.example.model.CustomFontItem) -> Unit, (String) -> Unit) -> Unit)? = null,
     onDeleteCustomFont: ((com.example.model.CustomFontItem, () -> Unit, (String) -> Unit) -> Unit)? = null,
+    onToggleSuspension: ((Boolean, String, () -> Unit, (String) -> Unit) -> Unit)? = null,
     onSaveConfig: (AppConfig) -> Unit
 ) {
     val localContext = androidx.compose.ui.platform.LocalContext.current
@@ -2463,6 +2492,7 @@ fun AdminAppConfigTab(
     var scrollingMarqueeText by remember(appConfig.scrollingMarqueeText) { mutableStateOf(appConfig.scrollingMarqueeText) }
     var isAppSuspended by remember(appConfig.isAppSuspended) { mutableStateOf(appConfig.isAppSuspended) }
     var suspensionMessage by remember(appConfig.suspensionMessage) { mutableStateOf(appConfig.suspensionMessage) }
+    var isUpdatingSuspension by remember { mutableStateOf(false) }
     var termsAndConditionsNote by remember(appConfig.termsAndConditionsNote) { mutableStateOf(appConfig.termsAndConditionsNote) }
 
     var isUploadingLogo by remember { mutableStateOf(false) }
@@ -3213,12 +3243,28 @@ fun AdminAppConfigTab(
                     }
                     Switch(
                         checked = isAppSuspended,
+                        enabled = !isUpdatingSuspension,
                         onCheckedChange = { newValue ->
+                            val previousValue = isAppSuspended
                             isAppSuspended = newValue
-                            onSaveConfig(
-                                buildUpdatedConfig(overrideSuspended = newValue)
-                            )
+                            if (onToggleSuspension != null) {
+                                isUpdatingSuspension = true
+                                onToggleSuspension(
+                                    newValue,
+                                    suspensionMessage,
+                                    { isUpdatingSuspension = false },
+                                    {
+                                        isUpdatingSuspension = false
+                                        isAppSuspended = previousValue
+                                    }
+                                )
+                            } else {
+                                onSaveConfig(
+                                    buildUpdatedConfig(overrideSuspended = newValue)
+                                )
+                            }
                         },
+                        modifier = Modifier.testTag("admin_suspend_app_switch"),
                         colors = SwitchDefaults.colors(checkedThumbColor = Color.Red, checkedTrackColor = Color.Red.copy(alpha = 0.3f))
                     )
                 }
@@ -3240,23 +3286,50 @@ fun AdminAppConfigTab(
                 ) {
                     Button(
                         onClick = {
-                            onSaveConfig(
-                                buildUpdatedConfig(overrideSuspended = isAppSuspended)
-                            )
+                            if (onToggleSuspension != null) {
+                                isUpdatingSuspension = true
+                                onToggleSuspension(
+                                    isAppSuspended,
+                                    suspensionMessage,
+                                    { isUpdatingSuspension = false },
+                                    {
+                                        isUpdatingSuspension = false
+                                        isAppSuspended = appConfig.isAppSuspended
+                                    }
+                                )
+                            } else {
+                                onSaveConfig(
+                                    buildUpdatedConfig(overrideSuspended = isAppSuspended)
+                                )
+                            }
                         },
+                        enabled = !isUpdatingSuspension,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = if (isAppSuspended) Color.Red else SuccessGreen
                         ),
-                        shape = RoundedCornerShape(10.dp)
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.testTag("admin_suspend_broadcast_button")
                     ) {
-                        Icon(
-                            if (isAppSuspended) Icons.Default.Block else Icons.Default.CheckCircle,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
+                        if (isUpdatingSuspension) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                color = Color.White,
+                                strokeWidth = 2.dp
+                            )
+                        } else {
+                            Icon(
+                                if (isAppSuspended) Icons.Default.Block else Icons.Default.CheckCircle,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            if (isAppSuspended) "Broadcast Suspension Now" else "Set App Active Now",
+                            when {
+                                isUpdatingSuspension -> "Syncing Status..."
+                                isAppSuspended -> "Broadcast Suspension Now"
+                                else -> "Set App Active Now"
+                            },
                             fontWeight = FontWeight.Bold,
                             fontSize = 12.sp
                         )

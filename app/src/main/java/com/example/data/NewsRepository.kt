@@ -2563,74 +2563,215 @@ class NewsRepository(
         awaitClose { reg.remove() }
     }
 
-    suspend fun updateAppConfig(config: AppConfig) {
-        requireUserId()
-        try {
-            auth.currentUser?.getIdToken(false)?.await()
-        } catch (_: Exception) {}
-
-        val now = System.currentTimeMillis()
+    private fun buildCanonicalAppConfigPayload(
+        config: AppConfig,
+        now: Long
+    ): Pair<AppConfig, Map<String, Any>> {
         val safeTerms = config.termsAndConditionsNote.trim()
             .ifBlank { AppConfig.DEFAULT_TERMS_AND_CONDITIONS }
             .take(10000)
         val safeAppName = config.appName.trim().ifBlank { "CityVoice" }.take(80)
-        val safeApkUrl = config.updateApkUrl.trim().take(1000)
+        val rawApkUrl = config.updateApkUrl.trim().take(1000)
+        // Enforce firestore.rules regex (`^https://.*` or empty) so stale/malformed URLs never trigger PERMISSION_DENIED
+        val safeApkUrl = if (rawApkUrl.isNotEmpty() && com.example.util.SecurityHelper.isSafeRemoteHttpsUrl(rawApkUrl)) {
+            rawApkUrl
+        } else {
+            ""
+        }
+        // Enforce firestore.rules identifier regex (`^[a-zA-Z0-9._-]+$` or empty)
+        val rawOwner = config.githubRepoOwner.trim().take(100)
+        val rawRepo = config.githubRepoName.trim().take(100)
+        val parsedSlug = if (rawOwner.contains("/") || rawRepo.contains("/")) {
+            com.example.util.GitHubReleaseService.parseOwnerAndRepo(rawOwner.ifBlank { rawRepo })
+        } else {
+            null
+        }
+        val safeGithubOwner = (parsedSlug?.first ?: rawOwner).take(100).takeIf {
+            it.isEmpty() || com.example.util.GitHubReleaseService.isValidGitHubIdentifier(it)
+        }.orEmpty()
+        val safeGithubRepo = (parsedSlug?.second ?: rawRepo).take(100).takeIf {
+            it.isEmpty() || com.example.util.GitHubReleaseService.isValidGitHubIdentifier(it)
+        }.orEmpty()
 
-        val configWithTimestamp = config.copy(
+        val safeUpdateSource = config.updateSource.trim().uppercase()
+            .takeIf { it in listOf("DRIVE", "GITHUB", "HYBRID") }
+            ?: "GITHUB"
+        val safeCustomLogo = config.customLogoUrl.trim().take(900000)
+        val safeSuspensionMsg = config.suspensionMessage.trim().take(1000)
+        val effectiveForce = if (config.isAppSuspended) false else config.isUpdateForce
+        val effectiveBroadcast = if (config.isAppSuspended) false else config.updateBroadcastActive
+
+        val sanitized = config.copy(
             appName = safeAppName,
+            tagline = config.tagline.trim().take(200),
+            aboutText = config.aboutText.trim().take(2000),
+            helpContactEmail = config.helpContactEmail.trim().take(150),
+            helpContactPhone = config.helpContactPhone.trim().take(50),
+            helplineAddress = config.helplineAddress.trim().take(300),
+            appVersion = config.appVersion.trim().take(40),
+            secretPin = config.secretPin.trim().take(20),
+            customLogoUrl = safeCustomLogo,
+            defaultFontFamily = config.defaultFontFamily.trim().take(80),
+            scrollingMarqueeText = config.scrollingMarqueeText.trim().take(1000),
+            latestVersion = config.latestVersion.trim().take(40),
+            latestVersionCode = config.latestVersionCode.coerceAtLeast(0),
+            updateTitle = config.updateTitle.trim().take(200),
+            updateNotes = config.updateNotes.trim().take(2000),
             updateApkUrl = safeApkUrl,
+            activeReleaseId = config.activeReleaseId.trim().take(128),
+            activeDriveFileId = config.activeDriveFileId.trim().take(200),
+            activeApkFileName = config.activeApkFileName.trim().take(200),
+            activeApkSizeBytes = config.activeApkSizeBytes.coerceAtLeast(0L),
+            activeApkSha256 = config.activeApkSha256.trim().take(128),
+            previousReleaseId = config.previousReleaseId.trim().take(128),
+            rollbackNotice = config.rollbackNotice.trim().take(500),
+            isUpdateForce = effectiveForce,
+            updateBroadcastActive = effectiveBroadcast,
+            githubRepoOwner = safeGithubOwner,
+            githubRepoName = safeGithubRepo,
+            updateSource = safeUpdateSource,
+            suspensionMessage = safeSuspensionMsg,
             termsAndConditionsNote = safeTerms,
             updatedAtMillis = now
         )
-        saveCachedAppConfig(configWithTimestamp)
 
-        val payload = mapOf(
-            "appName" to safeAppName,
-            "tagline" to config.tagline.trim().take(200),
-            "aboutText" to config.aboutText.trim().take(2000),
-            "helpContactEmail" to config.helpContactEmail.trim().take(150),
-            "helpContactPhone" to config.helpContactPhone.trim().take(50),
-            "helplineAddress" to config.helplineAddress.trim().take(300),
-            "appVersion" to config.appVersion.trim().take(40),
-            "secretPin" to config.secretPin.trim().take(20),
-            "customLogoUrl" to config.customLogoUrl.trim().take(950000),
-            "defaultFontFamily" to config.defaultFontFamily.trim().take(80),
-            "scrollingMarqueeText" to config.scrollingMarqueeText.trim().take(1000),
-            "latestVersion" to config.latestVersion.trim().take(40),
-            "latestVersionCode" to config.latestVersionCode.coerceAtLeast(0),
-            "updateTitle" to config.updateTitle.trim().take(200),
-            "updateNotes" to config.updateNotes.trim().take(2000),
-            "updateApkUrl" to safeApkUrl,
-            "activeReleaseId" to config.activeReleaseId.trim().take(128),
-            "activeDriveFileId" to config.activeDriveFileId.trim().take(200),
-            "activeApkFileName" to config.activeApkFileName.trim().take(200),
-            "activeApkSizeBytes" to config.activeApkSizeBytes.coerceAtLeast(0L),
-            "activeApkSha256" to config.activeApkSha256.trim().take(128),
-            "previousReleaseId" to config.previousReleaseId.trim().take(128),
-            "rollbackNotice" to config.rollbackNotice.trim().take(500),
-            "isUpdateForce" to (if (config.isAppSuspended) false else config.isUpdateForce),
-            "updateBroadcastActive" to (if (config.isAppSuspended) false else config.updateBroadcastActive),
-            "githubRepoOwner" to config.githubRepoOwner.trim().take(100),
-            "githubRepoName" to config.githubRepoName.trim().take(100),
-            "githubReleasesEnabled" to config.githubReleasesEnabled,
-            "githubAutoCheckEnabled" to config.githubAutoCheckEnabled,
-            "githubIncludePrereleases" to config.githubIncludePrereleases,
-            "updateSource" to config.updateSource.trim().uppercase().takeIf { it in listOf("DRIVE", "GITHUB", "HYBRID") }.orEmpty().ifBlank { "DRIVE" },
-            "isAppSuspended" to config.isAppSuspended,
-            "suspensionMessage" to config.suspensionMessage.trim().take(1000),
-            "termsAndConditionsNote" to safeTerms,
+        val payload = mapOf<String, Any>(
+            "appName" to sanitized.appName,
+            "tagline" to sanitized.tagline,
+            "aboutText" to sanitized.aboutText,
+            "helpContactEmail" to sanitized.helpContactEmail,
+            "helpContactPhone" to sanitized.helpContactPhone,
+            "helplineAddress" to sanitized.helplineAddress,
+            "appVersion" to sanitized.appVersion,
+            "secretPin" to sanitized.secretPin,
+            "customLogoUrl" to sanitized.customLogoUrl,
+            "defaultFontFamily" to sanitized.defaultFontFamily,
+            "scrollingMarqueeText" to sanitized.scrollingMarqueeText,
+            "latestVersion" to sanitized.latestVersion,
+            "latestVersionCode" to sanitized.latestVersionCode,
+            "updateTitle" to sanitized.updateTitle,
+            "updateNotes" to sanitized.updateNotes,
+            "updateApkUrl" to sanitized.updateApkUrl,
+            "activeReleaseId" to sanitized.activeReleaseId,
+            "activeDriveFileId" to sanitized.activeDriveFileId,
+            "activeApkFileName" to sanitized.activeApkFileName,
+            "activeApkSizeBytes" to sanitized.activeApkSizeBytes,
+            "activeApkSha256" to sanitized.activeApkSha256,
+            "previousReleaseId" to sanitized.previousReleaseId,
+            "rollbackNotice" to sanitized.rollbackNotice,
+            "isUpdateForce" to sanitized.isUpdateForce,
+            "updateBroadcastActive" to sanitized.updateBroadcastActive,
+            "githubRepoOwner" to sanitized.githubRepoOwner,
+            "githubRepoName" to sanitized.githubRepoName,
+            "githubReleasesEnabled" to sanitized.githubReleasesEnabled,
+            "githubAutoCheckEnabled" to sanitized.githubAutoCheckEnabled,
+            "githubIncludePrereleases" to sanitized.githubIncludePrereleases,
+            "updateSource" to sanitized.updateSource,
+            "isAppSuspended" to sanitized.isAppSuspended,
+            "suspensionMessage" to sanitized.suspensionMessage,
+            "termsAndConditionsNote" to sanitized.termsAndConditionsNote,
+            "updatedAtMillis" to now,
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        return sanitized to payload
+    }
+
+    suspend fun updateAppConfig(config: AppConfig): AppConfig {
+        requireUserId()
+        val user = auth.currentUser
+        if (user == null || !user.isEmailVerified || !isUserAdmin(user.email)) {
+            throw SecurityException("Only verified SuperAdmin (echo.cloud76@gmail.com) can update App Configuration.")
+        }
+        try {
+            user.getIdToken(false).await()
+        } catch (_: Exception) {}
+
+        val now = System.currentTimeMillis()
+        val (sanitized, payload) = buildCanonicalAppConfigPayload(config, now)
+        val docRef = db.collection("app_config").document("general")
+
+        // Overwrite full canonical document (never merge) so stale/legacy fields
+        // in existing Firestore docs cannot trigger hasOnly() PERMISSION_DENIED.
+        try {
+            docRef.set(payload).await()
+        } catch (firstErr: Exception) {
+            if (firstErr is kotlinx.coroutines.CancellationException) throw firstErr
+            val isPermDenied = firstErr is com.google.firebase.firestore.FirebaseFirestoreException &&
+                firstErr.code == com.google.firebase.firestore.FirebaseFirestoreException.Code.PERMISSION_DENIED
+            if (isPermDenied) {
+                // Force-refresh ID token once in case email_verified / auth claim was stale
+                try {
+                    user.getIdToken(true).await()
+                } catch (_: Exception) {}
+                docRef.set(payload).await()
+            } else {
+                throw firstErr
+            }
+        }
+
+        // Persist local cache only AFTER Firestore confirms the write
+        saveCachedAppConfig(sanitized)
+        if (sanitized.isAppSuspended) {
+            logSecurityAuditEvent("APP_KILLSWITCH_ENABLED", "general", "App suspended by SuperAdmin")
+        }
+        return sanitized
+    }
+
+    /**
+     * Dedicated killswitch mutation for toggling App Suspension cleanly without failing
+     * on unrelated legacy or oversized Brand Kit fields.
+     */
+    suspend fun setAppSuspended(
+        currentConfig: AppConfig,
+        suspended: Boolean,
+        suspensionMessage: String
+    ): AppConfig {
+        requireUserId()
+        val user = auth.currentUser
+        if (user == null || !user.isEmailVerified || !isUserAdmin(user.email)) {
+            throw SecurityException("Only verified SuperAdmin (echo.cloud76@gmail.com) can suspend or reactivate the app.")
+        }
+        try {
+            user.getIdToken(true).await()
+        } catch (_: Exception) {}
+
+        val now = System.currentTimeMillis()
+        val safeMsg = suspensionMessage.trim().take(1000)
+        val updatedConfig = currentConfig.copy(
+            isAppSuspended = suspended,
+            suspensionMessage = safeMsg,
+            isUpdateForce = if (suspended) false else currentConfig.isUpdateForce,
+            updateBroadcastActive = if (suspended) false else currentConfig.updateBroadcastActive,
+            updatedAtMillis = now
+        )
+        val (sanitized, canonicalPayload) = buildCanonicalAppConfigPayload(updatedConfig, now)
+        val docRef = db.collection("app_config").document("general")
+
+        val killswitchPatch = mapOf<String, Any>(
+            "isAppSuspended" to sanitized.isAppSuspended,
+            "suspensionMessage" to sanitized.suspensionMessage,
+            "isUpdateForce" to sanitized.isUpdateForce,
+            "updateBroadcastActive" to sanitized.updateBroadcastActive,
             "updatedAtMillis" to now,
             "updatedAt" to FieldValue.serverTimestamp()
         )
 
-        // Overwrite full canonical document (never merge) so stale/legacy fields
-        // in existing Firestore docs cannot trigger hasOnly() PERMISSION_DENIED.
-        db.collection("app_config").document("general")
-            .set(payload)
-            .await()
-        if (config.isAppSuspended) {
-            logSecurityAuditEvent("APP_KILLSWITCH_ENABLED", "general", "App suspended by SuperAdmin")
+        try {
+            // Try targeted atomic killswitch update first; if document does not exist yet or fails,
+            // fall back to full sanitized canonical set() overwrite.
+            docRef.update(killswitchPatch).await()
+        } catch (updateErr: Exception) {
+            if (updateErr is kotlinx.coroutines.CancellationException) throw updateErr
+            docRef.set(canonicalPayload).await()
         }
+
+        saveCachedAppConfig(sanitized)
+        logSecurityAuditEvent(
+            action = if (sanitized.isAppSuspended) "APP_KILLSWITCH_ENABLED" else "APP_KILLSWITCH_DISABLED",
+            targetId = "general",
+            details = if (sanitized.isAppSuspended) "App suspended by SuperAdmin" else "App reactivated by SuperAdmin"
+        )
+        return sanitized
     }
 
     // --- Image Handling ---

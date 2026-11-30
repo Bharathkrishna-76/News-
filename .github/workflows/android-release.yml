@@ -6,10 +6,10 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: "Release tag (e.g. v3.2.22)"
+        description: "Release tag (e.g. v3.2.23)"
         required: true
         type: string
-        default: "v3.2.22"
+        default: "v3.2.23"
       build_type:
         description: "Build variant (auto uses release if signing secrets exist, else signed debug APK)"
         required: true
@@ -183,8 +183,8 @@ jobs:
             BASE_VERSION_CODE=$(grep -E 'versionCode\s*=\s*[0-9]+' app/build.gradle.kts | head -n 1 | sed -E 's/[^0-9]*([0-9]+).*/\1/' || true)
           fi
 
-          BASE_VERSION_NAME="${BASE_VERSION_NAME:-3.2.22}"
-          BASE_VERSION_CODE="${BASE_VERSION_CODE:-40}"
+          BASE_VERSION_NAME="${BASE_VERSION_NAME:-3.2.23}"
+          BASE_VERSION_CODE="${BASE_VERSION_CODE:-41}"
           CI_VERSION_CODE=$((BASE_VERSION_CODE + ${{ github.run_number }}))
 
           CLEAN_INPUT_TAG=$(printf '%s' "$INPUT_TAG" | tr -d ' \r\n')

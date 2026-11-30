@@ -139,6 +139,18 @@ service cloud.firestore {
       return !(field in data) || data[field] == null || data[field] is bool;
     }
 
+    function isOptStrVal(v, maxLen) {
+      return v == null || (v is string && v.size() <= maxLen);
+    }
+
+    function isOptBoolVal(v) {
+      return v == null || v is bool;
+    }
+
+    function isOptNonNegInt(v) {
+      return v == null || (v is int && v >= 0);
+    }
+
     function isServerTime(ts) {
       return ts is timestamp && ts <= request.time;
     }
@@ -303,6 +315,11 @@ service cloud.firestore {
     }
 
     function isValidAppConfig(data) {
+      let apkUrl = data.get('updateApkUrl', '');
+      let ghOwner = data.get('githubRepoOwner', '');
+      let ghName = data.get('githubRepoName', '');
+      let vc = data.get('latestVersionCode', 0);
+      let src = data.get('updateSource', '');
       return data.keys().hasAll(['appName', 'isAppSuspended', 'termsAndConditionsNote', 'updatedAt']) &&
              data.keys().hasOnly([
                'appName', 'tagline', 'aboutText', 'helpContactEmail',
@@ -317,40 +334,53 @@ service cloud.firestore {
                'isAppSuspended', 'suspensionMessage', 'termsAndConditionsNote', 'updatedAtMillis', 'updatedAt'
              ]) &&
              isValidStr(data.appName, 1, 80) &&
-             isOptStr(data, 'tagline', 200) &&
-             isOptStr(data, 'aboutText', 2000) &&
-             isOptStr(data, 'helpContactEmail', 150) &&
-             isOptStr(data, 'helpContactPhone', 50) &&
-             isOptStr(data, 'helplineAddress', 300) &&
-             isOptStr(data, 'appVersion', 40) &&
-             isOptStr(data, 'secretPin', 20) &&
-             isOptStr(data, 'customLogoUrl', 950000) &&
-             isOptStr(data, 'defaultFontFamily', 80) &&
-             isOptStr(data, 'scrollingMarqueeText', 1000) &&
-             isOptStr(data, 'latestVersion', 40) &&
-             (!('latestVersionCode' in data) || (data.latestVersionCode is int && data.latestVersionCode >= 0 && data.latestVersionCode <= 2147483647)) &&
-             isOptStr(data, 'updateTitle', 200) &&
-             isOptStr(data, 'updateNotes', 2000) &&
-             (!('updateApkUrl' in data) || data.updateApkUrl == null || data.updateApkUrl == '' || (data.updateApkUrl is string && data.updateApkUrl.size() <= 1000 && data.updateApkUrl.matches('^https://.*'))) &&
-             isOptStr(data, 'activeReleaseId', 128) &&
-             isOptStr(data, 'activeDriveFileId', 200) &&
-             isOptStr(data, 'activeApkFileName', 200) &&
-             (!('activeApkSizeBytes' in data) || (data.activeApkSizeBytes is int && data.activeApkSizeBytes >= 0)) &&
-             isOptStr(data, 'activeApkSha256', 128) &&
-             isOptStr(data, 'previousReleaseId', 128) &&
-             isOptStr(data, 'rollbackNotice', 500) &&
-             isOptBool(data, 'isUpdateForce') &&
-             isOptBool(data, 'updateBroadcastActive') &&
-             (!('githubRepoOwner' in data) || data.githubRepoOwner == null || data.githubRepoOwner == '' || (data.githubRepoOwner is string && data.githubRepoOwner.size() <= 100 && data.githubRepoOwner.matches('^[a-zA-Z0-9._-]+$'))) &&
-             (!('githubRepoName' in data) || data.githubRepoName == null || data.githubRepoName == '' || (data.githubRepoName is string && data.githubRepoName.size() <= 100 && data.githubRepoName.matches('^[a-zA-Z0-9._-]+$'))) &&
-             isOptBool(data, 'githubReleasesEnabled') &&
-             isOptBool(data, 'githubAutoCheckEnabled') &&
-             isOptBool(data, 'githubIncludePrereleases') &&
-             (!('updateSource' in data) || data.updateSource == null || data.updateSource in ['', 'DRIVE', 'GITHUB', 'HYBRID']) &&
+             isOptStrVal(data.get('tagline', ''), 200) &&
+             isOptStrVal(data.get('aboutText', ''), 2000) &&
+             isOptStrVal(data.get('helpContactEmail', ''), 150) &&
+             isOptStrVal(data.get('helpContactPhone', ''), 50) &&
+             isOptStrVal(data.get('helplineAddress', ''), 300) &&
+             isOptStrVal(data.get('appVersion', ''), 40) &&
+             isOptStrVal(data.get('secretPin', ''), 20) &&
+             isOptStrVal(data.get('customLogoUrl', ''), 950000) &&
+             isOptStrVal(data.get('defaultFontFamily', ''), 80) &&
+             isOptStrVal(data.get('scrollingMarqueeText', ''), 1000) &&
+             isOptStrVal(data.get('latestVersion', ''), 40) &&
+             (vc == null || (vc is int && vc >= 0 && vc <= 2147483647)) &&
+             isOptStrVal(data.get('updateTitle', ''), 200) &&
+             isOptStrVal(data.get('updateNotes', ''), 2000) &&
+             (apkUrl == null || apkUrl == '' || (apkUrl is string && apkUrl.size() <= 1000 && apkUrl.matches('^https://.*'))) &&
+             isOptStrVal(data.get('activeReleaseId', ''), 128) &&
+             isOptStrVal(data.get('activeDriveFileId', ''), 200) &&
+             isOptStrVal(data.get('activeApkFileName', ''), 200) &&
+             isOptNonNegInt(data.get('activeApkSizeBytes', 0)) &&
+             isOptStrVal(data.get('activeApkSha256', ''), 128) &&
+             isOptStrVal(data.get('previousReleaseId', ''), 128) &&
+             isOptStrVal(data.get('rollbackNotice', ''), 500) &&
+             isOptBoolVal(data.get('isUpdateForce', false)) &&
+             isOptBoolVal(data.get('updateBroadcastActive', false)) &&
+             (ghOwner == null || ghOwner == '' || (ghOwner is string && ghOwner.size() <= 100 && ghOwner.matches('^[a-zA-Z0-9._-]+$'))) &&
+             (ghName == null || ghName == '' || (ghName is string && ghName.size() <= 100 && ghName.matches('^[a-zA-Z0-9._-]+$'))) &&
+             isOptBoolVal(data.get('githubReleasesEnabled', false)) &&
+             isOptBoolVal(data.get('githubAutoCheckEnabled', false)) &&
+             isOptBoolVal(data.get('githubIncludePrereleases', false)) &&
+             (src == null || src in ['', 'DRIVE', 'GITHUB', 'HYBRID']) &&
              data.isAppSuspended is bool &&
-             isOptStr(data, 'suspensionMessage', 1000) &&
+             isOptStrVal(data.get('suspensionMessage', ''), 1000) &&
              isValidStr(data.termsAndConditionsNote, 1, 10000) &&
-             (!('updatedAtMillis' in data) || (data.updatedAtMillis is int && data.updatedAtMillis >= 0)) &&
+             isOptNonNegInt(data.get('updatedAtMillis', 0)) &&
+             isServerTime(data.updatedAt);
+    }
+
+    function isValidAppConfigKillswitchUpdate(data) {
+      return data.diff(existing()).affectedKeys().hasOnly([
+               'isAppSuspended', 'suspensionMessage', 'isUpdateForce',
+               'updateBroadcastActive', 'updatedAtMillis', 'updatedAt'
+             ]) &&
+             data.isAppSuspended is bool &&
+             isOptStrVal(data.get('suspensionMessage', ''), 1000) &&
+             isOptBoolVal(data.get('isUpdateForce', false)) &&
+             isOptBoolVal(data.get('updateBroadcastActive', false)) &&
+             isOptNonNegInt(data.get('updatedAtMillis', 0)) &&
              isServerTime(data.updatedAt);
     }
 
@@ -572,9 +602,15 @@ service cloud.firestore {
     match /app_config/{configId} {
       allow get: if isSignedIn() && isValidId(configId);
       allow list: if isSuperAdmin();
-      allow create, update: if isSuperAdmin() &&
-                               isValidId(configId) &&
-                               isValidAppConfig(incoming());
+      allow create: if isSuperAdmin() &&
+                       isValidId(configId) &&
+                       isValidAppConfig(incoming());
+      allow update: if isSuperAdmin() &&
+                       isValidId(configId) &&
+                       (
+                         isValidAppConfigKillswitchUpdate(incoming()) ||
+                         isValidAppConfig(incoming())
+                       );
       allow delete: if false;
     }
 

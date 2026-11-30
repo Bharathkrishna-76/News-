@@ -1256,6 +1256,104 @@ test("Role-based login: null-safe self invite/license lookup, legacy invite acti
   );
 });
 
+// --- 13. APP SUSPENSION KILLSWITCH & FULL 36-FIELD CANONICAL APP_CONFIG PARITY ---
+
+test("App suspension killswitch: SuperAdmin atomic update succeeds even with legacy doc fields, full 36-field Kotlin payload succeeds, non-admin and tampered updates rejected", async () => {
+  const adminDb = adminContext().firestore();
+  const aliceDb = verifiedContext(ALICE_UID, ALICE_EMAIL).firestore();
+
+  // Seed a legacy/dirty app_config/general doc (e.g. old downloadUrl/suspended/non-https updateApkUrl)
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("app_config").doc("general").set({
+      appName: "CityVoice",
+      suspended: false,
+      downloadUrl: "http://legacy-non-https.example.com/old.apk",
+      updateApkUrl: "http://legacy-non-https.example.com/old.apk",
+      isAppSuspended: false,
+      termsAndConditionsNote: "Legacy Terms",
+    });
+  });
+
+  // SuperAdmin atomic killswitch update MUST succeed cleanly even with legacy/dirty fields on existing doc
+  await assertSucceeds(
+    adminDb.collection("app_config").doc("general").update({
+      isAppSuspended: true,
+      suspensionMessage: "Scheduled maintenance for 15 minutes",
+      isUpdateForce: false,
+      updateBroadcastActive: false,
+      updatedAtMillis: Date.now(),
+      updatedAt: tsNow(),
+    })
+  );
+
+  // Reader/non-admin CANNOT toggle suspension killswitch
+  await assertFails(
+    aliceDb.collection("app_config").doc("general").update({
+      isAppSuspended: false,
+      suspensionMessage: "",
+      isUpdateForce: false,
+      updateBroadcastActive: false,
+      updatedAtMillis: Date.now(),
+      updatedAt: tsNow(),
+    })
+  );
+
+  // Future timestamp on killswitch update is rejected
+  await assertFails(
+    adminDb.collection("app_config").doc("general").update({
+      isAppSuspended: false,
+      suspensionMessage: "",
+      isUpdateForce: false,
+      updateBroadcastActive: false,
+      updatedAtMillis: Date.now(),
+      updatedAt: new Date(Date.now() + 60000),
+    })
+  );
+
+  // Full 36-field canonical Kotlin NewsRepository.updateAppConfig() payload succeeds
+  await assertSucceeds(
+    adminDb.collection("app_config").doc("general").set({
+      appName: "CityVoice",
+      tagline: "Live Local News & Public Voice",
+      aboutText: "Independent hyper-local news network.",
+      helpContactEmail: "echo.cloud76@gmail.com",
+      helpContactPhone: "+91 98450 12345",
+      helplineAddress: "City Media Complex",
+      appVersion: "v3.2.23",
+      secretPin: "7676",
+      customLogoUrl: "",
+      defaultFontFamily: "Default",
+      scrollingMarqueeText: "Welcome to CityVoice",
+      latestVersion: "3.2.23",
+      latestVersionCode: 41,
+      updateTitle: "CityVoice Update",
+      updateNotes: "Fixes app suspension sync",
+      updateApkUrl: "https://github.com/Bharathkrishna-76/News-/releases/latest/download/CityVoice.apk",
+      activeReleaseId: "gh_rel_41",
+      activeDriveFileId: "",
+      activeApkFileName: "CityVoice.apk",
+      activeApkSizeBytes: 20480000,
+      activeApkSha256: "abcdef0123456789",
+      previousReleaseId: "",
+      rollbackNotice: "",
+      isUpdateForce: false,
+      updateBroadcastActive: false,
+      githubRepoOwner: "Bharathkrishna-76",
+      githubRepoName: "News-",
+      githubReleasesEnabled: true,
+      githubAutoCheckEnabled: true,
+      githubIncludePrereleases: false,
+      updateSource: "GITHUB",
+      isAppSuspended: true,
+      suspensionMessage: "Scheduled maintenance",
+      termsAndConditionsNote: "CityVoice Terms & Conditions",
+      updatedAtMillis: Date.now(),
+      updatedAt: tsNow(),
+    })
+  );
+});
+
+
 
 
 

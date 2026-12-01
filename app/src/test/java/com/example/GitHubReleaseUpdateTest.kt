@@ -69,7 +69,7 @@ class GitHubReleaseUpdateTest {
                   "name": "CityVoice-v3.2.17-release.apk",
                   "content_type": "application/vnd.android.package-archive",
                   "size": 15400000,
-                  "digest": "sha256:abcdef1234567890",
+                  "digest": "sha256:abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890",
                   "browser_download_url": "https://github.com/cityvoice-org/CityVoice/releases/download/v3.2.17/CityVoice-v3.2.17-release.apk"
                 }
               ]
@@ -82,7 +82,7 @@ class GitHubReleaseUpdateTest {
         assertEquals("3.2.17", parsed.versionName)
         assertEquals(35, parsed.versionCode)
         assertEquals("CityVoice-v3.2.17-release.apk", parsed.apkFileName)
-        assertEquals("abcdef1234567890", parsed.apkSha256)
+        assertEquals("abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890", parsed.apkSha256)
         assertEquals(15400000L, parsed.apkSizeBytes)
     }
 
@@ -148,7 +148,9 @@ class GitHubReleaseUpdateTest {
             val result = GitHubReleaseService.fetchLatestRelease(
                 owner = "cityvoice-org",
                 repo = "CityVoice",
-                apiBaseUrl = baseUrl
+                apiBaseUrl = baseUrl,
+                client = okhttp3.OkHttpClient.Builder().build(),
+                allowInsecureBaseUrlForTest = true
             )
             assertTrue("Expected fetchLatestRelease success, got: ${result.exceptionOrNull()}", result.isSuccess)
             val info = result.getOrThrow()
@@ -248,6 +250,81 @@ class GitHubReleaseUpdateTest {
 
         AppNotificationHelper.cancelAppUpdateNotification(context)
         assertTrue(shadowNm.allNotifications.isEmpty())
+    }
+
+    @Test
+    fun parseAndVerifySignedManifest_verifiesJsonSignatureAndRejectsTamperedOrUntrustedHost() {
+        val kpg = java.security.KeyPairGenerator.getInstance("EC")
+        kpg.initialize(java.security.spec.ECGenParameterSpec("secp256r1"))
+        val officialPair = kpg.generateKeyPair()
+        val attackerPair = kpg.generateKeyPair()
+
+        val officialPubB64 = java.util.Base64.getEncoder().encodeToString(officialPair.public.encoded)
+        val attackerPubB64 = java.util.Base64.getEncoder().encodeToString(attackerPair.public.encoded)
+
+        val apkUrl = "https://github.com/Bharathkrishna-76/News-/releases/download/v3.2.25/CityVoice-v3.2.25-b44.apk"
+        val sha256 = "a".repeat(64)
+        val canonical = com.example.util.SecurityHelper.canonicalManifestSigningPayload(
+            versionCode = 44,
+            versionName = "3.2.25",
+            apkDownloadUrl = apkUrl,
+            sha256 = sha256,
+            mandatory = true,
+            minVersionCode = 40
+        )
+
+        val signer = java.security.Signature.getInstance("SHA256withECDSA")
+        signer.initSign(officialPair.private)
+        signer.update(canonical.toByteArray(Charsets.UTF_8))
+        val sigB64 = java.util.Base64.getEncoder().encodeToString(signer.sign())
+
+        val validJson = """
+            {
+              "schemaVersion": 1,
+              "versionCode": 44,
+              "versionName": "3.2.25",
+              "apkFileName": "CityVoice-v3.2.25-b44.apk",
+              "apkDownloadUrl": "$apkUrl",
+              "apkSizeBytes": 24000000,
+              "sha256": "$sha256",
+              "mandatory": true,
+              "minVersionCode": 40,
+              "signatureAlgorithm": "SHA256withECDSA",
+              "signature": "$sigB64"
+            }
+        """.trimIndent()
+
+        val verified = GitHubReleaseService.parseAndVerifySignedManifest(validJson, officialPubB64, requireTrustedHost = true)
+        assertNotNull("Valid signed JSON manifest must verify", verified)
+        assertEquals(44, verified!!.versionCode)
+        assertEquals("3.2.25", verified.versionName)
+        assertEquals(sha256, verified.sha256)
+        assertTrue(verified.mandatory)
+        assertEquals(40, verified.minVersionCode)
+
+        // Tampered SHA-256 must be rejected
+        assertNull(GitHubReleaseService.parseAndVerifySignedManifest(validJson.replace(sha256, "b".repeat(64)), officialPubB64))
+        // Wrong public key must be rejected
+        assertNull(GitHubReleaseService.parseAndVerifySignedManifest(validJson, attackerPubB64))
+        // Untrusted non-GitHub host must be rejected even with a valid signature
+        val evilUrl = "https://evil.example.com/CityVoice.apk"
+        val evilCanonical = com.example.util.SecurityHelper.canonicalManifestSigningPayload(44, "3.2.25", evilUrl, sha256, false, 0)
+        val evilSigner = java.security.Signature.getInstance("SHA256withECDSA")
+        evilSigner.initSign(officialPair.private)
+        evilSigner.update(evilCanonical.toByteArray(Charsets.UTF_8))
+        val evilSig = java.util.Base64.getEncoder().encodeToString(evilSigner.sign())
+        val evilJson = """
+            {
+              "versionCode": 44,
+              "versionName": "3.2.25",
+              "apkDownloadUrl": "$evilUrl",
+              "sha256": "$sha256",
+              "mandatory": false,
+              "minVersionCode": 0,
+              "signature": "$evilSig"
+            }
+        """.trimIndent()
+        assertNull(GitHubReleaseService.parseAndVerifySignedManifest(evilJson, officialPubB64, requireTrustedHost = true))
     }
 }
 

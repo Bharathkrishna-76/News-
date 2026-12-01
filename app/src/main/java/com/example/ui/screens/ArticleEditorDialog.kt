@@ -61,10 +61,15 @@ fun ArticleEditorDialog(
     var isPublishing by remember(editKey) { mutableStateOf(false) }
     var titleError by remember(editKey) { mutableStateOf(false) }
     var contentError by remember(editKey) { mutableStateOf(false) }
+    var youtubeError by remember(editKey) { mutableStateOf<String?>(null) }
+    var imageUrlError by remember(editKey) { mutableStateOf<String?>(null) }
 
-    // Auto-extract thumbnail as user types or pastes YouTube URL
-    val autoYoutubeThumb = remember(youtubeUrl) {
-        if (youtubeUrl.isNotBlank()) NewsArticle.extractYouTubeThumbnail(youtubeUrl) else ""
+    // Normalize & auto-extract thumbnail as user types or pastes YouTube URL
+    val normalizedYoutubePreview = remember(youtubeUrl) {
+        if (youtubeUrl.isNotBlank()) com.example.util.SecurityHelper.normalizeHttpsYoutubeUrl(youtubeUrl) else null
+    }
+    val autoYoutubeThumb = remember(normalizedYoutubePreview) {
+        if (!normalizedYoutubePreview.isNullOrBlank()) NewsArticle.extractYouTubeThumbnail(normalizedYoutubePreview) else ""
     }
 
     val categories = listOf("Local", "Politics", "Weather", "Culture", "Tech", "Crime", "Sports", "Business")
@@ -125,11 +130,7 @@ fun ArticleEditorDialog(
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable {
                                     newsType = typeKey
-                                    if (typeKey == "BREAKING") {
-                                        isBreaking = true
-                                    } else if (typeKey == "FEED") {
-                                        isBreaking = false
-                                    }
+                                    isBreaking = (typeKey == "BREAKING")
                                 },
                             shape = RoundedCornerShape(12.dp),
                             color = if (isSelected) PrimaryIndigo.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
@@ -276,14 +277,21 @@ fun ArticleEditorDialog(
                     shape = RoundedCornerShape(12.dp)
                 )
 
-                // YouTube Link Integration with Live Thumbnail Fetching
+                // YouTube Link Integration with Live Thumbnail Fetching & Validation
                 OutlinedTextField(
                     value = youtubeUrl,
-                    onValueChange = { youtubeUrl = it.take(500) },
+                    onValueChange = {
+                        youtubeUrl = it.take(500)
+                        youtubeError = null
+                    },
                     label = { Text("YouTube Video Link (Auto-fetches thumbnail)") },
                     placeholder = { Text("https://www.youtube.com/watch?v=... or youtu.be/...") },
                     leadingIcon = {
                         Icon(Icons.Default.VideoLibrary, contentDescription = null, tint = BreakingRed)
+                    },
+                    isError = youtubeError != null,
+                    supportingText = youtubeError?.let { err ->
+                        { Text(err, color = MaterialTheme.colorScheme.error) }
                     },
                     modifier = Modifier.fillMaxWidth().testTag("dialog_youtube_input"),
                     shape = RoundedCornerShape(12.dp)
@@ -446,7 +454,10 @@ fun ArticleEditorDialog(
 
                         OutlinedTextField(
                             value = if (imageUrl.startsWith("data:image")) "" else imageUrl,
-                            onValueChange = { imageUrl = it },
+                            onValueChange = {
+                                imageUrl = it.take(1000)
+                                imageUrlError = null
+                            },
                             label = { Text("Or Paste Image Web URL", fontSize = 11.sp) },
                             placeholder = {
                                 Text(
@@ -454,6 +465,10 @@ fun ArticleEditorDialog(
                                     else "https://images.unsplash.com/...",
                                     fontSize = 11.sp
                                 )
+                            },
+                            isError = imageUrlError != null,
+                            supportingText = imageUrlError?.let { err ->
+                                { Text(err, color = MaterialTheme.colorScheme.error) }
                             },
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(10.dp),
@@ -506,7 +521,7 @@ fun ArticleEditorDialog(
                         OutlinedTextField(
                             value = location,
                             onValueChange = {
-                                location = it
+                                location = it.take(120)
                                 showLocationMenu = true
                             },
                             label = { Text("District") },
@@ -623,6 +638,8 @@ fun ArticleEditorDialog(
                 onClick = {
                     val trimmedTitle = title.trim()
                     val trimmedContent = content.trim()
+                    val trimmedYoutube = youtubeUrl.trim()
+                    val trimmedImage = imageUrl.trim()
 
                     if (trimmedTitle.isBlank()) {
                         titleError = true
@@ -635,9 +652,33 @@ fun ArticleEditorDialog(
                         return@Button
                     }
 
+                    val normalizedYoutube = if (trimmedYoutube.isNotBlank()) {
+                        val safe = com.example.util.SecurityHelper.normalizeHttpsYoutubeUrl(trimmedYoutube)
+                        if (safe == null) {
+                            youtubeError = "Enter a valid YouTube link (youtube.com or youtu.be)."
+                            android.widget.Toast.makeText(context, "Please enter a valid YouTube link or leave it blank", android.widget.Toast.LENGTH_SHORT).show()
+                            return@Button
+                        }
+                        safe
+                    } else {
+                        ""
+                    }
+
+                    if (trimmedImage.isNotBlank() &&
+                        !trimmedImage.startsWith("data:image/") &&
+                        !trimmedImage.startsWith("content://") &&
+                        !trimmedImage.startsWith("file://") &&
+                        !trimmedImage.startsWith("/") &&
+                        !com.example.util.SecurityHelper.isSafeRemoteHttpsUrl(trimmedImage)
+                    ) {
+                        imageUrlError = "Image URL must be a valid https:// address."
+                        android.widget.Toast.makeText(context, "Cover image web URL must start with https://", android.widget.Toast.LENGTH_SHORT).show()
+                        return@Button
+                    }
+
                     isPublishing = true
                     val currentAuthor = viewModel.currentUserProfile.value?.displayName?.ifBlank { "CityVoice Reporter" } ?: "CityVoice Reporter"
-                    val finalThumb = if (autoYoutubeThumb.isNotBlank()) autoYoutubeThumb else ""
+                    val finalThumb = if (normalizedYoutube.isNotBlank()) NewsArticle.extractYouTubeThumbnail(normalizedYoutube) else ""
                     val newObj = article?.copy(
                         title = trimmedTitle,
                         summary = summary.trim(),
@@ -647,9 +688,9 @@ fun ArticleEditorDialog(
                         language = language,
                         newsType = newsType,
                         fontFamily = fontFamily,
-                        location = location,
-                        imageUrl = imageUrl.trim(),
-                        youtubeUrl = youtubeUrl.trim(),
+                        location = location.trim().ifBlank { "City Center" }.take(120),
+                        imageUrl = trimmedImage,
+                        youtubeUrl = normalizedYoutube,
                         youtubeThumbnailUrl = finalThumb,
                         isBreaking = isBreaking || newsType == "BREAKING",
                         showComments = showComments,
@@ -664,9 +705,9 @@ fun ArticleEditorDialog(
                         language = language,
                         newsType = newsType,
                         fontFamily = fontFamily,
-                        location = location,
-                        imageUrl = imageUrl.trim(),
-                        youtubeUrl = youtubeUrl.trim(),
+                        location = location.trim().ifBlank { "City Center" }.take(120),
+                        imageUrl = trimmedImage,
+                        youtubeUrl = normalizedYoutube,
                         youtubeThumbnailUrl = finalThumb,
                         isBreaking = isBreaking || newsType == "BREAKING",
                         showComments = showComments,

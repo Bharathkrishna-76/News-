@@ -69,7 +69,8 @@ fun AppUpdateDialog(
                     context = context,
                     url = targetUrl,
                     fileName = targetName,
-                    expectedSha256 = appConfig.activeApkSha256
+                    expectedSha256 = appConfig.activeApkSha256,
+                    expectedMinVersionCode = appConfig.latestVersionCode
                 )
             }
         }
@@ -445,7 +446,8 @@ fun AppUpdateDialog(
                                         context = context,
                                         url = targetUrl,
                                         fileName = targetName,
-                                        expectedSha256 = appConfig.activeApkSha256
+                                        expectedSha256 = appConfig.activeApkSha256,
+                                        expectedMinVersionCode = appConfig.latestVersionCode
                                     )
                                 },
                                 modifier = Modifier
@@ -480,7 +482,8 @@ fun AppUpdateDialog(
                                         context = context,
                                         url = targetUrl,
                                         fileName = targetName,
-                                        expectedSha256 = appConfig.activeApkSha256
+                                        expectedSha256 = appConfig.activeApkSha256,
+                                        expectedMinVersionCode = appConfig.latestVersionCode
                                     )
                                 }
                             },

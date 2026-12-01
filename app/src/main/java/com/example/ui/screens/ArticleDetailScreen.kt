@@ -47,6 +47,8 @@ fun ArticleDetailScreen(
     val context = LocalContext.current
     val articlesState = viewModel?.articles?.collectAsState()
     val liveArticle = articlesState?.value?.find { it.id == article.id } ?: article
+    val appConfigState = viewModel?.appConfig?.collectAsState()
+    val brandAppName = appConfigState?.value?.appName?.ifBlank { "CityVoice" } ?: "CityVoice"
     val likedIdsState = viewModel?.likedIds?.collectAsState()
     val isLiked = likedIdsState?.value?.contains(liveArticle.id) ?: false
     val bookmarkedIdsState = viewModel?.bookmarkedIds?.collectAsState()
@@ -149,18 +151,35 @@ fun ArticleDetailScreen(
                         )
                     }
 
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = PrimaryIndigo.copy(alpha = 0.12f)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = liveArticle.category.uppercase(),
-                            color = PrimaryIndigo,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = 0.5.sp,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = PrimaryIndigo.copy(alpha = 0.12f)
+                        ) {
+                            Text(
+                                text = liveArticle.category.uppercase(),
+                                color = PrimaryIndigo,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 0.5.sp,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = SecondaryTeal.copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                text = liveArticle.language.uppercase(),
+                                color = SecondaryTeal,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+                            )
+                        }
                     }
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -277,13 +296,55 @@ fun ArticleDetailScreen(
                     Spacer(modifier = Modifier.height(14.dp))
                 }
 
-                // Metadata row: Location, Read time, Views (if enabled)
+                // Report Type / Breaking Alert Badges
+                if (liveArticle.isBreaking || liveArticle.newsType == "BREAKING" || liveArticle.newsType == "SCROLLING_TICKER") {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (liveArticle.isBreaking || liveArticle.newsType == "BREAKING") {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = BreakingRed
+                            ) {
+                                Text(
+                                    text = "⚡ BREAKING NEWS",
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = 0.5.sp,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        } else if (liveArticle.newsType == "SCROLLING_TICKER") {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = SecondaryTeal
+                            ) {
+                                Text(
+                                    text = "📡 LIVE TICKER",
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = 0.5.sp,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
+
+                // Metadata row: Location, Published Time, Read time, Views (if enabled)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f, fill = false)
+                    ) {
                         Icon(
                             imageVector = Icons.Default.LocationOn,
                             contentDescription = null,
@@ -292,12 +353,14 @@ fun ArticleDetailScreen(
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = liveArticle.location,
+                            text = "${liveArticle.location} • ${liveArticle.formattedPublishedTime}",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = PrimaryIndigo
                         )
                     }
+
+                    Spacer(modifier = Modifier.width(8.dp))
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (liveArticle.showViews) {
@@ -331,6 +394,40 @@ fun ArticleDetailScreen(
                     fontWeight = FontWeight.ExtraBold,
                     lineHeight = 30.sp
                 )
+
+                // Editorial Summary / Lead Standfirst
+                if (liveArticle.summary.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = PrimaryIndigo.copy(alpha = 0.07f),
+                        border = BorderStroke(1.dp, PrimaryIndigo.copy(alpha = 0.18f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(3.dp)
+                                    .heightIn(min = 24.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(PrimaryIndigo)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = liveArticle.summary,
+                                style = MaterialTheme.typography.bodyMedium.copy(fontFamily = articleFontFamily),
+                                fontWeight = FontWeight.Medium,
+                                lineHeight = 22.sp,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f)
+                            )
+                        }
+                    }
+                }
 
                 Spacer(modifier = Modifier.height(14.dp))
 
@@ -369,12 +466,12 @@ fun ArticleDetailScreen(
 
                         Column {
                             Text(
-                                text = liveArticle.authorName.ifBlank { "CityVoice Reporter" },
+                                text = liveArticle.authorName.ifBlank { "$brandAppName Reporter" },
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "CityVoice Verified News Reporter",
+                                text = "$brandAppName Verified News Reporter",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -447,7 +544,7 @@ fun ArticleDetailScreen(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable {
-                                    val shareText = "${liveArticle.title}\n\n${liveArticle.summary.ifBlank { liveArticle.content.take(150) }}...\n\nRead full story on CityVoice"
+                                    val shareText = "${liveArticle.title}\n\n${liveArticle.summary.ifBlank { liveArticle.content.take(150) }}...\n\nRead full story on $brandAppName"
                                     val sendIntent = Intent().apply {
                                         action = Intent.ACTION_SEND
                                         putExtra(Intent.EXTRA_TEXT, shareText)

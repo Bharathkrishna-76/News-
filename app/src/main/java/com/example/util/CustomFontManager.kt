@@ -308,7 +308,7 @@ object CustomFontManager {
         customFamiliesByKey.putAll(nextFamilies)
         materializedFilesByKey.clear()
         materializedFilesByKey.putAll(nextFiles)
-        registryRevision++
+        bumpRegistryRevisionOnMainThread()
     }
 
     fun clearLoadedFonts(context: Context? = null) {
@@ -319,7 +319,22 @@ object CustomFontManager {
                 try { f.delete() } catch (_: Exception) {}
             }
         }
-        registryRevision++
+        bumpRegistryRevisionOnMainThread()
+    }
+
+    private fun bumpRegistryRevisionOnMainThread() {
+        try {
+            val mainLooper = android.os.Looper.getMainLooper()
+            if (mainLooper == null || android.os.Looper.myLooper() == mainLooper) {
+                registryRevision++
+            } else {
+                android.os.Handler(mainLooper).post {
+                    registryRevision++
+                }
+            }
+        } catch (_: Throwable) {
+            registryRevision++
+        }
     }
 
     fun getCustomFontFamily(fontNameOrId: String?): FontFamily? {

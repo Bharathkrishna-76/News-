@@ -478,7 +478,7 @@ service cloud.firestore {
                        );
 
       allow delete: if isValidId(articleId) &&
-                       (isSuperAdmin() || (isActiveStaff() && existing().authorId == request.auth.uid));
+                       (isSuperAdmin() || (isActiveStaff() && resource != null && existing().authorId == request.auth.uid));
     }
 
     // 2. Deleted Article Tombstones

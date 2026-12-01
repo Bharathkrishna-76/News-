@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
-    <!-- Strictly scoped to APK update directories only (principle of least privilege) -->
+    <!-- Strictly scoped to app-private APK update cache directories only (least privilege) -->
     <external-cache-path name="apk_updates_external_cache" path="updates/" />
     <cache-path name="apk_updates_internal_cache" path="updates/" />
-    <external-path name="public_apk_downloads" path="Download/" />
 </paths>

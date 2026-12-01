@@ -700,8 +700,11 @@ fun AdminReportsScreen(
                                     }
                                 }
 
+                                val myReporterArticles = remember(articles, activeAuthUser.uid) {
+                                    articles.filter { it.authorId == activeAuthUser.uid }
+                                }
                                 AdminReportsListTab(
-                                    articles = articles,
+                                    articles = myReporterArticles,
                                     comments = allComments,
                                     onRefresh = { viewModel.refreshArticles() },
                                     onEdit = { editingArticle = it },
@@ -1791,18 +1794,30 @@ fun AdminReportItemCard(
                 verticalAlignment = Alignment.Top
             ) {
                 Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                    val reportFontFamily = resolveFontFamily(article.fontFamily)
                     Text(
                         text = article.title,
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleMedium.copy(fontFamily = reportFontFamily),
                         fontWeight = FontWeight.Bold,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
 
+                    if (article.summary.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Text(
+                            text = article.summary,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = reportFontFamily),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
                     Spacer(modifier = Modifier.height(4.dp))
 
                     Text(
-                        text = "📍 ${article.location} • By ${article.authorName}",
+                        text = "📍 ${article.location} • By ${article.authorName} • ${article.formattedPublishedTime}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

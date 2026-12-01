@@ -7,25 +7,62 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
 import android.view.WindowManager
+import androidx.annotation.Keep
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.platform.LocalContext
 import com.example.BuildConfig
+import java.io.File
 import java.net.URI
+import java.security.KeyFactory
+import java.security.KeyStore
 import java.security.MessageDigest
+import java.security.Signature
+import java.security.spec.X509EncodedKeySpec
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import javax.crypto.KeyGenerator
+import javax.crypto.Mac
+import javax.crypto.SecretKey
 
 data class AppIntegrityReport(
     val packageName: String,
     val expectedPackageName: String,
     val isPackageValid: Boolean,
     val isDebuggableInRelease: Boolean,
-    val signingCertSha256: String
+    val signingCertSha256: String,
+    val isDebugBuild: Boolean = false,
+    val expectedSigningCertSha256: String = "",
+    val isSigningCertPinned: Boolean = false,
+    val isSigningCertValid: Boolean = true
 ) {
-    val isHealthy: Boolean get() = isPackageValid && !isDebuggableInRelease
+    val isHealthy: Boolean
+        get() = isPackageValid && !isDebuggableInRelease && (!isSigningCertPinned || isSigningCertValid)
+
+    val failureSummary: String
+        get() = when {
+            !isPackageValid -> "Installed application package ID does not match the official CityVoice package."
+            isDebuggableInRelease -> "Release installation appears modified (debuggable flag enabled)."
+            isSigningCertPinned && !isSigningCertValid -> "Application signing certificate does not match the official CityVoice release signature."
+            else -> ""
+        }
 }
+
+@Keep
+data class SignedUpdateManifest(
+    val versionCode: Int,
+    val versionName: String,
+    val apkDownloadUrl: String,
+    val sha256: String,
+    val mandatory: Boolean = false,
+    val minVersionCode: Int = 0,
+    val apkFileName: String = "",
+    val apkSizeBytes: Long = 0L,
+    val signatureBase64: String = ""
+)
 
 sealed class PinVerifyResult {
     object Success : PinVerifyResult()
@@ -39,7 +76,9 @@ sealed class PinVerifyResult {
  * - Allowlisted YouTube URI validation for external ACTION_VIEW intents
  * - Deep link sanity checks
  * - Constant-time gateway PIN verification with brute-force lockout
- * - Runtime APK integrity signal inspection (defense-in-depth; never sole auth)
+ * - Runtime APK authenticity & signing certificate verification (defense-in-depth; never sole auth)
+ * - ECDSA P-256 (SHA256withECDSA) signed update manifest verification
+ * - AndroidKeyStore HMAC-SHA256 sealing for offline-grace cached server state
  * - Dynamic FLAG_SECURE protection for sensitive Admin/Editorial screens
  */
 object SecurityHelper {
@@ -53,6 +92,13 @@ object SecurityHelper {
 
     private const val MAX_PIN_ATTEMPTS = 5
     private const val PIN_LOCKOUT_MS = 60_000L
+    private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
+    private const val LOCAL_SEAL_KEY_ALIAS = "cityvoice_local_access_seal_v1"
+
+    /** Reasonable offline grace period (72 hours) so temporary Firebase/network outages never lock out legitimate users. */
+    const val OFFLINE_GRACE_PERIOD_MS = 72L * 60L * 60L * 1000L
+
+    private val SHA256_HEX_REGEX = Regex("^[0-9A-F]{64}$")
 
     private val failedPinAttempts = AtomicInteger(0)
     private val pinLockoutUntilMs = AtomicLong(0L)
@@ -91,14 +137,32 @@ object SecurityHelper {
     }
 
     /**
+     * Normalizes valid YouTube URLs (including http:// or scheme-less youtu.be / www.youtube.com links)
+     * into strict HTTPS URLs, or returns null if the URL is not an allowed YouTube host.
+     */
+    fun normalizeHttpsYoutubeUrl(rawUrl: String?): String? {
+        val trimmed = rawUrl.orEmpty().trim()
+        if (trimmed.isBlank()) return null
+        val candidate = when {
+            trimmed.startsWith("https://", ignoreCase = true) ->
+                "https://" + trimmed.substring(8)
+            trimmed.startsWith("http://", ignoreCase = true) ->
+                "https://" + trimmed.substring(7)
+            !trimmed.contains("://") ->
+                "https://$trimmed"
+            else -> trimmed
+        }
+        return if (isValidHttpsYoutubeUrl(candidate)) candidate else null
+    }
+
+    /**
      * Validates that a video link is strictly HTTPS and points to an official YouTube host
      * before passing it to an external ACTION_VIEW Intent.
      */
     fun safeHttpsYoutubeUri(rawUrl: String?): Uri? {
-        val trimmed = rawUrl.orEmpty().trim()
-        if (!isValidHttpsYoutubeUrl(trimmed)) return null
+        val normalized = normalizeHttpsYoutubeUrl(rawUrl) ?: return null
         return try {
-            Uri.parse(trimmed)
+            Uri.parse(normalized)
         } catch (_: Exception) {
             null
         }
@@ -178,41 +242,300 @@ object SecurityHelper {
     }
 
     /**
-     * Defense-in-depth APK integrity inspection. Detects unexpected package ID repackaging
-     * or FLAG_DEBUGGABLE tampering on release builds. Backend Firestore Rules & App Check
-     * remain the authoritative security enforcement layer.
+     * Normalizes a SHA-256 certificate fingerprint (with or without colons/spaces) to
+     * 64 uppercase hexadecimal characters, or returns an empty string if invalid.
+     */
+    fun normalizeCertFingerprint(raw: String?): String {
+        val cleaned = raw.orEmpty()
+            .trim()
+            .replace(":", "")
+            .replace("-", "")
+            .replace(" ", "")
+            .uppercase()
+        return if (SHA256_HEX_REGEX.matches(cleaned)) cleaned else ""
+    }
+
+    /**
+     * Pure-JVM integrity evaluation helper so both runtime checks and unit tests share
+     * the exact same logic. Debug builds never false-positive on release certificate pins.
+     */
+    fun evaluateAppIntegrity(
+        actualPackageName: String,
+        expectedPackageName: String,
+        isDebugBuild: Boolean,
+        isAppFlagDebuggable: Boolean,
+        actualSigningCertSha256: String,
+        configuredOfficialCertSha256: String
+    ): AppIntegrityReport {
+        val normalizedActual = normalizeCertFingerprint(actualSigningCertSha256)
+        val normalizedExpected = normalizeCertFingerprint(configuredOfficialCertSha256)
+        val debuggableInRelease = !isDebugBuild && isAppFlagDebuggable
+        // Only enforce release certificate pinning on non-debug builds when a valid 64-hex pin was provided at build time
+        val certPinned = !isDebugBuild && normalizedExpected.isNotEmpty()
+        val certValid = if (!certPinned) {
+            true
+        } else {
+            normalizedActual.isNotEmpty() && constantTimeEquals(normalizedActual, normalizedExpected)
+        }
+
+        return AppIntegrityReport(
+            packageName = actualPackageName,
+            expectedPackageName = expectedPackageName,
+            isPackageValid = actualPackageName == expectedPackageName,
+            isDebuggableInRelease = debuggableInRelease,
+            signingCertSha256 = normalizedActual,
+            isDebugBuild = isDebugBuild,
+            expectedSigningCertSha256 = normalizedExpected,
+            isSigningCertPinned = certPinned,
+            isSigningCertValid = certValid
+        )
+    }
+
+    /**
+     * Defense-in-depth APK authenticity & integrity inspection.
+     * Validates expected package ID, rejects FLAG_DEBUGGABLE tampering on release builds,
+     * and compares the installed signing certificate against BuildConfig.OFFICIAL_SIGNING_CERT_SHA256
+     * when configured at release build time. Backend Firestore Rules remain authoritative.
      */
     fun inspectAppIntegrity(context: Context): AppIntegrityReport {
         val actualPkg = context.packageName
         val expectedPkg = BuildConfig.APPLICATION_ID
         val isDebuggable = (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
-        val debuggableInRelease = !BuildConfig.DEBUG && isDebuggable
-        val certSha = readSigningCertSha256(context)
-        return AppIntegrityReport(
-            packageName = actualPkg,
+        val certSha = readInstalledSigningCertSha256(context)
+        return evaluateAppIntegrity(
+            actualPackageName = actualPkg,
             expectedPackageName = expectedPkg,
-            isPackageValid = actualPkg == expectedPkg,
-            isDebuggableInRelease = debuggableInRelease,
-            signingCertSha256 = certSha
+            isDebugBuild = BuildConfig.DEBUG,
+            isAppFlagDebuggable = isDebuggable,
+            actualSigningCertSha256 = certSha,
+            configuredOfficialCertSha256 = BuildConfig.OFFICIAL_SIGNING_CERT_SHA256
         )
     }
 
-    private fun readSigningCertSha256(context: Context): String {
+    /**
+     * Reads the currently installed application's signing certificate SHA-256 fingerprint
+     * (64 uppercase hex characters without colons), or empty string if unreadable.
+     */
+    fun readInstalledSigningCertSha256(context: Context): String {
         return try {
             val pm = context.packageManager
             val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                val info = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
-                info.signingInfo?.apkContentsSigners
+                val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    pm.getPackageInfo(
+                        context.packageName,
+                        PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong())
+                    )
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+                }
+                val signingInfo = info.signingInfo
+                if (signingInfo?.hasMultipleSigners() == true) {
+                    signingInfo.apkContentsSigners
+                } else {
+                    signingInfo?.signingCertificateHistory ?: signingInfo?.apkContentsSigners
+                }
             } else {
                 @Suppress("DEPRECATION")
                 pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES).signatures
             }
             val firstCert = signatures?.firstOrNull()?.toByteArray() ?: return ""
-            MessageDigest.getInstance("SHA-256")
-                .digest(firstCert)
-                .joinToString(":") { "%02X".format(it) }
+            sha256HexUpper(firstCert)
         } catch (_: Throwable) {
             ""
+        }
+    }
+
+    /**
+     * Reads the signing certificate SHA-256 fingerprint (64 uppercase hex characters) from a
+     * downloaded APK archive file on disk prior to installation.
+     */
+    fun readApkSigningCertSha256(context: Context, apkFile: File): String {
+        if (!apkFile.exists() || !apkFile.isFile) return ""
+        return try {
+            val pm = context.packageManager
+            val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    pm.getPackageArchiveInfo(
+                        apkFile.absolutePath,
+                        PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong())
+                    )
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.GET_SIGNING_CERTIFICATES)
+                }
+                val signingInfo = info?.signingInfo
+                if (signingInfo?.hasMultipleSigners() == true) {
+                    signingInfo.apkContentsSigners
+                } else {
+                    signingInfo?.signingCertificateHistory ?: signingInfo?.apkContentsSigners
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.GET_SIGNATURES)?.signatures
+            }
+            val firstCert = signatures?.firstOrNull()?.toByteArray() ?: return ""
+            sha256HexUpper(firstCert)
+        } catch (_: Throwable) {
+            ""
+        }
+    }
+
+    private fun sha256HexUpper(bytes: ByteArray): String {
+        return MessageDigest.getInstance("SHA-256")
+            .digest(bytes)
+            .joinToString("") { "%02X".format(it) }
+    }
+
+    /**
+     * Deterministic canonical payload signed by the CI/offline private ECDSA P-256 key
+     * and verified by the app's embedded public key before trusting an update manifest.
+     */
+    fun canonicalManifestSigningPayload(
+        versionCode: Int,
+        versionName: String,
+        apkDownloadUrl: String,
+        sha256: String,
+        mandatory: Boolean,
+        minVersionCode: Int
+    ): String {
+        return buildString {
+            append("v1|")
+            append("versionCode=").append(versionCode).append('|')
+            append("versionName=").append(versionName.trim()).append('|')
+            append("apkDownloadUrl=").append(apkDownloadUrl.trim()).append('|')
+            append("sha256=").append(sha256.trim().lowercase()).append('|')
+            append("mandatory=").append(mandatory).append('|')
+            append("minVersionCode=").append(minVersionCode.coerceAtLeast(0))
+        }
+    }
+
+    /**
+     * Verifies an ECDSA P-256 (`SHA256withECDSA`) signature over [payloadBytes] using an
+     * X.509 SubjectPublicKeyInfo EC public key encoded in Base64 (or PEM format).
+     * Never returns true on blank, malformed, or mismatched inputs.
+     */
+    fun verifyEcdsaSha256Signature(
+        payloadBytes: ByteArray,
+        signatureBase64: String,
+        publicKeyBase64: String
+    ): Boolean {
+        val cleanSig = signatureBase64.trim()
+        val cleanPub = publicKeyBase64
+            .replace("-----BEGIN PUBLIC KEY-----", "")
+            .replace("-----END PUBLIC KEY-----", "")
+            .replace(Regex("\\s+"), "")
+            .trim()
+        if (payloadBytes.isEmpty() || cleanSig.isEmpty() || cleanPub.isEmpty()) return false
+
+        return try {
+            val pubKeyBytes = decodeBase64Strict(cleanPub) ?: return false
+            val sigBytes = decodeBase64Strict(cleanSig) ?: return false
+            if (pubKeyBytes.isEmpty() || sigBytes.isEmpty()) return false
+
+            val keyFactory = KeyFactory.getInstance("EC")
+            val publicKey = keyFactory.generatePublic(X509EncodedKeySpec(pubKeyBytes))
+            val verifier = Signature.getInstance("SHA256withECDSA")
+            verifier.initVerify(publicKey)
+            verifier.update(payloadBytes)
+            verifier.verify(sigBytes)
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    /**
+     * Pure-Kotlin RFC 4648 Base64 decoder safe across Android API 24+ and JVM unit tests.
+     */
+    internal fun decodeBase64Strict(input: String): ByteArray? {
+        val clean = input.replace(Regex("\\s+"), "")
+        if (clean.isEmpty() || clean.length % 4 != 0) return null
+        val out = ByteArray((clean.length / 4) * 3)
+        var outIndex = 0
+        var i = 0
+        while (i < clean.length) {
+            val c0 = base64CharValue(clean[i])
+            val c1 = base64CharValue(clean[i + 1])
+            val pad2 = clean[i + 2] == '='
+            val pad3 = clean[i + 3] == '='
+            val c2 = if (pad2) 0 else base64CharValue(clean[i + 2])
+            val c3 = if (pad3) 0 else base64CharValue(clean[i + 3])
+            if (c0 < 0 || c1 < 0 || (!pad2 && c2 < 0) || (!pad3 && c3 < 0)) return null
+            if (pad2 && !pad3) return null
+            if ((pad2 || pad3) && i + 4 < clean.length) return null
+
+            val triple = (c0 shl 18) or (c1 shl 12) or (c2 shl 6) or c3
+            out[outIndex++] = ((triple shr 16) and 0xFF).toByte()
+            if (!pad2) out[outIndex++] = ((triple shr 8) and 0xFF).toByte()
+            if (!pad3) out[outIndex++] = (triple and 0xFF).toByte()
+            i += 4
+        }
+        return out.copyOf(outIndex)
+    }
+
+    private fun base64CharValue(c: Char): Int = when (c) {
+        in 'A'..'Z' -> c.code - 'A'.code
+        in 'a'..'z' -> c.code - 'a'.code + 26
+        in '0'..'9' -> c.code - '0'.code + 52
+        '+' -> 62
+        '/' -> 63
+        else -> -1
+    }
+
+    /**
+     * Computes a device-bound HMAC-SHA256 seal using an AndroidKeyStore key so local
+     * edits to SharedPreferences booleans cannot forge a verified server access snapshot.
+     * Returns empty string if hardware KeyStore is unavailable (never crashes).
+     */
+    fun computeLocalAccessSeal(payload: String): String {
+        if (payload.isEmpty()) return ""
+        return try {
+            val secretKey = getOrCreateLocalSealKey() ?: return ""
+            val mac = Mac.getInstance("HmacSHA256")
+            mac.init(secretKey)
+            mac.doFinal(payload.toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(it) }
+        } catch (_: Throwable) {
+            ""
+        }
+    }
+
+    fun verifyLocalAccessSeal(payload: String, storedSealHex: String): Boolean {
+        val cleanSeal = storedSealHex.trim().lowercase()
+        if (payload.isEmpty() || cleanSeal.length != 64) return false
+        val expected = computeLocalAccessSeal(payload)
+        if (expected.length != 64) return false
+        return constantTimeEquals(expected, cleanSeal)
+    }
+
+    fun isWithinOfflineGracePeriod(
+        lastServerVerifiedAtMillis: Long,
+        nowMillis: Long = System.currentTimeMillis(),
+        gracePeriodMillis: Long = OFFLINE_GRACE_PERIOD_MS
+    ): Boolean {
+        if (lastServerVerifiedAtMillis <= 0L) return false
+        if (nowMillis < lastServerVerifiedAtMillis - 300_000L) {
+            // Clock rolled backward significantly — treat as expired to prevent clock-rollback bypass
+            return false
+        }
+        return (nowMillis - lastServerVerifiedAtMillis) <= gracePeriodMillis
+    }
+
+    private fun getOrCreateLocalSealKey(): SecretKey? {
+        return try {
+            val ks = KeyStore.getInstance(KEYSTORE_PROVIDER)
+            ks.load(null)
+            (ks.getKey(LOCAL_SEAL_KEY_ALIAS, null) as? SecretKey) ?: run {
+                val keyGen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_HMAC_SHA256, KEYSTORE_PROVIDER)
+                val spec = KeyGenParameterSpec.Builder(
+                    LOCAL_SEAL_KEY_ALIAS,
+                    KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY
+                ).build()
+                keyGen.init(spec)
+                keyGen.generateKey()
+            }
+        } catch (_: Throwable) {
+            null
         }
     }
 

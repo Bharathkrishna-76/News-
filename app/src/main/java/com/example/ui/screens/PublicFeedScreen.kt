@@ -453,9 +453,6 @@ fun PublicFeedScreen(
         }
     }
 
-    LaunchedEffect(appConfig) {
-        Log.d("CityVoice", "AppConfig Updated: isSuspended=${appConfig.isAppSuspended}, version=${appConfig.latestVersion}")
-    }
 
     // 5-Second Hold State Tracking on Brand Logo
     var isHoldingLogo by remember { mutableStateOf(false) }
@@ -514,8 +511,11 @@ fun PublicFeedScreen(
     val filteredArticles = articles.filter { article ->
         val matchesSearch = searchQuery.isBlank() ||
                 article.title.contains(searchQuery, ignoreCase = true) ||
+                article.summary.contains(searchQuery, ignoreCase = true) ||
                 article.content.contains(searchQuery, ignoreCase = true) ||
-                article.location.contains(searchQuery, ignoreCase = true)
+                article.location.contains(searchQuery, ignoreCase = true) ||
+                article.authorName.contains(searchQuery, ignoreCase = true) ||
+                article.category.contains(searchQuery, ignoreCase = true)
 
         val matchesCategory = selectedCategory == "All" || article.category.equals(selectedCategory, ignoreCase = true)
         val matchesLanguage = selectedLanguage == "All" || article.language.equals(selectedLanguage, ignoreCase = true)
@@ -1240,7 +1240,7 @@ fun PublicFeedScreen(
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = "🔴 JUST IN • ${latestStory.authorName}: ${latestStory.title}",
-                                style = MaterialTheme.typography.labelMedium,
+                                style = MaterialTheme.typography.labelMedium.copy(fontFamily = resolveFontFamily(latestStory.fontFamily)),
                                 fontWeight = FontWeight.Bold,
                                 color = BreakingRed,
                                 maxLines = 1,
@@ -1636,7 +1636,6 @@ fun GoogleNewsLeadHeroCard(
     onClick: () -> Unit
 ) {
     val thumbnail = article.effectiveThumbnail
-    Log.d("CityVoice", "Rendering Card: ${article.title}, Thumbnail: $thumbnail")
 
     Card(
         modifier = Modifier
@@ -1686,18 +1685,53 @@ fun GoogleNewsLeadHeroCard(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = PrimaryIndigo.copy(alpha = 0.95f),
-                            shadowElevation = 2.dp
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "TOP STORY • ${article.category.uppercase()}",
-                                color = Color.White,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = PrimaryIndigo.copy(alpha = 0.95f),
+                                shadowElevation = 2.dp
+                            ) {
+                                Text(
+                                    text = "TOP STORY • ${article.category.uppercase()}",
+                                    color = Color.White,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+
+                            if (article.isBreaking || article.newsType == "BREAKING") {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = LiveBroadcastRed.copy(alpha = 0.95f),
+                                    shadowElevation = 2.dp
+                                ) {
+                                    Text(
+                                        text = "BREAKING",
+                                        color = Color.White,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                                    )
+                                }
+                            } else if (article.newsType == "SCROLLING_TICKER") {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = SecondaryTeal.copy(alpha = 0.95f),
+                                    shadowElevation = 2.dp
+                                ) {
+                                    Text(
+                                        text = "TICKER",
+                                        color = Color.White,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
                         }
 
                         if (article.isVideoArticle) {
@@ -1731,15 +1765,20 @@ fun GoogleNewsLeadHeroCard(
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("•", color = Color.White.copy(alpha = 0.7f), fontSize = 11.sp)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("${article.language.uppercase()}", color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                        Text(article.language.uppercase(), color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("•", color = Color.White.copy(alpha = 0.7f), fontSize = 11.sp)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(article.formattedPublishedTime, color = Color.White.copy(alpha = 0.92f), style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }
 
             Column(modifier = Modifier.padding(16.dp)) {
+                val heroFontFamily = resolveFontFamily(article.fontFamily)
                 Text(
                     text = article.title,
-                    style = MaterialTheme.typography.titleLarge.copy(fontFamily = resolveFontFamily(article.fontFamily)),
+                    style = MaterialTheme.typography.titleLarge.copy(fontFamily = heroFontFamily),
                     fontWeight = FontWeight.Bold,
                     lineHeight = 25.sp,
                     maxLines = 2,
@@ -1750,7 +1789,7 @@ fun GoogleNewsLeadHeroCard(
 
                 Text(
                     text = article.summary.ifBlank { article.content },
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontFamily = heroFontFamily),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -1893,7 +1932,6 @@ fun GoogleNewsCompactRowCard(
     onClick: () -> Unit
 ) {
     val thumbnail = article.effectiveThumbnail
-    Log.d("CityVoice", "Rendering Card: ${article.title}, Thumbnail: $thumbnail")
 
     Card(
         modifier = Modifier
@@ -1936,24 +1974,42 @@ fun GoogleNewsCompactRowCard(
                             Badge(containerColor = LiveBroadcastRed) {
                                 Text("FLASH", fontSize = 8.sp, fontWeight = FontWeight.Bold)
                             }
+                        } else if (article.newsType == "SCROLLING_TICKER") {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Badge(containerColor = SecondaryTeal) {
+                                Text("TICKER", fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
 
                     Spacer(modifier = Modifier.height(6.dp))
 
+                    val compactFontFamily = resolveFontFamily(article.fontFamily)
                     Text(
                         text = article.title,
-                        style = MaterialTheme.typography.titleMedium.copy(fontFamily = resolveFontFamily(article.fontFamily)),
+                        style = MaterialTheme.typography.titleMedium.copy(fontFamily = compactFontFamily),
                         fontWeight = FontWeight.Bold,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         lineHeight = 20.sp
                     )
 
+                    if (article.summary.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = article.summary,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = compactFontFamily),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            lineHeight = 16.sp
+                        )
+                    }
+
                     Spacer(modifier = Modifier.height(6.dp))
 
                     Text(
-                        text = "📍 ${article.location} • ${(article.content.length / 220).coerceAtLeast(1)} min read",
+                        text = "📍 ${article.location} • ${article.formattedPublishedTime} • ${(article.content.length / 220).coerceAtLeast(1)} min read",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -2100,7 +2156,6 @@ fun DailyhuntVideoCard(
     onClick: () -> Unit
 ) {
     val thumbnail = article.effectiveThumbnail
-    Log.d("CityVoice", "Rendering Card: ${article.title}, Thumbnail: $thumbnail")
 
     Card(
         modifier = Modifier
@@ -2152,25 +2207,64 @@ fun DailyhuntVideoCard(
                     }
                 }
 
-                // Top YouTube Badge
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = Color.Black.copy(alpha = 0.7f),
+                // Top YouTube, Language, Category & Report Type Badges
+                Row(
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .padding(10.dp)
+                        .fillMaxWidth()
+                        .padding(10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = Color.Black.copy(alpha = 0.72f)
                     ) {
-                        Icon(Icons.Default.VideoLibrary, contentDescription = null, tint = VideoPlayRed, modifier = Modifier.size(13.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("YOUTUBE REPORT", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.VideoLibrary, contentDescription = null, tint = VideoPlayRed, modifier = Modifier.size(13.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "${article.language.uppercase()} • ${article.category.uppercase()}",
+                                color = Color.White,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    if (article.isBreaking || article.newsType == "BREAKING") {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = LiveBroadcastRed.copy(alpha = 0.95f)
+                        ) {
+                            Text(
+                                text = "BREAKING",
+                                color = Color.White,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                            )
+                        }
+                    } else if (article.newsType == "SCROLLING_TICKER") {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = SecondaryTeal.copy(alpha = 0.95f)
+                        ) {
+                            Text(
+                                text = "TICKER",
+                                color = Color.White,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                            )
+                        }
                     }
                 }
 
-                // Bottom Views & Location
+                // Bottom Views, Location & Published Time
                 Row(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
@@ -2181,21 +2275,46 @@ fun DailyhuntVideoCard(
                         Icon(Icons.Default.Visibility, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
                         Spacer(modifier = Modifier.width(4.dp))
                         Text("${article.viewsCount} views", color = Color.White, style = MaterialTheme.typography.labelSmall)
-                        Spacer(modifier = Modifier.width(10.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
                         Text("•", color = Color.White.copy(alpha = 0.7f))
-                        Spacer(modifier = Modifier.width(10.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
                     }
                     Text(article.location, color = Color.White, style = MaterialTheme.typography.labelSmall)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("•", color = Color.White.copy(alpha = 0.7f))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(article.formattedPublishedTime, color = Color.White.copy(alpha = 0.92f), style = MaterialTheme.typography.labelSmall)
                 }
             }
 
             Column(modifier = Modifier.padding(14.dp)) {
+                val videoFontFamily = resolveFontFamily(article.fontFamily)
                 Text(
                     text = article.title,
-                    style = MaterialTheme.typography.titleMedium.copy(fontFamily = resolveFontFamily(article.fontFamily)),
+                    style = MaterialTheme.typography.titleMedium.copy(fontFamily = videoFontFamily),
                     fontWeight = FontWeight.Bold,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
+                )
+
+                if (article.summary.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = article.summary,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = videoFontFamily),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        lineHeight = 17.sp
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "By ${article.authorName}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = FontWeight.Medium
                 )
 
                 Spacer(modifier = Modifier.height(10.dp))

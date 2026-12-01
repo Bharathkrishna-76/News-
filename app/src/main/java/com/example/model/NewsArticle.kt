@@ -64,20 +64,23 @@ data class NewsArticle(
 
     val effectiveThumbnail: String
         get() {
+            val cleanImg = com.example.util.ImageStorageHelper.normalizeImageUrl(imageUrl)
+            if (cleanImg.isNotBlank()) return cleanImg
             if (youtubeUrl.isNotBlank()) {
                 val extracted = extractYouTubeThumbnail(youtubeUrl)
                 if (extracted.isNotBlank()) return extracted
                 val ytThumb = com.example.util.ImageStorageHelper.normalizeImageUrl(youtubeThumbnailUrl)
                 if (ytThumb.isNotBlank()) return ytThumb
             }
-            val cleanImg = com.example.util.ImageStorageHelper.normalizeImageUrl(imageUrl)
-            if (cleanImg.isNotBlank()) return cleanImg
             val legacyThumb = com.example.util.ImageStorageHelper.normalizeImageUrl(youtubeThumbnailUrl)
             return legacyThumb.ifBlank { DEFAULT_NEWS_IMAGE_URL }
         }
 
     val isVideoArticle: Boolean
         get() = youtubeUrl.isNotBlank()
+
+    val formattedPublishedTime: String
+        get() = formatRelativePublishedTime(sortTimestamp)
 
     companion object {
         const val DEFAULT_NEWS_IMAGE_URL = "https://images.unsplash.com/photo-1504711434969-e33886168f5c?q=80&w=1000&auto=format&fit=crop"
@@ -92,6 +95,22 @@ data class NewsArticle(
         fun extractYouTubeThumbnail(url: String): String {
             val videoId = extractYouTubeId(url)
             return if (videoId != null) "https://i.ytimg.com/vi/$videoId/hqdefault.jpg" else ""
+        }
+
+        fun formatRelativePublishedTime(
+            timestampMillis: Long,
+            nowMillis: Long = System.currentTimeMillis()
+        ): String {
+            if (timestampMillis <= 0L) return "Just now"
+            val diff = (nowMillis - timestampMillis).coerceAtLeast(0L)
+            return when {
+                diff < 60_000L -> "Just now"
+                diff < 3_600_000L -> "${diff / 60_000L}m ago"
+                diff < 86_400_000L -> "${diff / 3_600_000L}h ago"
+                diff < 7L * 86_400_000L -> "${diff / 86_400_000L}d ago"
+                else -> java.text.SimpleDateFormat("MMM d, yyyy", java.util.Locale.getDefault())
+                    .format(java.util.Date(timestampMillis))
+            }
         }
     }
 }

@@ -18,8 +18,8 @@ android {
     applicationId = "com.aistudio.cityvoice.vnmzqa"
     minSdk = 24
     targetSdk = 34
-    val baseVersionCode = 41
-    val baseVersionName = "3.2.23"
+    val baseVersionCode = 43
+    val baseVersionName = "3.2.25"
     val ciVersionCode = project.findProperty("ciVersionCode")?.toString()?.toIntOrNull()
     val ciVersionName = project.findProperty("ciVersionName")?.toString()?.trim()?.takeIf { it.isNotEmpty() }
     versionCode = ciVersionCode ?: baseVersionCode
@@ -32,6 +32,21 @@ android {
         ?: "Bharathkrishna-76/News-"
     ).trim()
     buildConfigField("String", "GITHUB_RELEASE_REPO", "\"${configuredGitHubRepo.replace("\"", "")}\"")
+
+    // Optional build-time security pins injected via Gradle properties or CI secrets (never hardcoded secrets)
+    val officialSigningCertSha256 = (
+      project.findProperty("officialSigningCertSha256")?.toString()
+        ?: System.getenv("OFFICIAL_SIGNING_CERT_SHA256")
+        ?: ""
+    ).trim().replace("\"", "")
+    buildConfigField("String", "OFFICIAL_SIGNING_CERT_SHA256", "\"$officialSigningCertSha256\"")
+
+    val updateManifestPublicKeyBase64 = (
+      project.findProperty("updateManifestPublicKeyBase64")?.toString()
+        ?: System.getenv("UPDATE_MANIFEST_PUBLIC_KEY_BASE64")
+        ?: ""
+    ).trim().replace("\"", "").replace("\n", "").replace("\r", "")
+    buildConfigField("String", "UPDATE_MANIFEST_PUBLIC_KEY_BASE64", "\"$updateManifestPublicKeyBase64\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -56,6 +71,7 @@ android {
 
   buildTypes {
     release {
+      isDebuggable = false
       isCrunchPngs = false
       isMinifyEnabled = true
       isShrinkResources = true

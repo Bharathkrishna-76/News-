@@ -1,18 +1,17 @@
 package com.example.util
 
-import android.app.DownloadManager
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
-import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.widget.Toast
 import androidx.core.content.FileProvider
+import androidx.core.content.pm.PackageInfoCompat
+import com.example.BuildConfig
 import com.example.model.AppConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -49,15 +48,11 @@ object DownloadHelper {
     private const val UPDATES_SUBDIR = "updates"
 
     @Volatile
-    private var downloadId: Long = -1L
-
-    @Volatile
     private var pendingFileName: String = "CityVoice_Update.apk"
 
     @Volatile
     private var pendingInstallApkPath: String? = null
 
-    private val receiverRegistered = java.util.concurrent.atomic.AtomicBoolean(false)
     private val downloadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     @Volatile
@@ -72,6 +67,13 @@ object DownloadHelper {
             .readTimeout(120, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
+            .addNetworkInterceptor { chain ->
+                val hopUrl = chain.request().url.toString()
+                if (!SecurityHelper.isSafeRemoteHttpsUrl(hopUrl)) {
+                    throw IOException("Blocked unsafe or non-HTTPS redirect during APK download.")
+                }
+                chain.proceed(chain.request())
+            }
             .build()
     }
 
@@ -123,16 +125,17 @@ object DownloadHelper {
     }
 
     /**
-     * Seamless in-app APK updater:
-     * 1. Streams APK directly from GitHub Releases into app-private cache (zero storage permissions needed).
-     * 2. Verifies binary APK header & optional SHA-256 integrity checksum.
-     * 3. Checks Android O+ unknown-source install permission and triggers the system installer directly.
+     * Seamless & hardened in-app APK updater:
+     * 1. Streams APK over HTTPS into app-private cache (blocking non-HTTPS/private redirects and oversized payloads).
+     * 2. Verifies binary APK header, SHA-256 hash, package ID match, downgrade floor, and signing certificate match.
+     * 3. Checks Android O+ unknown-source install permission and triggers the system installer via private FileProvider.
      */
     fun startSeamlessInAppUpdate(
         context: Context,
         url: String,
         fileName: String = "CityVoice_Update.apk",
         expectedSha256: String = "",
+        expectedMinVersionCode: Int = 0,
         client: OkHttpClient = okHttpClient
     ): Boolean {
         val rawTrimmed = url.trim()
@@ -162,6 +165,7 @@ object DownloadHelper {
                     initialUrl = cleanUrl,
                     safeFileName = safeFileName,
                     expectedSha256 = expectedSha256.trim().lowercase(),
+                    expectedMinVersionCode = expectedMinVersionCode,
                     client = client
                 ) { downloaded, total ->
                     val frac = if (total > 0L) (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f) else -1f
@@ -226,13 +230,20 @@ object DownloadHelper {
     }
 
     /**
-     * Streams the APK directly via OkHttp and verifies the binary ZIP/APK header + optional SHA-256 checksum.
+     * Streams the APK directly via OkHttp into app-private cache and verifies:
+     * - ZIP/APK binary header & max size ceiling
+     * - SHA-256 checksum (constant-time)
+     * - Package name match (`apk.packageName == context.packageName`)
+     * - Downgrade protection (`apk.versionCode >= installedVersionCode`)
+     * - Signing certificate match against the installed app & pinned official release certificate
      */
     internal suspend fun downloadApkToPrivateCache(
         context: Context,
         initialUrl: String,
         safeFileName: String,
         expectedSha256: String = "",
+        expectedMinVersionCode: Int = 0,
+        verifyApkPackageAndSignature: Boolean = true,
         client: OkHttpClient = okHttpClient,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> }
     ): File = withContext(Dispatchers.IO) {
@@ -251,63 +262,150 @@ object DownloadHelper {
             .get()
             .build()
 
-        client.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) {
-                throw IOException(
-                    when (resp.code) {
-                        403 -> "Access denied (403) while downloading the release APK."
-                        404 -> "Update APK not found (404). The release may have been removed."
-                        else -> "Download failed with HTTP ${resp.code}."
-                    }
-                )
-            }
-
-            val contentType = resp.header("Content-Type", "").orEmpty()
-            val body = resp.body ?: throw IOException("Empty response received from update server.")
-
-            if (contentType.contains("text/html", ignoreCase = true)) {
-                throw IOException("Release server returned a web page instead of the APK binary.")
-            }
-
-            val totalBytes = body.contentLength()
-            val digest = MessageDigest.getInstance("SHA-256")
-            var downloaded = 0L
-            var lastEmit = 0L
-
-            body.byteStream().use { input ->
-                FileOutputStream(targetFile).use { output ->
-                    val buffer = ByteArray(64 * 1024)
-                    var read: Int
-                    while (input.read(buffer).also { read = it } != -1) {
-                        output.write(buffer, 0, read)
-                        digest.update(buffer, 0, read)
-                        downloaded += read
-                        val now = System.currentTimeMillis()
-                        if (now - lastEmit >= 100L || (totalBytes > 0L && downloaded >= totalBytes)) {
-                            lastEmit = now
-                            onProgress(downloaded, totalBytes)
+        try {
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    throw IOException(
+                        when (resp.code) {
+                            403 -> "Access denied (403) while downloading the release APK."
+                            404 -> "Update APK not found (404). The release may have been removed."
+                            else -> "Download failed with HTTP ${resp.code}."
                         }
+                    )
+                }
+
+                val contentType = resp.header("Content-Type", "").orEmpty()
+                val body = resp.body ?: throw IOException("Empty response received from update server.")
+
+                if (contentType.contains("text/html", ignoreCase = true)) {
+                    throw IOException("Release server returned a web page instead of the APK binary.")
+                }
+
+                val totalBytes = body.contentLength()
+                if (totalBytes > ApkMetadataExtractor.MAX_APK_SIZE_BYTES) {
+                    throw IOException("Update APK exceeds the maximum allowed package size.")
+                }
+
+                val digest = MessageDigest.getInstance("SHA-256")
+                var downloaded = 0L
+                var lastEmit = 0L
+
+                body.byteStream().use { input ->
+                    FileOutputStream(targetFile).use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        var read: Int
+                        while (input.read(buffer).also { read = it } != -1) {
+                            downloaded += read
+                            if (downloaded > ApkMetadataExtractor.MAX_APK_SIZE_BYTES) {
+                                throw IOException("Update APK exceeded the maximum allowed download size.")
+                            }
+                            output.write(buffer, 0, read)
+                            digest.update(buffer, 0, read)
+                            val now = System.currentTimeMillis()
+                            if (now - lastEmit >= 100L || (totalBytes > 0L && downloaded >= totalBytes)) {
+                                lastEmit = now
+                                onProgress(downloaded, totalBytes)
+                            }
+                        }
+                        output.flush()
                     }
-                    output.flush()
                 }
-            }
 
-            _downloadState.value = UpdateDownloadState.Verifying(safeFileName)
+                _downloadState.value = UpdateDownloadState.Verifying(safeFileName)
 
-            if (!ApkMetadataExtractor.hasZipMagicHeader(targetFile)) {
-                targetFile.delete()
-                throw IOException("Downloaded file is not a valid Android APK package.")
-            }
+                if (!ApkMetadataExtractor.hasZipMagicHeader(targetFile)) {
+                    throw IOException("Downloaded file is not a valid Android APK package.")
+                }
 
-            if (expectedSha256.isNotBlank()) {
                 val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
-                if (!actualSha.equals(expectedSha256, ignoreCase = true)) {
-                    targetFile.delete()
-                    throw IOException("APK integrity verification failed (checksum mismatch). Please retry.")
+                if (expectedSha256.isNotBlank()) {
+                    if (!SecurityHelper.constantTimeEquals(actualSha.lowercase(), expectedSha256.trim().lowercase())) {
+                        throw IOException("Update rejected: APK SHA-256 checksum integrity verification failed.")
+                    }
                 }
-            }
 
-            return@withContext targetFile
+                if (verifyApkPackageAndSignature) {
+                    verifyDownloadedApkArchive(
+                        context = context,
+                        apkFile = targetFile,
+                        expectedMinVersionCode = expectedMinVersionCode
+                    )
+                }
+
+                return@withContext targetFile
+            }
+        } catch (e: Exception) {
+            runCatching { if (targetFile.exists()) targetFile.delete() }
+            throw e
+        }
+    }
+
+    /**
+     * Verifies the downloaded APK's package ID, downgrade floor, and signing certificate
+     * against the currently installed CityVoice build (and official pinned certificate if set).
+     */
+    internal fun verifyDownloadedApkArchive(
+        context: Context,
+        apkFile: File,
+        expectedMinVersionCode: Int = 0
+    ) {
+        val pm = context.packageManager
+        val archiveInfo = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageArchiveInfo(
+                    apkFile.absolutePath,
+                    PackageManager.PackageInfoFlags.of(0L)
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageArchiveInfo(apkFile.absolutePath, 0)
+            }
+        } catch (_: Throwable) {
+            null
+        } ?: throw IOException("Update rejected: could not read Android package metadata from APK.")
+
+        val downloadedPkg = archiveInfo.packageName.orEmpty().trim()
+        if (downloadedPkg != context.packageName) {
+            throw IOException("Update rejected: downloaded APK package ($downloadedPkg) does not match CityVoice.")
+        }
+
+        val downloadedVersionCode = PackageInfoCompat.getLongVersionCode(archiveInfo)
+        val installedVersionCode = getInstalledVersionCode(context)
+        val requiredFloor = maxOf(installedVersionCode, expectedMinVersionCode.toLong())
+        if (requiredFloor > 0L && downloadedVersionCode < requiredFloor) {
+            throw IOException("Update rejected: downgrade to older build ($downloadedVersionCode < $requiredFloor) is blocked.")
+        }
+
+        val downloadedCert = SecurityHelper.readApkSigningCertSha256(context, apkFile)
+        if (downloadedCert.isBlank()) {
+            throw IOException("Update rejected: downloaded APK does not contain a valid signing certificate.")
+        }
+
+        val installedCert = SecurityHelper.readInstalledSigningCertSha256(context)
+        if (installedCert.isNotBlank() && !SecurityHelper.constantTimeEquals(downloadedCert, installedCert)) {
+            throw IOException("Update rejected: APK is signed with an unauthorized certificate.")
+        }
+
+        val pinnedOfficialCert = SecurityHelper.normalizeCertFingerprint(BuildConfig.OFFICIAL_SIGNING_CERT_SHA256)
+        if (!BuildConfig.DEBUG && pinnedOfficialCert.isNotEmpty() &&
+            !SecurityHelper.constantTimeEquals(downloadedCert, pinnedOfficialCert)
+        ) {
+            throw IOException("Update rejected: APK signature does not match the official release certificate.")
+        }
+    }
+
+    private fun getInstalledVersionCode(context: Context): Long {
+        return try {
+            val pm = context.packageManager
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(0L))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(context.packageName, 0)
+            }
+            PackageInfoCompat.getLongVersionCode(info)
+        } catch (_: Throwable) {
+            BuildConfig.VERSION_CODE.toLong()
         }
     }
 
@@ -330,14 +428,14 @@ object DownloadHelper {
     }
 
     /**
-     * Legacy / convenience entry point: triggers seamless in-app APK download & install when possible,
-     * preserving backward-compatible boolean return semantics.
+     * Convenience entry point: triggers seamless, verified in-app APK download & install.
      */
     fun downloadApk(
         context: Context,
         url: String,
         fileName: String = "CityVoice_Update.apk",
-        expectedSha256: String = ""
+        expectedSha256: String = "",
+        expectedMinVersionCode: Int = 0
     ): Boolean {
         val rawTrimmed = url.trim()
         if (!AppConfig.isValidUploadedApkUrl(rawTrimmed)) {
@@ -352,67 +450,20 @@ object DownloadHelper {
             context = context,
             url = rawTrimmed,
             fileName = fileName,
-            expectedSha256 = expectedSha256
+            expectedSha256 = expectedSha256,
+            expectedMinVersionCode = expectedMinVersionCode
         )
     }
 
     /**
-     * Registers a process-scoped receiver once on applicationContext to listen for system DownloadManager
-     * completions (backward compatibility for any queued system downloads).
+     * Compatibility stub preserved for existing callers.
+     * Insecure exported public-Downloads DownloadManager auto-installation was removed in favor
+     * of private-cache HTTPS streaming with SHA-256 + signing certificate verification.
      */
+    @Suppress("UNUSED_PARAMETER")
     fun registerInstallReceiver(context: Context) {
-        if (!receiverRegistered.compareAndSet(false, true)) return
-        val appContext = context.applicationContext ?: context
-        val onComplete = object : BroadcastReceiver() {
-            override fun onReceive(recvContext: Context, intent: Intent) {
-                val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1)
-                if (downloadId != -1L && downloadId == id) {
-                    val manager = recvContext.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
-                    var succeeded = true
-                    if (manager != null) {
-                        try {
-                            manager.query(DownloadManager.Query().setFilterById(id)).use { cursor ->
-                                if (cursor != null && cursor.moveToFirst()) {
-                                    val statusIdx = cursor.getColumnIndex(DownloadManager.COLUMN_STATUS)
-                                    if (statusIdx >= 0) {
-                                        succeeded = cursor.getInt(statusIdx) == DownloadManager.STATUS_SUCCESSFUL
-                                    }
-                                }
-                            }
-                        } catch (_: Exception) {}
-                    }
-                    if (succeeded) {
-                        installFromPublicDownloads(recvContext, pendingFileName)
-                    } else {
-                        showToast(recvContext, "Update download failed. Please check the APK link.", Toast.LENGTH_LONG)
-                    }
-                }
-            }
-        }
-
-        val filter = IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE)
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                appContext.registerReceiver(onComplete, filter, Context.RECEIVER_EXPORTED)
-            } else {
-                appContext.registerReceiver(onComplete, filter)
-            }
-        } catch (e: Exception) {
-            receiverRegistered.set(false)
-            throw e
-        }
+        // Intentionally no-op: all updates use private-cache verified downloads via FileProvider.
     }
 
     internal fun currentPendingFileName(): String = pendingFileName
-
-    private fun installFromPublicDownloads(context: Context, fileName: String) {
-        try {
-            val file = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), fileName)
-            if (file.exists()) {
-                launchApkInstaller(context, file)
-            }
-        } catch (e: Exception) {
-            showToast(context, "Auto-install failed. Please tap the download notification manually.", Toast.LENGTH_LONG)
-        }
-    }
 }

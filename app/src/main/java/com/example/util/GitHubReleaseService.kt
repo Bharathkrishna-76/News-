@@ -1,6 +1,7 @@
 package com.example.util
 
 import android.util.Log
+import com.example.BuildConfig
 import com.example.model.AppConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -8,6 +9,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 import java.net.URI
 import java.util.concurrent.TimeUnit
 
@@ -27,7 +29,10 @@ data class GitHubReleaseInfo(
     val repoOwner: String,
     val repoName: String,
     val minVersionCode: Int = 0,
-    val stableApkDownloadUrl: String = ""
+    val stableApkDownloadUrl: String = "",
+    val manifestAssetUrl: String = "",
+    val isManifestVerified: Boolean = false,
+    val isMandatoryFromManifest: Boolean = false
 ) {
     val identityKey: String
         get() = "gh_${repoOwner.lowercase()}_${repoName.lowercase()}_${tagName}_b${versionCode}"
@@ -36,13 +41,26 @@ data class GitHubReleaseInfo(
 /**
  * Fetches and validates latest Android APK releases directly from GitHub Releases API
  * (`https://api.github.com/repos/{owner}/{repo}/releases/latest`).
+ *
+ * Security protections:
+ * - Strict HTTPS enforcement & trusted GitHub host allowlist on API, APK, and manifest URLs
+ * - SHA-256 digest extraction (GitHub asset digest + release-notes fallback)
+ * - Optional ECDSA P-256 (`SHA256withECDSA`) signed `update-manifest.json` verification
+ *   using `BuildConfig.UPDATE_MANIFEST_PUBLIC_KEY_BASE64` when configured
+ * - Downgrade prevention via monotonic versionCode/versionName comparison
  */
 object GitHubReleaseService {
 
     private const val TAG = "GitHubReleaseService"
     const val DEFAULT_API_BASE_URL = "https://api.github.com"
+    const val SIGNED_MANIFEST_ASSET_NAME = "update-manifest.json"
+    private const val MAX_MANIFEST_BYTES = 128 * 1024
 
     private val IDENTIFIER_REGEX = Regex("^[a-zA-Z0-9._-]{1,100}$")
+    private val SHA256_REGEX = Regex("^[0-9a-fA-F]{64}$")
+    private val SHA256_BODY_PATTERNS = listOf(
+        Regex("""SHA-?256[:\s`*]*([0-9a-fA-F]{64})""", RegexOption.IGNORE_CASE)
+    )
     private val BUILD_CODE_PATTERNS = listOf(
         Regex("""\[build[:\s#=-]*(\d{1,9})\]""", RegexOption.IGNORE_CASE),
         Regex("""versionCode[:\s=]+(\d{1,9})""", RegexOption.IGNORE_CASE),
@@ -68,6 +86,13 @@ object GitHubReleaseService {
             .readTimeout(20, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
+            .addNetworkInterceptor { chain ->
+                val url = chain.request().url.toString()
+                if (!isTrustedGitHubDownloadUrl(url)) {
+                    throw IOException("Blocked redirect to untrusted update host.")
+                }
+                chain.proceed(chain.request())
+            }
             .build()
     }
 
@@ -121,7 +146,6 @@ object GitHubReleaseService {
             .removePrefix("release-")
             .removePrefix("release_")
             .trim()
-        // Strip trailing build suffix like "-b35" or "+35" if present for clean semver comparison
         val base = cleaned.substringBefore("+").let { s ->
             s.replace(Regex("""[-_](?:b|build)\d+$""", RegexOption.IGNORE_CASE), "")
         }.trim()
@@ -129,13 +153,11 @@ object GitHubReleaseService {
     }
 
     fun extractVersionCode(tagName: String, assetFileName: String, releaseNotes: String): Int {
-        // 1. Explicit "+35" semver build metadata in tag
         val plusMeta = tagName.substringAfter("+", "")
         if (plusMeta.isNotBlank()) {
             val digits = plusMeta.takeWhile { it.isDigit() }.toIntOrNull()
             if (digits != null && digits > 0) return digits
         }
-        // 2. Check asset file name, tag name, then release notes
         for (source in listOf(assetFileName, tagName, releaseNotes)) {
             if (source.isBlank()) continue
             for (pattern in BUILD_CODE_PATTERNS) {
@@ -155,6 +177,87 @@ object GitHubReleaseService {
             if (parsed != null && parsed > 0) return parsed
         }
         return 0
+    }
+
+    /**
+     * Extracts a 64-hex SHA-256 digest from GitHub release notes as a fallback when
+     * the GitHub API asset object does not populate the `digest` field.
+     */
+    fun extractSha256FromReleaseNotes(releaseNotes: String): String {
+        if (releaseNotes.isBlank()) return ""
+        for (pattern in SHA256_BODY_PATTERNS) {
+            val match = pattern.find(releaseNotes)
+            val candidate = match?.groupValues?.getOrNull(1)?.trim().orEmpty()
+            if (SHA256_REGEX.matches(candidate)) {
+                return candidate.lowercase()
+            }
+        }
+        return ""
+    }
+
+    /**
+     * Parses and cryptographically verifies a digitally signed `update-manifest.json`
+     * using ECDSA P-256 (`SHA256withECDSA`) with [publicKeyBase64].
+     * Returns null if the JSON is malformed, required fields are invalid, the download URL
+     * is untrusted, or the cryptographic signature does not match.
+     */
+    fun parseAndVerifySignedManifest(
+        manifestJson: String,
+        publicKeyBase64: String,
+        requireTrustedHost: Boolean = true
+    ): SignedUpdateManifest? {
+        val trimmed = manifestJson.trim()
+        if (trimmed.isEmpty() || trimmed.length > MAX_MANIFEST_BYTES) return null
+        if (publicKeyBase64.isBlank()) return null
+
+        return try {
+            val obj = JSONObject(trimmed)
+            val versionCode = obj.optInt("versionCode", 0)
+            val versionName = obj.optString("versionName", "").trim()
+            val apkDownloadUrl = obj.optString("apkDownloadUrl", "").trim()
+            val sha256 = obj.optString("sha256", "").trim().lowercase()
+            val mandatory = obj.optBoolean("mandatory", false)
+            val minVersionCode = obj.optInt("minVersionCode", 0).coerceAtLeast(0)
+            val apkFileName = obj.optString("apkFileName", "").trim()
+            val apkSizeBytes = obj.optLong("apkSizeBytes", 0L).coerceAtLeast(0L)
+            val signature = obj.optString("signature", "").trim()
+
+            if (versionCode <= 0 || versionName.isBlank()) return null
+            if (!SHA256_REGEX.matches(sha256)) return null
+            if (apkDownloadUrl.isBlank()) return null
+            if (requireTrustedHost && !isTrustedGitHubDownloadUrl(apkDownloadUrl)) return null
+            if (!requireTrustedHost && !apkDownloadUrl.startsWith("https://", ignoreCase = true)) return null
+            if (signature.isBlank()) return null
+
+            val canonicalPayload = SecurityHelper.canonicalManifestSigningPayload(
+                versionCode = versionCode,
+                versionName = versionName,
+                apkDownloadUrl = apkDownloadUrl,
+                sha256 = sha256,
+                mandatory = mandatory,
+                minVersionCode = minVersionCode
+            )
+            val verified = SecurityHelper.verifyEcdsaSha256Signature(
+                payloadBytes = canonicalPayload.toByteArray(Charsets.UTF_8),
+                signatureBase64 = signature,
+                publicKeyBase64 = publicKeyBase64
+            )
+            if (!verified) return null
+
+            SignedUpdateManifest(
+                versionCode = versionCode,
+                versionName = versionName,
+                apkDownloadUrl = apkDownloadUrl,
+                sha256 = sha256,
+                mandatory = mandatory,
+                minVersionCode = minVersionCode,
+                apkFileName = apkFileName,
+                apkSizeBytes = apkSizeBytes,
+                signatureBase64 = signature
+            )
+        } catch (_: Exception) {
+            null
+        }
     }
 
     fun parseReleaseJson(
@@ -190,22 +293,31 @@ object GitHubReleaseService {
 
         val releaseName = releaseObj.optString("name", "").trim()
         val body = releaseObj.optString("body", "").trim()
-        val htmlUrl = releaseObj.optString("html_url", "").trim()
+        val rawHtmlUrl = releaseObj.optString("html_url", "").trim()
+        val htmlUrl = if (rawHtmlUrl.isNotBlank() && isTrustedGitHubDownloadUrl(rawHtmlUrl)) rawHtmlUrl else ""
         val publishedAt = releaseObj.optString("published_at", "").trim()
         val isPrerelease = releaseObj.optBoolean("prerelease", false)
 
         val assets = releaseObj.optJSONArray("assets") ?: JSONArray()
         var bestApk: JSONObject? = null
         var hasStableCityVoiceApk = false
+        var manifestAssetUrl = ""
         for (i in 0 until assets.length()) {
             val asset = assets.optJSONObject(i) ?: continue
             val name = asset.optString("name", "").trim()
             val contentType = asset.optString("content_type", "").trim()
             val downloadUrl = asset.optString("browser_download_url", "").trim()
+            if (downloadUrl.isBlank()) continue
+            if (requireTrustedHost && !isTrustedGitHubDownloadUrl(downloadUrl)) continue
+
+            if (name.equals(SIGNED_MANIFEST_ASSET_NAME, ignoreCase = true)) {
+                manifestAssetUrl = downloadUrl
+                continue
+            }
+
             val isApk = name.endsWith(".apk", ignoreCase = true) ||
                 contentType.equals("application/vnd.android.package-archive", ignoreCase = true)
-            if (!isApk || downloadUrl.isBlank()) continue
-            if (requireTrustedHost && !isTrustedGitHubDownloadUrl(downloadUrl)) continue
+            if (!isApk) continue
 
             if (name.equals("CityVoice.apk", ignoreCase = true)) {
                 hasStableCityVoiceApk = true
@@ -232,11 +344,12 @@ object GitHubReleaseService {
         val apkUrl = apkAsset.optString("browser_download_url", "").trim()
         val apkSize = apkAsset.optLong("size", 0L).coerceAtLeast(0L)
         val rawDigest = apkAsset.optString("digest", "").trim()
-        val sha256 = if (rawDigest.startsWith("sha256:", ignoreCase = true)) {
-            rawDigest.substringAfter(":").trim()
+        val assetSha256 = if (rawDigest.startsWith("sha256:", ignoreCase = true)) {
+            rawDigest.substringAfter(":").trim().lowercase().takeIf { SHA256_REGEX.matches(it) }.orEmpty()
         } else {
             ""
         }
+        val sha256 = assetSha256.ifBlank { extractSha256FromReleaseNotes(body) }
 
         val versionName = normalizeVersionName(tagName)
         val versionCode = extractVersionCode(tagName, apkName, body)
@@ -265,7 +378,8 @@ object GitHubReleaseService {
             repoOwner = cleanOwner,
             repoName = cleanRepo,
             minVersionCode = minVersionCode,
-            stableApkDownloadUrl = stableUrl
+            stableApkDownloadUrl = stableUrl,
+            manifestAssetUrl = manifestAssetUrl
         )
     }
 
@@ -275,7 +389,9 @@ object GitHubReleaseService {
         includePrereleases: Boolean = false,
         apiBaseUrl: String = DEFAULT_API_BASE_URL,
         client: OkHttpClient = defaultHttpClient,
-        requireTrustedDownloadHost: Boolean = true
+        requireTrustedDownloadHost: Boolean = true,
+        manifestPublicKeyBase64: String = BuildConfig.UPDATE_MANIFEST_PUBLIC_KEY_BASE64,
+        allowInsecureBaseUrlForTest: Boolean = false
     ): Result<GitHubReleaseInfo> = withContext(Dispatchers.IO) {
         val cleanOwner = owner.trim()
         val cleanRepo = repo.trim().removeSuffix(".git")
@@ -286,6 +402,12 @@ object GitHubReleaseService {
         }
 
         val base = apiBaseUrl.trimEnd('/')
+        if (!allowInsecureBaseUrlForTest && !SecurityHelper.isSafeRemoteHttpsUrl(base)) {
+            return@withContext Result.failure(
+                IllegalArgumentException("Update API endpoint must use HTTPS on a trusted public host.")
+            )
+        }
+
         val endpoint = if (includePrereleases) {
             "$base/repos/$cleanOwner/$cleanRepo/releases?per_page=10"
         } else {
@@ -322,10 +444,55 @@ object GitHubReleaseService {
                     IllegalStateException("Latest GitHub Release on $cleanOwner/$cleanRepo does not have an attached .apk file.")
                 )
 
+                val cleanPubKey = manifestPublicKeyBase64.trim()
+                if (cleanPubKey.isNotEmpty()) {
+                    if (parsed.manifestAssetUrl.isBlank()) {
+                        return@withContext Result.failure(
+                            SecurityException("Release rejected: signed update-manifest.json is required but missing.")
+                        )
+                    }
+                    val manifestReq = Request.Builder()
+                        .url(parsed.manifestAssetUrl)
+                        .header("Accept", "application/json")
+                        .header("User-Agent", "CityVoice-Android-Updater/1.0")
+                        .get()
+                        .build()
+                    val manifestJson = client.newCall(manifestReq).execute().use { mResp ->
+                        if (!mResp.isSuccessful) {
+                            return@withContext Result.failure(
+                                SecurityException("Failed to fetch signed update manifest (HTTP ${mResp.code}).")
+                            )
+                        }
+                        mResp.body?.string().orEmpty()
+                    }
+                    val verifiedManifest = parseAndVerifySignedManifest(
+                        manifestJson = manifestJson,
+                        publicKeyBase64 = cleanPubKey,
+                        requireTrustedHost = requireTrustedDownloadHost
+                    ) ?: return@withContext Result.failure(
+                        SecurityException("Release rejected: update-manifest.json cryptographic signature is invalid.")
+                    )
+
+                    val verifiedRelease = parsed.copy(
+                        versionCode = verifiedManifest.versionCode,
+                        versionName = verifiedManifest.versionName,
+                        apkDownloadUrl = verifiedManifest.apkDownloadUrl,
+                        apkSha256 = verifiedManifest.sha256,
+                        apkFileName = verifiedManifest.apkFileName.ifBlank { parsed.apkFileName },
+                        apkSizeBytes = if (verifiedManifest.apkSizeBytes > 0L) verifiedManifest.apkSizeBytes else parsed.apkSizeBytes,
+                        minVersionCode = maxOf(parsed.minVersionCode, verifiedManifest.minVersionCode),
+                        isManifestVerified = true,
+                        isMandatoryFromManifest = verifiedManifest.mandatory
+                    )
+                    return@withContext Result.success(verifiedRelease)
+                }
+
                 Result.success(parsed)
             }
         } catch (e: Exception) {
-            Log.w(TAG, "GitHub release check failed: ${e.message}")
+            if (BuildConfig.DEBUG) {
+                Log.w(TAG, "GitHub release check failed: ${e.message}")
+            }
             Result.failure(e)
         }
     }
@@ -360,7 +527,6 @@ object GitHubReleaseService {
         } else if (baseConfig.updateSource.equals("GITHUB", ignoreCase = true)) {
             true
         } else {
-            // In HYBRID or DRIVE mode, prefer GitHub if its release is strictly newer than the Drive rollout
             isReleaseNewerThan(
                 candidateVersionName = githubRelease.versionName,
                 candidateVersionCode = githubRelease.versionCode,
@@ -388,7 +554,7 @@ object GitHubReleaseService {
             activeApkFileName = githubRelease.apkFileName,
             activeApkSizeBytes = githubRelease.apkSizeBytes,
             activeApkSha256 = githubRelease.apkSha256,
-            isUpdateForce = baseConfig.isUpdateForce || forceFromMinCode,
+            isUpdateForce = baseConfig.isUpdateForce || forceFromMinCode || githubRelease.isMandatoryFromManifest,
             updateBroadcastActive = true,
             updateSource = "GITHUB"
         )

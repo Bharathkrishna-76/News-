@@ -256,7 +256,7 @@ class NewsRepository(
                 .filter { it.id.isNotBlank() }
                 .groupBy { it.id }
                 .map { (_, group) ->
-                    group.maxByOrNull { it.sortTimestamp } ?: group.first()
+                    group.maxByOrNull { it.updatedAt?.toDate()?.time ?: it.sortTimestamp } ?: group.first()
                 }
                 .distinctBy { it.id }
                 .sortedByDescending { it.sortTimestamp }
@@ -316,8 +316,60 @@ class NewsRepository(
         return merged
             .filter { it.id.isNotBlank() }
             .groupBy { it.id }
-            .map { (_, group) -> group.maxByOrNull { it.sortTimestamp } ?: group.first() }
+            .map { (_, group) ->
+                group.maxByOrNull { it.updatedAt?.toDate()?.time ?: it.sortTimestamp } ?: group.first()
+            }
             .sortedByDescending { it.sortTimestamp }
+    }
+
+    /**
+     * Fetches an authoritative snapshot from Firestore server for manual refresh.
+     * Returns null if server cannot be reached so callers do not wipe local state while offline.
+     */
+    suspend fun getArticlesFromServerOrNull(): List<NewsArticle>? {
+        val merged = mutableListOf<NewsArticle>()
+        var anyServerSucceeded = false
+        for (fs in getAllFirestoreInstances()) {
+            try {
+                val snapshot = fs.collection("news_articles")
+                    .get(com.google.firebase.firestore.Source.SERVER)
+                    .await()
+                anyServerSucceeded = true
+                merged.addAll(snapshot.documents.mapNotNull { parseNewsArticleDoc(it) })
+            } catch (e: Exception) {
+                Log.w("NewsRepo", "Authoritative server fetch note: ${e.message}")
+            }
+        }
+        if (!anyServerSucceeded) return null
+        return merged
+            .filter { it.id.isNotBlank() }
+            .groupBy { it.id }
+            .map { (_, group) ->
+                group.maxByOrNull { it.updatedAt?.toDate()?.time ?: it.sortTimestamp } ?: group.first()
+            }
+            .sortedByDescending { it.sortTimestamp }
+    }
+
+    suspend fun getDeletedArticleIdsOnce(): Set<String> {
+        val ids = getLocalDeletedArticleIds().toMutableSet()
+        for (fs in getAllFirestoreInstances()) {
+            try {
+                val snap = try {
+                    fs.collection("deleted_article_ids")
+                        .get(com.google.firebase.firestore.Source.SERVER)
+                        .await()
+                } catch (_: Exception) {
+                    fs.collection("deleted_article_ids").get().await()
+                }
+                snap.documents.map { it.id }.filter { it.isNotBlank() }.forEach { id ->
+                    ids.add(id)
+                    recordArticleDeletedLocally(id)
+                }
+            } catch (e: Exception) {
+                Log.w("NewsRepo", "One-shot deleted IDs fetch note: ${e.message}")
+            }
+        }
+        return ids
     }
 
     private suspend fun verifyActiveReporterPermission(uid: String) {
@@ -352,17 +404,53 @@ class NewsRepository(
     private fun resolveCloudImageUrl(rawUrl: String): String {
         val trimmed = rawUrl.trim()
         if (trimmed.isBlank()) return ""
-        if (trimmed.startsWith("file://") || trimmed.startsWith("/")) {
-            return com.example.util.ImageStorageHelper.fileToDataUri(trimmed)
-                ?: throw IllegalArgumentException("Could not encode local image for cloud sync. Please re-select the photo.")
+        val resolved = when {
+            trimmed.startsWith("file://") || trimmed.startsWith("/") -> {
+                com.example.util.ImageStorageHelper.fileToDataUri(trimmed)
+                    ?: throw IllegalArgumentException("Could not encode local image for cloud sync. Please re-select the photo.")
+            }
+            trimmed.startsWith("content://") -> {
+                val ctx = appContext
+                    ?: throw IllegalArgumentException("Could not access local photo URI. Please re-select the photo.")
+                com.example.util.ImageStorageHelper.uriToDataUri(ctx, android.net.Uri.parse(trimmed))
+                    ?: throw IllegalArgumentException("Could not encode selected photo for cloud sync. Please try another photo.")
+            }
+            else -> com.example.util.ImageStorageHelper.normalizeImageUrl(trimmed)
         }
-        if (trimmed.startsWith("content://")) {
-            val ctx = appContext
-                ?: throw IllegalArgumentException("Could not access local photo URI. Please re-select the photo.")
-            return com.example.util.ImageStorageHelper.uriToDataUri(ctx, android.net.Uri.parse(trimmed))
-                ?: throw IllegalArgumentException("Could not encode selected photo for cloud sync. Please try another photo.")
+        if (resolved.length > 750_000) {
+            throw IllegalArgumentException("Cover image is too large to sync (max 750 KB). Please pick a smaller image.")
         }
-        return com.example.util.ImageStorageHelper.normalizeImageUrl(trimmed)
+        if (resolved.isNotBlank() && !resolved.startsWith("data:image/")) {
+            require(com.example.util.SecurityHelper.isSafeRemoteHttpsUrl(resolved)) {
+                "Cover image URL must be a valid https:// web image address."
+            }
+        }
+        return resolved
+    }
+
+    private fun resolveValidatedYoutubeUrl(rawUrl: String): String {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isBlank()) return ""
+        val normalized = com.example.util.SecurityHelper.normalizeHttpsYoutubeUrl(trimmed)
+            ?: throw IllegalArgumentException("Invalid YouTube link. Please enter a valid youtube.com or youtu.be URL.")
+        require(normalized.length <= 500) { "YouTube link is too long (max 500 characters)." }
+        return normalized
+    }
+
+    private suspend fun <T> retryOnceOnPermissionDenied(action: suspend () -> T): T {
+        return try {
+            action()
+        } catch (e: Exception) {
+            val isPermissionDenied = (e as? FirebaseFirestoreException)?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED
+            if (isPermissionDenied) {
+                try {
+                    auth.currentUser?.getIdToken(true)?.await()
+                } catch (_: Exception) {}
+                action()
+            } else {
+                throw e
+            }
+        }
     }
 
     suspend fun addArticle(article: NewsArticle) {
@@ -373,10 +461,11 @@ class NewsRepository(
             resolveCloudImageUrl(article.imageUrl)
         }
 
+        val safeYoutubeUrl = resolveValidatedYoutubeUrl(article.youtubeUrl)
         // Only store youtubeThumbnailUrl when the article actually has a YouTube link;
         // never duplicate an embedded Base64 photo here (saves 50% doc size & avoids stale overrides).
-        val autoThumbnail = if (article.youtubeUrl.isNotBlank()) {
-            NewsArticle.extractYouTubeThumbnail(article.youtubeUrl)
+        val autoThumbnail = if (safeYoutubeUrl.isNotBlank()) {
+            NewsArticle.extractYouTubeThumbnail(safeYoutubeUrl)
         } else {
             ""
         }
@@ -392,10 +481,6 @@ class NewsRepository(
             "SCROLLING_TICKER" -> "SCROLLING_TICKER"
             else -> "FEED"
         }
-        val safeYoutubeUrl = article.youtubeUrl.trim().let { raw ->
-            if (raw.isBlank()) ""
-            else com.example.util.SecurityHelper.safeHttpsYoutubeUri(raw)?.toString().orEmpty()
-        }.take(500)
         // Do NOT include "id" in the document map so @DocumentId mappers never throw
         val payload = mapOf(
             "title" to safeTitle,
@@ -430,7 +515,9 @@ class NewsRepository(
         var primaryError: Exception? = null
 
         try {
-            db.collection("news_articles").document(docId).set(payload, SetOptions.merge()).await()
+            retryOnceOnPermissionDenied {
+                db.collection("news_articles").document(docId).set(payload, SetOptions.merge()).await()
+            }
             atLeastOneSuccess.set(true)
         } catch (e: Exception) {
             Log.w("NewsRepo", "Primary db write error for $docId: ${e.message}")
@@ -471,8 +558,9 @@ class NewsRepository(
             resolveCloudImageUrl(article.imageUrl)
         }
 
-        val autoThumbnail = if (article.youtubeUrl.isNotBlank()) {
-            NewsArticle.extractYouTubeThumbnail(article.youtubeUrl)
+        val safeYoutubeUrl = resolveValidatedYoutubeUrl(article.youtubeUrl)
+        val autoThumbnail = if (safeYoutubeUrl.isNotBlank()) {
+            NewsArticle.extractYouTubeThumbnail(safeYoutubeUrl)
         } else {
             ""
         }
@@ -486,11 +574,6 @@ class NewsRepository(
             "SCROLLING_TICKER" -> "SCROLLING_TICKER"
             else -> "FEED"
         }
-
-        val safeYoutubeUrl = article.youtubeUrl.trim().let { raw ->
-            if (raw.isBlank()) ""
-            else com.example.util.SecurityHelper.safeHttpsYoutubeUri(raw)?.toString().orEmpty()
-        }.take(500)
 
         val updates = mapOf(
             "title" to safeTitle,
@@ -511,9 +594,50 @@ class NewsRepository(
             "updatedAt" to FieldValue.serverTimestamp()
         )
         try {
-            db.collection("news_articles").document(article.id)
-                .update(updates)
-                .await()
+            retryOnceOnPermissionDenied {
+                try {
+                    db.collection("news_articles").document(article.id)
+                        .update(updates)
+                        .await()
+                } catch (notFound: FirebaseFirestoreException) {
+                    if (notFound.code == FirebaseFirestoreException.Code.NOT_FOUND &&
+                        article.id.startsWith("seed_") &&
+                        isUserAdmin(auth.currentUser?.email)
+                    ) {
+                        val sanitized = article.copy(
+                            title = safeTitle,
+                            content = safeContent,
+                            summary = article.summary.trim().take(1000),
+                            category = article.category.trim().ifBlank { "Local" }.take(60),
+                            language = article.language.trim().ifBlank { "English" }.take(40),
+                            newsType = normalizedNewsType,
+                            fontFamily = article.fontFamily.trim().ifBlank { "Default" }.take(80),
+                            authorName = article.authorName.trim().ifBlank { "CityVoice Editor" }.take(100),
+                            authorId = "system",
+                            imageUrl = resolvedImageUrl,
+                            youtubeUrl = safeYoutubeUrl,
+                            youtubeThumbnailUrl = if (safeYoutubeUrl.isNotBlank()) autoThumbnail.take(500) else "",
+                            location = article.location.trim().ifBlank { "City Center" }.take(120),
+                            isBreaking = article.isBreaking || normalizedNewsType == "BREAKING"
+                        )
+                        db.collection("news_articles").document(article.id)
+                            .set(buildFullArticlePayload(sanitized))
+                            .await()
+                    } else {
+                        throw notFound
+                    }
+                }
+            }
+            // Propagate edits best-effort across secondary instances so stale copies never shadow updates
+            getAllFirestoreInstances()
+                .filter { it != db }
+                .forEach { fs ->
+                    try {
+                        fs.collection("news_articles").document(article.id)
+                            .update(updates)
+                            .await()
+                    } catch (_: Exception) {}
+                }
         } catch (e: Exception) {
             Log.e("NewsRepo", "Failed to update article", e)
             throw e
@@ -574,10 +698,12 @@ class NewsRepository(
             "deletedAt" to FieldValue.serverTimestamp()
         )
         try {
-            db.collection("news_articles").document(articleId).delete().await()
-            db.collection("deleted_article_ids").document(articleId)
-                .set(tombstone, SetOptions.merge())
-                .await()
+            retryOnceOnPermissionDenied {
+                db.collection("news_articles").document(articleId).delete().await()
+                db.collection("deleted_article_ids").document(articleId)
+                    .set(tombstone, SetOptions.merge())
+                    .await()
+            }
             recordArticleDeletedLocally(articleId)
             // Also propagate delete & tombstone best-effort across any secondary Firestore instances
             getAllFirestoreInstances()
@@ -681,24 +807,37 @@ class NewsRepository(
     ) {
         if (articleId.isBlank()) return
         val uid = auth.currentUser?.uid ?: return
-        val delta = if (isNowLiked) 1L else -1L
         try {
             val docRef = db.collection("news_articles").document(articleId)
-            val snap = docRef.get().await()
-            if (snap.exists()) {
+            db.runTransaction { tx ->
+                val snap = tx.get(docRef)
+                if (!snap.exists()) return@runTransaction null
+                val currentLikedBy = (snap.get("likedBy") as? List<*>)
+                    ?.mapNotNull { it?.toString()?.takeIf { s -> s.isNotBlank() } }
+                    ?: emptyList()
+                val alreadyLiked = uid in currentLikedBy
+                if (isNowLiked == alreadyLiked) return@runTransaction null
                 val currentCount = (snap.getLong("likesCount") ?: 0L).coerceAtLeast(0L)
-                val nextCount = (currentCount + delta).coerceAtLeast(0L)
-                val updateMap = mutableMapOf<String, Any>(
-                    "likesCount" to nextCount,
-                    "likedBy" to if (isNowLiked) {
-                        FieldValue.arrayUnion(uid)
-                    } else {
-                        FieldValue.arrayRemove(uid)
-                    },
-                    "updatedAt" to FieldValue.serverTimestamp()
+                val nextLikedBy = if (isNowLiked) {
+                    currentLikedBy + uid
+                } else {
+                    currentLikedBy.filterNot { it == uid }
+                }
+                val nextCount = if (isNowLiked) {
+                    currentCount + 1L
+                } else {
+                    (currentCount - 1L).coerceAtLeast(0L)
+                }
+                tx.update(
+                    docRef,
+                    mapOf(
+                        "likesCount" to nextCount,
+                        "likedBy" to nextLikedBy,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
                 )
-                docRef.update(updateMap).await()
-            }
+                null
+            }.await()
         } catch (e: Exception) {
             Log.w("NewsRepo", "Like update note: ${e.message}")
         }
@@ -2492,9 +2631,9 @@ class NewsRepository(
         )
     }
 
-    fun saveCachedAppConfig(config: AppConfig) {
+    fun saveCachedAppConfig(config: AppConfig, verifiedFromServer: Boolean = false) {
         val sp = appContext?.getSharedPreferences("cityvoice_config", Context.MODE_PRIVATE) ?: return
-        sp.edit()
+        val editor = sp.edit()
             .putString("appName", config.appName)
             .putString("tagline", config.tagline)
             .putString("aboutText", config.aboutText)
@@ -2531,7 +2670,43 @@ class NewsRepository(
             .putString("suspensionMessage", config.suspensionMessage)
             .putString("termsAndConditionsNote", config.termsAndConditionsNote)
             .putLong("updatedAtMillis", config.updatedAtMillis)
-            .apply()
+
+        if (verifiedFromServer) {
+            val nowMs = System.currentTimeMillis()
+            val pkg = appContext?.packageName.orEmpty()
+            val payload = "$nowMs|${config.isAppSuspended}|$pkg"
+            val seal = com.example.util.SecurityHelper.computeLocalAccessSeal(payload)
+            editor.putLong("server_verified_at_ms", nowMs)
+            editor.putBoolean("server_verified_suspended", config.isAppSuspended)
+            if (seal.isNotEmpty()) {
+                editor.putString("server_verified_seal", seal)
+            }
+        }
+        editor.apply()
+    }
+
+    /**
+     * Checks whether cached server access state is sealed and within the 72-hour offline grace window.
+     * Detects local SharedPreferences tampering (e.g., flipping isAppSuspended offline) so the app
+     * immediately forces an authoritative server fetch when online, without blocking legitimate offline users.
+     */
+    fun isLocalConfigSealIntactAndFresh(nowMillis: Long = System.currentTimeMillis()): Boolean {
+        val sp = appContext?.getSharedPreferences("cityvoice_config", Context.MODE_PRIVATE) ?: return true
+        val verifiedAt = sp.getLong("server_verified_at_ms", 0L)
+        if (verifiedAt <= 0L) return false
+        val sealedSuspended = sp.getBoolean("server_verified_suspended", false)
+        val cachedSuspended = sp.getBoolean("isAppSuspended", false)
+        if (sealedSuspended != cachedSuspended) return false
+
+        val storedSeal = sp.getString("server_verified_seal", "").orEmpty()
+        if (storedSeal.isNotEmpty()) {
+            val pkg = appContext?.packageName.orEmpty()
+            val payload = "$verifiedAt|$sealedSuspended|$pkg"
+            if (!com.example.util.SecurityHelper.verifyLocalAccessSeal(payload, storedSeal)) {
+                return false
+            }
+        }
+        return com.example.util.SecurityHelper.isWithinOfflineGracePeriod(verifiedAt, nowMillis)
     }
 
     fun getAllFirestoreInstances(): List<FirebaseFirestore> {
@@ -2547,15 +2722,32 @@ class NewsRepository(
             return@callbackFlow
         }
 
-        val reg = db.collection("app_config").document("general")
+        val docRef = db.collection("app_config").document("general")
+
+        // If local access seal is stale (>72h offline grace) or tampered, proactively request a fresh server read.
+        if (!isLocalConfigSealIntactAndFresh()) {
+            docRef.get(com.google.firebase.firestore.Source.SERVER)
+                .addOnSuccessListener { serverSnap ->
+                    if (serverSnap != null && serverSnap.exists() && serverSnap.data != null) {
+                        val parsed = parseAppConfig(serverSnap.data)
+                        saveCachedAppConfig(parsed, verifiedFromServer = true)
+                        trySend(parsed)
+                    }
+                }
+        }
+
+        val reg = docRef
             .addSnapshotListener { snapshot, error ->
                 if (error != null) {
-                    Log.w("NewsRepo", "Config doc listener note: ${error.message}")
+                    if (com.example.BuildConfig.DEBUG) {
+                        Log.w("NewsRepo", "Config doc listener note: ${error.message}")
+                    }
                     return@addSnapshotListener
                 }
                 if (snapshot != null && snapshot.exists() && snapshot.data != null) {
                     val parsed = parseAppConfig(snapshot.data)
-                    saveCachedAppConfig(parsed)
+                    val fromServer = !snapshot.metadata.isFromCache
+                    saveCachedAppConfig(parsed, verifiedFromServer = fromServer)
                     trySend(parsed)
                 }
             }
@@ -2982,6 +3174,7 @@ class NewsRepository(
 
             val snapshot = articlesCollection.limit(1).get().await()
             if (snapshot.isEmpty) {
+                val baseSeedTs = 1700000000000L
                 val sampleArticles = listOf(
                     "seed_1" to mapOf(
                         "title" to "City Council Approves New Downtown Green Corridor & Smart Transit",
@@ -2990,6 +3183,7 @@ class NewsRepository(
                         "category" to "Local",
                         "language" to "English",
                         "newsType" to "BREAKING",
+                        "fontFamily" to "Default",
                         "authorName" to "Elena Rostova",
                         "authorId" to "system",
                         "imageUrl" to "https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?q=80&w=1000&auto=format&fit=crop",
@@ -3003,6 +3197,10 @@ class NewsRepository(
                         "watchSessionsCount" to 0L,
                         "likedBy" to emptyList<String>(),
                         "isRealEngagementInitialized" to true,
+                        "showComments" to true,
+                        "showLikes" to true,
+                        "showViews" to true,
+                        "clientTimestampMillis" to (baseSeedTs - 86400000L),
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     ),
@@ -3013,6 +3211,7 @@ class NewsRepository(
                         "category" to "Local",
                         "language" to "Kannada",
                         "newsType" to "FEED",
+                        "fontFamily" to "Default",
                         "authorName" to "ಆನಂದ್ ಕುಮಾರ್",
                         "authorId" to "system",
                         "imageUrl" to "https://images.unsplash.com/photo-1544620347-c4fd4a3d5957?q=80&w=1000&auto=format&fit=crop",
@@ -3026,6 +3225,10 @@ class NewsRepository(
                         "watchSessionsCount" to 0L,
                         "likedBy" to emptyList<String>(),
                         "isRealEngagementInitialized" to true,
+                        "showComments" to true,
+                        "showLikes" to true,
+                        "showViews" to true,
+                        "clientTimestampMillis" to (baseSeedTs - 2L * 86400000L),
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     ),
@@ -3036,6 +3239,7 @@ class NewsRepository(
                         "category" to "Tech",
                         "language" to "Telugu",
                         "newsType" to "FEED",
+                        "fontFamily" to "Default",
                         "authorName" to "రమేష్ వర్మ",
                         "authorId" to "system",
                         "imageUrl" to "https://images.unsplash.com/photo-1519389950473-47ba0277781c?q=80&w=1000&auto=format&fit=crop",
@@ -3049,6 +3253,10 @@ class NewsRepository(
                         "watchSessionsCount" to 0L,
                         "likedBy" to emptyList<String>(),
                         "isRealEngagementInitialized" to true,
+                        "showComments" to true,
+                        "showLikes" to true,
+                        "showViews" to true,
+                        "clientTimestampMillis" to (baseSeedTs - 3L * 86400000L),
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     ),
@@ -3059,6 +3267,7 @@ class NewsRepository(
                         "category" to "Local",
                         "language" to "Hindi",
                         "newsType" to "FEED",
+                        "fontFamily" to "Default",
                         "authorName" to "विकास शर्मा",
                         "authorId" to "system",
                         "imageUrl" to "https://images.unsplash.com/photo-1517732306149-e8f829eb588a?q=80&w=1000&auto=format&fit=crop",
@@ -3072,6 +3281,10 @@ class NewsRepository(
                         "watchSessionsCount" to 0L,
                         "likedBy" to emptyList<String>(),
                         "isRealEngagementInitialized" to true,
+                        "showComments" to true,
+                        "showLikes" to true,
+                        "showViews" to true,
+                        "clientTimestampMillis" to (baseSeedTs - 4L * 86400000L),
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     ),
@@ -3082,6 +3295,7 @@ class NewsRepository(
                         "category" to "Culture",
                         "language" to "English",
                         "newsType" to "SCROLLING_TICKER",
+                        "fontFamily" to "Default",
                         "authorName" to "Sophia Chen",
                         "authorId" to "system",
                         "imageUrl" to "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?q=80&w=1000&auto=format&fit=crop",
@@ -3095,6 +3309,10 @@ class NewsRepository(
                         "watchSessionsCount" to 0L,
                         "likedBy" to emptyList<String>(),
                         "isRealEngagementInitialized" to true,
+                        "showComments" to true,
+                        "showLikes" to true,
+                        "showViews" to true,
+                        "clientTimestampMillis" to (baseSeedTs - 5L * 86400000L),
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )

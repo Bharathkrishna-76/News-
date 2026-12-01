@@ -87,6 +87,7 @@ class ApkUpdateDownloadTest {
                 initialUrl = "$baseUrl/release.apk",
                 safeFileName = "CityVoice_v3.4.0.apk",
                 expectedSha256 = exactSha256,
+                verifyApkPackageAndSignature = false,
                 client = client
             ) { done, _ -> finalDownloaded = done }
 
@@ -96,6 +97,22 @@ class ApkUpdateDownloadTest {
             assertTrue(ApkMetadataExtractor.hasZipMagicHeader(downloadedFile))
             downloadedFile.delete()
 
+            // Unsigned synthetic ZIP must be rejected when package & signing certificate verification is active
+            var threwUnsignedError = false
+            try {
+                DownloadHelper.downloadApkToPrivateCache(
+                    context = context,
+                    initialUrl = "$baseUrl/release.apk",
+                    safeFileName = "CityVoice_unsigned.apk",
+                    expectedSha256 = exactSha256,
+                    verifyApkPackageAndSignature = true,
+                    client = client
+                )
+            } catch (e: IOException) {
+                threwUnsignedError = e.message?.contains("Update rejected", ignoreCase = true) == true
+            }
+            assertTrue("Unsigned/invalid APK must be rejected by archive & signature check", threwUnsignedError)
+
             var threwChecksumError = false
             try {
                 DownloadHelper.downloadApkToPrivateCache(
@@ -103,6 +120,7 @@ class ApkUpdateDownloadTest {
                     initialUrl = "$baseUrl/release.apk",
                     safeFileName = "CityVoice_tampered.apk",
                     expectedSha256 = "0000000000000000000000000000000000000000000000000000000000000000",
+                    verifyApkPackageAndSignature = false,
                     client = client
                 )
             } catch (e: IOException) {
@@ -117,6 +135,7 @@ class ApkUpdateDownloadTest {
                     initialUrl = "$baseUrl/corrupt.apk",
                     safeFileName = "CityVoice_corrupt.apk",
                     expectedSha256 = "",
+                    verifyApkPackageAndSignature = false,
                     client = client
                 )
             } catch (e: IOException) {

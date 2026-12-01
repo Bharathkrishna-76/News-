@@ -69,7 +69,7 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
     private fun rebuildArticlesList() {
         val deleted = _deletedArticleIds.value
         val cloudIds = latestFirestoreArticles.map { it.id }.toSet()
-        // Remove pending articles once confirmed in Firestore snapshot
+        // Remove pending new articles once confirmed in Firestore snapshot
         pendingLocalArticles.keys.removeAll { it in cloudIds }
         val combinedCloud = (pendingLocalArticles.values.toList() + latestFirestoreArticles)
             .filterNot { it.id in deleted }
@@ -79,8 +79,20 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
         val fullList = (combinedCloud + remainingCurated).distinctBy { it.id }.sortedByDescending { it.sortTimestamp }
         _articles.value = fullList
         val currentUserKey = getCurrentLikeUserKey()
-        val cloudLikedIds = fullList.filter { currentUserKey in it.likedBy }.map { it.id }.toSet()
-        val cleanedLikes = (_likedIds.value + cloudLikedIds) - deleted
+        val isSignedIn = Firebase.auth.currentUser != null
+        val cloudLikedIds = latestFirestoreArticles
+            .filterNot { it.id in deleted }
+            .filter { currentUserKey in it.likedBy }
+            .map { it.id }
+            .toSet()
+        val cleanedLikes = if (isSignedIn && latestFirestoreArticles.isNotEmpty()) {
+            // For synced cloud articles, Firestore likedBy is authoritative so unlikes sync across devices.
+            // Preserve local likes only for local/curated items not yet present in latestFirestoreArticles.
+            val localOnlyLikes = _likedIds.value.filterNot { it in cloudIds || it in deleted }.toSet()
+            (localOnlyLikes + cloudLikedIds) - deleted
+        } else {
+            (_likedIds.value + cloudLikedIds) - deleted
+        }
         if (cleanedLikes != _likedIds.value) {
             _likedIds.value = cleanedLikes
             repository.saveLocalLikedArticleIds(currentUserKey, cleanedLikes)
@@ -245,7 +257,8 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
             _activeInAppNotification.value = newestAlert
             try {
                 val label = if (newestAlert.isBreaking) "🚨 BREAKING: ${newestAlert.title}" else "📰 New Report: ${newestAlert.title}"
-                val body = "By ${newestAlert.authorName} • ${newestAlert.summary.ifBlank { "Tap to read on CityVoice" }}"
+                val brandName = _appConfig.value.appName.ifBlank { "CityVoice" }
+                val body = "By ${newestAlert.authorName} • ${newestAlert.summary.ifBlank { "Tap to read on $brandName" }}"
                 com.example.util.AppNotificationHelper.showNewsNotification(
                     context = getApplication(),
                     title = label,
@@ -474,35 +487,51 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
 
             launch {
                 // Force a server-preferred fetch right after login so ALL previously published old feeds
-                // appear immediately for newly signed-up or newly signed-in users.
+                // appear immediately for newly signed-up or newly signed-in users without clobbering newer live edits.
                 val firstPass = try {
-                    repository.getArticlesOnce(preferServer = true)
+                    repository.getArticlesFromServerOrNull()
                 } catch (e: Exception) {
                     Log.w("NewsViewModel", "Initial server feed sync note: ${e.message}")
-                    emptyList()
+                    null
                 }
-                if (firstPass.isNotEmpty()) {
+                if (firstPass != null) {
                     val deletedNow = _deletedArticleIds.value
                     val liveFirstPass = firstPass.filterNot { it.id in deletedNow }
-                    latestFirestoreArticles = (liveFirstPass + latestFirestoreArticles)
-                        .filterNot { it.id in deletedNow }
-                        .distinctBy { it.id }
+                    latestFirestoreArticles = if (latestFirestoreArticles.isEmpty()) {
+                        liveFirstPass
+                    } else {
+                        (latestFirestoreArticles + liveFirstPass)
+                            .filterNot { it.id in deletedNow }
+                            .groupBy { it.id }
+                            .map { (_, group) ->
+                                group.maxByOrNull { it.updatedAt?.toDate()?.time ?: it.sortTimestamp } ?: group.first()
+                            }
+                            .sortedByDescending { it.sortTimestamp }
+                    }
                     rebuildArticlesList()
                     processIncomingArticlesForNotifications(latestFirestoreArticles)
                 } else {
                     // Brief follow-up retry in case Auth token propagation took a moment on cold signup
                     kotlinx.coroutines.delay(1500L)
                     val retryPass = try {
-                        repository.getArticlesOnce(preferServer = true)
+                        repository.getArticlesFromServerOrNull()
                     } catch (_: Exception) {
-                        emptyList()
+                        null
                     }
-                    if (retryPass.isNotEmpty()) {
+                    if (retryPass != null) {
                         val deletedNow = _deletedArticleIds.value
                         val liveRetryPass = retryPass.filterNot { it.id in deletedNow }
-                        latestFirestoreArticles = (liveRetryPass + latestFirestoreArticles)
-                            .filterNot { it.id in deletedNow }
-                            .distinctBy { it.id }
+                        latestFirestoreArticles = if (latestFirestoreArticles.isEmpty()) {
+                            liveRetryPass
+                        } else {
+                            (latestFirestoreArticles + liveRetryPass)
+                                .filterNot { it.id in deletedNow }
+                                .groupBy { it.id }
+                                .map { (_, group) ->
+                                    group.maxByOrNull { it.updatedAt?.toDate()?.time ?: it.sortTimestamp } ?: group.first()
+                                }
+                                .sortedByDescending { it.sortTimestamp }
+                        }
                         rebuildArticlesList()
                         processIncomingArticlesForNotifications(latestFirestoreArticles)
                     } else {
@@ -957,6 +986,17 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun logAppIntegrityWarning(report: com.example.util.AppIntegrityReport) {
+        if (report.isHealthy) return
+        viewModelScope.launch {
+            repository.logSecurityAuditEvent(
+                action = "INTEGRITY_CHECK_FAILED",
+                targetId = report.packageName.take(128),
+                details = report.failureSummary.take(300)
+            )
+        }
+    }
+
     fun updateAppConfig(config: AppConfig, onSuccess: () -> Unit = {}, onError: (String) -> Unit = {}) {
         val previous = _appConfig.value
         _appConfig.value = config
@@ -1015,10 +1055,32 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshArticles() {
         viewModelScope.launch {
             try {
-                val fresh = repository.getArticlesOnce(preferServer = true)
-                if (fresh.isNotEmpty()) {
-                    latestFirestoreArticles = (fresh + latestFirestoreArticles).distinctBy { it.id }
+                val freshDeleted = repository.getDeletedArticleIdsOnce()
+                if (freshDeleted.isNotEmpty()) {
+                    val mergedDeleted = _deletedArticleIds.value + freshDeleted
+                    if (mergedDeleted != _deletedArticleIds.value) {
+                        _deletedArticleIds.value = mergedDeleted
+                        pruneNotificationsForArticleIds(mergedDeleted)
+                    }
+                }
+                val freshServer = repository.getArticlesFromServerOrNull()
+                if (freshServer != null) {
+                    // Authoritative server replace removes any deleted/ghost entries cleanly
+                    latestFirestoreArticles = freshServer
                     rebuildArticlesList()
+                } else {
+                    val fallback = repository.getArticlesOnce(preferServer = false)
+                    if (fallback.isNotEmpty()) {
+                        latestFirestoreArticles = fallback
+                        rebuildArticlesList()
+                    }
+                }
+                val freshFonts = repository.getCustomFontsOnce()
+                if (freshFonts != _customFonts.value) {
+                    _customFonts.value = freshFonts
+                    withContext(Dispatchers.IO) {
+                        com.example.util.CustomFontManager.materializeAndRegisterFonts(getApplication(), freshFonts)
+                    }
                 }
             } catch (e: Exception) {
                 Log.w("NewsViewModel", "Manual refresh notice: ${e.message}")
@@ -1032,22 +1094,28 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val nowMillis = System.currentTimeMillis()
             val nowTimestamp = com.google.firebase.Timestamp.now()
+            val currentUid = Firebase.auth.currentUser?.uid.orEmpty()
             val resolvedAuthor = article.authorName.ifBlank {
                 _currentUserProfile.value?.displayName?.ifBlank { null }
                     ?: Firebase.auth.currentUser?.displayName?.ifBlank { null }
                     ?: "CityVoice Reporter"
             }
+            val normalizedYoutube = if (article.youtubeUrl.isNotBlank()) {
+                com.example.util.SecurityHelper.normalizeHttpsYoutubeUrl(article.youtubeUrl) ?: article.youtubeUrl.trim()
+            } else ""
             val articleWithId = article.copy(
                 id = if (article.id.isBlank()) "article_${nowMillis}" else article.id,
                 authorName = resolvedAuthor,
+                authorId = currentUid,
+                youtubeUrl = normalizedYoutube,
+                youtubeThumbnailUrl = if (normalizedYoutube.isNotBlank()) NewsArticle.extractYouTubeThumbnail(normalizedYoutube) else "",
                 clientTimestampMillis = if (article.clientTimestampMillis > 0L) article.clientTimestampMillis else nowMillis,
                 createdAt = article.createdAt ?: nowTimestamp,
                 updatedAt = nowTimestamp
             )
-            // Keep in pending buffer and prepend to local state immediately
+            // Keep ONLY in pending buffer until cloud confirms so failed writes roll back cleanly with zero ghosts
             locallyPublishedIdsThisSession.add(articleWithId.id)
             pendingLocalArticles[articleWithId.id] = articleWithId
-            latestFirestoreArticles = (listOf(articleWithId) + latestFirestoreArticles).distinctBy { it.id }
             rebuildArticlesList()
 
             try {
@@ -1065,6 +1133,8 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: Exception) {
                 Log.e("NewsViewModel", "Remote Firestore sync error", e)
                 pendingLocalArticles.remove(articleWithId.id)
+                locallyPublishedIdsThisSession.remove(articleWithId.id)
+                latestFirestoreArticles = latestFirestoreArticles.filterNot { it.id == articleWithId.id }
                 rebuildArticlesList()
                 onError(e.localizedMessage ?: "Failed to broadcast news to all apps. Check network/authorization.")
             }
@@ -1075,26 +1145,33 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val previousArticles = _articles.value
             val previousLatest = latestFirestoreArticles
-            val currentList = previousArticles.toMutableList()
-            val index = currentList.indexOfFirst { it.id == article.id }
-            if (index != -1) {
-                currentList[index] = article
-                _articles.value = currentList
-            }
-            if (article.id.isNotBlank()) {
-                pendingLocalArticles[article.id] = article
-                latestFirestoreArticles = latestFirestoreArticles.map { if (it.id == article.id) article else it }
+            val normalizedYoutube = if (article.youtubeUrl.isNotBlank()) {
+                com.example.util.SecurityHelper.normalizeHttpsYoutubeUrl(article.youtubeUrl) ?: article.youtubeUrl.trim()
+            } else ""
+            val updatedArticle = article.copy(
+                youtubeUrl = normalizedYoutube,
+                youtubeThumbnailUrl = if (normalizedYoutube.isNotBlank()) NewsArticle.extractYouTubeThumbnail(normalizedYoutube) else "",
+                updatedAt = com.google.firebase.Timestamp.now()
+            )
+            if (updatedArticle.id.isNotBlank()) {
+                val existedInCloud = latestFirestoreArticles.any { it.id == updatedArticle.id }
+                latestFirestoreArticles = if (existedInCloud) {
+                    latestFirestoreArticles.map { if (it.id == updatedArticle.id) updatedArticle else it }
+                } else {
+                    listOf(updatedArticle) + latestFirestoreArticles
+                }
                 rebuildArticlesList()
             }
             try {
-                repository.updateArticle(article)
+                repository.updateArticle(updatedArticle)
                 refreshArticles()
                 onSuccess()
             } catch (e: Exception) {
                 Log.e("NewsViewModel", "Remote update failed: ${e.message}", e)
-                pendingLocalArticles.remove(article.id)
+                pendingLocalArticles.remove(updatedArticle.id)
                 latestFirestoreArticles = previousLatest
                 _articles.value = previousArticles
+                rebuildArticlesList()
                 onError(e.localizedMessage ?: "Failed to update news report. Check network/authorization.")
             }
         }

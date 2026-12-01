@@ -23,6 +23,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.model.NewsArticle
 import com.example.ui.screens.AdminAuthScreen
 import com.example.ui.screens.AdminReportsScreen
+import com.example.ui.screens.AppIntegrityErrorView
 import com.example.ui.screens.AppSuspendedView
 import com.example.ui.screens.ArticleDetailScreen
 import com.example.ui.screens.CityVoiceSplashScreen
@@ -72,7 +73,9 @@ class MainActivity : ComponentActivity() {
         try {
             com.example.util.DownloadHelper.registerInstallReceiver(this)
         } catch (e: Exception) {
-            android.util.Log.w("MainActivity", "Install receiver registration bypassed: ${e.message}")
+            if (BuildConfig.DEBUG) {
+                android.util.Log.w("MainActivity", "Install receiver registration bypassed: ${e.message}")
+            }
         }
 
         try {
@@ -89,7 +92,9 @@ class MainActivity : ComponentActivity() {
                 }
             }
         } catch (e: Exception) {
-            android.util.Log.w("MainActivity", "FirebaseApp init handled: ${e.message}")
+            if (BuildConfig.DEBUG) {
+                android.util.Log.w("MainActivity", "FirebaseApp init handled: ${e.message}")
+            }
         }
 
         enableEdgeToEdge()
@@ -164,6 +169,15 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
+                    val integrityReport = remember {
+                        com.example.util.SecurityHelper.inspectAppIntegrity(this@MainActivity)
+                    }
+                    if (!integrityReport.isHealthy) {
+                        LaunchedEffect(integrityReport) {
+                            viewModel.logAppIntegrityWarning(integrityReport)
+                        }
+                        AppIntegrityErrorView(report = integrityReport)
+                    } else {
                     var currentScreen by remember {
                         mutableStateOf<Screen>(
                             if (isInviteLink) {
@@ -404,6 +418,7 @@ class MainActivity : ComponentActivity() {
                                 onSplashFinished = { showSplash = false }
                             )
                         }
+                    }
                     }
                 }
             }

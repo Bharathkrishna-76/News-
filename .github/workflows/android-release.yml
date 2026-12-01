@@ -304,23 +304,7 @@ jobs:
             MANIFEST_SIG=$(printf '%s' "$CANONICAL" | openssl dgst -sha256 -sign /tmp/manifest_priv.pem | base64 -w 0)
             rm -f /tmp/manifest_priv.pem
 
-            python3 - "$VERSION_CODE" "$VERSION_NAME" "$APK_FILE" "$APK_DOWNLOAD_URL" "$APK_SIZE" "$APK_SHA256" "$MANDATORY_BOOL" "$MIN_CODE_INT" "$MANIFEST_SIG" <<'PY' > update-manifest.json
-import json, sys
-vc, vn, fname, url, size, sha, mand, min_vc, sig = sys.argv[1:]
-print(json.dumps({
-    "schemaVersion": 1,
-    "versionCode": int(vc),
-    "versionName": vn,
-    "apkFileName": fname,
-    "apkDownloadUrl": url,
-    "apkSizeBytes": int(size),
-    "sha256": sha,
-    "mandatory": mand.lower() == "true",
-    "minVersionCode": int(min_vc),
-    "signatureAlgorithm": "SHA256withECDSA",
-    "signature": sig
-}, indent=2))
-PY
+            python3 -c 'import json, sys; vc, vn, fname, url, size, sha, mand, min_vc, sig = sys.argv[1:]; print(json.dumps({"schemaVersion": 1, "versionCode": int(vc), "versionName": vn, "apkFileName": fname, "apkDownloadUrl": url, "apkSizeBytes": int(size), "sha256": sha, "mandatory": mand.lower() == "true", "minVersionCode": int(min_vc), "signatureAlgorithm": "SHA256withECDSA", "signature": sig}, indent=2))' "$VERSION_CODE" "$VERSION_NAME" "$APK_FILE" "$APK_DOWNLOAD_URL" "$APK_SIZE" "$APK_SHA256" "$MANDATORY_BOOL" "$MIN_CODE_INT" "$MANIFEST_SIG" > update-manifest.json
             MANIFEST_SIGNED="true"
           fi
           echo "manifest_signed=${MANIFEST_SIGNED}" >> "$GITHUB_OUTPUT"

@@ -32,7 +32,8 @@ data class GitHubReleaseInfo(
     val stableApkDownloadUrl: String = "",
     val manifestAssetUrl: String = "",
     val isManifestVerified: Boolean = false,
-    val isMandatoryFromManifest: Boolean = false
+    val isMandatoryFromManifest: Boolean = false,
+    val audienceChannel: String = GitHubReleaseService.CHANNEL_ALL
 ) {
     val identityKey: String
         get() = "gh_${repoOwner.lowercase()}_${repoName.lowercase()}_${tagName}_b${versionCode}"
@@ -54,6 +55,12 @@ object GitHubReleaseService {
     private const val TAG = "GitHubReleaseService"
     const val DEFAULT_API_BASE_URL = "https://api.github.com"
     const val SIGNED_MANIFEST_ASSET_NAME = "update-manifest.json"
+    const val CHANNEL_ALL = "ALL"
+    const val CHANNEL_REPORTERS = "REPORTERS"
+    const val CHANNEL_SUPER_ADMIN = "SUPER_ADMIN"
+    const val ROLE_KEY_SUPER_ADMIN = "SUPER_ADMIN"
+    const val ROLE_KEY_REPORTER = "REPORTER"
+    const val ROLE_KEY_READER = "READER"
     private const val MAX_MANIFEST_BYTES = 128 * 1024
 
     private val IDENTIFIER_REGEX = Regex("^[a-zA-Z0-9._-]{1,100}$")
@@ -70,6 +77,7 @@ object GitHubReleaseService {
         Regex("""\[min_build[:\s#=-]*(\d{1,9})\]""", RegexOption.IGNORE_CASE),
         Regex("""minimum_version_code[:\s=]+(\d{1,9})""", RegexOption.IGNORE_CASE)
     )
+    private val CHANNEL_MARKER_REGEX = Regex("""\[channel[:\s=]+(super_admin|admin|reporters?|all|production)\]""", RegexOption.IGNORE_CASE)
 
     private val TRUSTED_GITHUB_DOWNLOAD_HOSTS = setOf(
         "github.com",
@@ -147,9 +155,28 @@ object GitHubReleaseService {
             .removePrefix("release_")
             .trim()
         val base = cleaned.substringBefore("+").let { s ->
-            s.replace(Regex("""[-_](?:b|build)\d+$""", RegexOption.IGNORE_CASE), "")
+            s.replace(Regex("""[-_](?:admin|super[-_]?admin|reporter|reporters|beta|test|rc\d*)[-_](?:b|build)\d+$""", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("""[-_](?:b|build)\d+$""", RegexOption.IGNORE_CASE), "")
         }.trim()
         return base.ifBlank { cleaned }
+    }
+
+    fun extractAudienceChannel(releaseNotes: String, isPrerelease: Boolean): String {
+        val match = CHANNEL_MARKER_REGEX.find(releaseNotes)?.groupValues?.getOrNull(1)?.lowercase()
+        return when (match) {
+            "super_admin", "admin" -> CHANNEL_SUPER_ADMIN
+            "reporter", "reporters" -> CHANNEL_REPORTERS
+            "all", "production" -> CHANNEL_ALL
+            else -> if (isPrerelease) CHANNEL_REPORTERS else CHANNEL_ALL
+        }
+    }
+
+    fun isReleaseVisibleToRole(audienceChannel: String, isPrerelease: Boolean, roleKey: String): Boolean {
+        return when (roleKey.trim().uppercase()) {
+            ROLE_KEY_SUPER_ADMIN -> true
+            ROLE_KEY_REPORTER -> audienceChannel != CHANNEL_SUPER_ADMIN
+            else -> audienceChannel == CHANNEL_ALL && !isPrerelease
+        }
     }
 
     fun extractVersionCode(tagName: String, assetFileName: String, releaseNotes: String): Int {
@@ -265,29 +292,53 @@ object GitHubReleaseService {
         repoOwner: String,
         repoName: String,
         includePrereleases: Boolean = false,
-        requireTrustedHost: Boolean = true
+        requireTrustedHost: Boolean = true,
+        targetRoleKey: String? = null
     ): GitHubReleaseInfo? {
         val trimmed = jsonBody.trim()
         if (trimmed.isEmpty()) return null
 
-        val releaseObj: JSONObject = if (trimmed.startsWith("[")) {
+        val effectiveIncludePre = includePrereleases ||
+            targetRoleKey.equals(ROLE_KEY_SUPER_ADMIN, ignoreCase = true) ||
+            targetRoleKey.equals(ROLE_KEY_REPORTER, ignoreCase = true)
+
+        if (trimmed.startsWith("[")) {
             val array = JSONArray(trimmed)
-            var picked: JSONObject? = null
             for (i in 0 until array.length()) {
                 val candidate = array.optJSONObject(i) ?: continue
                 if (candidate.optBoolean("draft", false)) continue
-                if (!includePrereleases && candidate.optBoolean("prerelease", false)) continue
-                picked = candidate
-                break
+                val isPre = candidate.optBoolean("prerelease", false)
+                if (!effectiveIncludePre && isPre) continue
+                val body = candidate.optString("body", "").trim()
+                val channel = extractAudienceChannel(body, isPre)
+                if (targetRoleKey != null && !isReleaseVisibleToRole(channel, isPre, targetRoleKey)) {
+                    continue
+                }
+                val parsed = parseSingleReleaseObject(candidate, repoOwner, repoName, requireTrustedHost, channel)
+                if (parsed != null) return parsed
             }
-            picked ?: return null
-        } else {
-            val single = JSONObject(trimmed)
-            if (single.optBoolean("draft", false)) return null
-            if (!includePrereleases && single.optBoolean("prerelease", false)) return null
-            single
+            return null
         }
 
+        val single = JSONObject(trimmed)
+        if (single.optBoolean("draft", false)) return null
+        val isPre = single.optBoolean("prerelease", false)
+        if (!effectiveIncludePre && isPre) return null
+        val body = single.optString("body", "").trim()
+        val channel = extractAudienceChannel(body, isPre)
+        if (targetRoleKey != null && !isReleaseVisibleToRole(channel, isPre, targetRoleKey)) {
+            return null
+        }
+        return parseSingleReleaseObject(single, repoOwner, repoName, requireTrustedHost, channel)
+    }
+
+    private fun parseSingleReleaseObject(
+        releaseObj: JSONObject,
+        repoOwner: String,
+        repoName: String,
+        requireTrustedHost: Boolean,
+        audienceChannel: String
+    ): GitHubReleaseInfo? {
         val tagName = releaseObj.optString("tag_name", "").trim()
         if (tagName.isBlank()) return null
 
@@ -379,7 +430,8 @@ object GitHubReleaseService {
             repoName = cleanRepo,
             minVersionCode = minVersionCode,
             stableApkDownloadUrl = stableUrl,
-            manifestAssetUrl = manifestAssetUrl
+            manifestAssetUrl = manifestAssetUrl,
+            audienceChannel = audienceChannel
         )
     }
 
@@ -391,7 +443,8 @@ object GitHubReleaseService {
         client: OkHttpClient = defaultHttpClient,
         requireTrustedDownloadHost: Boolean = true,
         manifestPublicKeyBase64: String = BuildConfig.UPDATE_MANIFEST_PUBLIC_KEY_BASE64,
-        allowInsecureBaseUrlForTest: Boolean = false
+        allowInsecureBaseUrlForTest: Boolean = false,
+        targetRoleKey: String? = null
     ): Result<GitHubReleaseInfo> = withContext(Dispatchers.IO) {
         val cleanOwner = owner.trim()
         val cleanRepo = repo.trim().removeSuffix(".git")
@@ -408,8 +461,11 @@ object GitHubReleaseService {
             )
         }
 
-        val endpoint = if (includePrereleases) {
-            "$base/repos/$cleanOwner/$cleanRepo/releases?per_page=10"
+        val shouldQueryList = includePrereleases ||
+            targetRoleKey.equals(ROLE_KEY_SUPER_ADMIN, ignoreCase = true) ||
+            targetRoleKey.equals(ROLE_KEY_REPORTER, ignoreCase = true)
+        val endpoint = if (shouldQueryList) {
+            "$base/repos/$cleanOwner/$cleanRepo/releases?per_page=20"
         } else {
             "$base/repos/$cleanOwner/$cleanRepo/releases/latest"
         }
@@ -438,8 +494,9 @@ object GitHubReleaseService {
                     jsonBody = bodyStr,
                     repoOwner = cleanOwner,
                     repoName = cleanRepo,
-                    includePrereleases = includePrereleases,
-                    requireTrustedHost = requireTrustedDownloadHost
+                    includePrereleases = shouldQueryList,
+                    requireTrustedHost = requireTrustedDownloadHost,
+                    targetRoleKey = targetRoleKey
                 ) ?: return@withContext Result.failure(
                     IllegalStateException("Latest GitHub Release on $cleanOwner/$cleanRepo does not have an attached .apk file.")
                 )

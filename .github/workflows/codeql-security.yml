@@ -1,4 +1,5 @@
-name: CodeQL Security Analysis
+name: 11. Security — CodeQL Analysis
+run-name: "🔎 [Security] CodeQL Kotlin / Java"
 
 # Manual-only static security analysis for Kotlin/Java source code using GitHub CodeQL.
 on:
@@ -108,19 +109,29 @@ jobs:
         with:
           category: "/language:java-kotlin"
 
-      - name: Write CodeQL Summary Report
+      - name: Write Clear Status Summary
         if: always()
         shell: bash
+        env:
+          JOB_STATUS: ${{ job.status }}
         run: |
+          if [ "$JOB_STATUS" = "success" ]; then
+            BADGE="✅ COMPLETED"
+            NOTE="Open GitHub -> Security -> Code scanning to view any alerts."
+          else
+            BADGE="❌ FAILED"
+            NOTE="Check the red step above (ensure GitHub Code Scanning is enabled in Settings -> Code security)."
+          fi
           {
-            echo "## CodeQL Security Analysis Report"
+            echo "## ${BADGE} — 11. CodeQL Security Analysis"
             echo ""
             echo "| Field | Value |"
             echo "|---|---|"
-            echo "| Status | \`${{ job.status }}\` |"
+            echo "| Status | **${BADGE}** |"
             echo "| Language | \`java-kotlin\` |"
             echo "| Query Suite | \`security-and-quality\` |"
-            echo "| Alerts Location | GitHub -> Security -> Code scanning |"
+            echo ""
+            echo "> ${NOTE}"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Clean up temporary keystore

@@ -1,4 +1,5 @@
-name: 4. Emergency Rollback (Production)
+name: 5. Super Admin — Emergency Rollback
+run-name: "⏪ [Super Admin] Rollback → ${{ inputs.target_tag }}"
 
 # Manual emergency rollback: promotes a previously verified stable release back to Latest,
 # immediately restoring /releases/latest/download/CityVoice.apk and GitHub Pages.
@@ -19,10 +20,10 @@ on:
         required: true
         type: string
       confirm_rollback:
-        description: "Type ROLLBACK to confirm restoring production"
+        description: "Check to confirm restoring this release to production"
         required: true
-        type: string
-        default: ""
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -50,8 +51,8 @@ jobs:
           REASON: ${{ inputs.reason }}
           CONFIRM: ${{ inputs.confirm_rollback }}
         run: |
-          if [ "$CONFIRM" != "ROLLBACK" ]; then
-            echo "::error::Safety gate blocked rollback. Type exactly ROLLBACK in confirm_rollback."
+          if [ "$CONFIRM" != "true" ]; then
+            echo "::error::Check 'confirm_rollback' before running Emergency Rollback."
             exit 1
           fi
 
@@ -80,26 +81,34 @@ jobs:
           echo "demoted_tag=${DEMOTED}" >> "$GITHUB_OUTPUT"
           echo "apk_count=${APK_COUNT}" >> "$GITHUB_OUTPUT"
 
-      - name: Write Super Admin Rollback Report
+      - name: Write Clear Status Summary
         if: always()
         shell: bash
         env:
+          JOB_STATUS: ${{ job.status }}
           REASON: ${{ inputs.reason }}
           FALLBACK_TAG: ${{ inputs.target_tag }}
           RESTORED_TAG: ${{ steps.rb.outputs.restored_tag }}
           DEMOTED_TAG: ${{ steps.rb.outputs.demoted_tag }}
         run: |
+          if [ "$JOB_STATUS" = "success" ]; then
+            BADGE="✅ COMPLETED"
+            NOTE="Restored stable release is now live for new installs and GitHub Pages. Existing devices with higher build codes are protected from downgrades."
+          else
+            BADGE="❌ FAILED"
+            NOTE="Confirm 'confirm_rollback' is checked and that tag \`${FALLBACK_TAG}\` exists with an attached .apk."
+          fi
           {
-            echo "## Emergency Rollback Report (Production)"
+            echo "## ${BADGE} — 5. Emergency Rollback"
             echo ""
             echo "| Field | Value |"
             echo "|---|---|"
-            echo "| Status | \`${{ job.status }}\` |"
+            echo "| Status | **${BADGE}** |"
             echo "| Restored Stable Tag | \`${RESTORED_TAG:-$FALLBACK_TAG}\` |"
             echo "| Demoted Faulty Tag | \`${DEMOTED_TAG:-None}\` |"
             echo "| Reason | ${REASON} |"
             echo "| Triggered By | @${{ github.actor }} |"
             echo "| Restored Evergreen APK | https://github.com/${{ github.repository }}/releases/latest/download/CityVoice.apk |"
             echo ""
-            echo "> Note: Already-installed newer devices are protected by anti-downgrade verification; new installs and older devices immediately receive the restored stable release."
+            echo "> ${NOTE}"
           } >> "$GITHUB_STEP_SUMMARY"

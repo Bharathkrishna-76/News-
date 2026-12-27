@@ -1,4 +1,5 @@
-name: Android CI
+name: 8. Check — Android Build (CI)
+run-name: "🔨 [Check] Android Build (R8=${{ inputs.check_release_minify }})"
 
 # Manual-only build verification workflow (pushing code will NOT auto-run).
 # Compiles Kotlin + Jetpack Compose and verifies the debug APK builds cleanly.
@@ -121,21 +122,31 @@ jobs:
           chmod 600 my-upload-key.jks
           gradle :app:assembleRelease --no-daemon --no-configuration-cache
 
-      - name: Write CI Build Report
+      - name: Write Clear Status Summary
         if: always()
         shell: bash
         env:
+          JOB_STATUS: ${{ job.status }}
           CHECK_MINIFY: ${{ inputs.check_release_minify }}
         run: |
+          if [ "$JOB_STATUS" = "success" ]; then
+            BADGE="✅ COMPLETED"
+            NOTE="App compiles cleanly. Safe to run a role release workflow."
+          else
+            BADGE="❌ FAILED"
+            NOTE="Fix the compiler/Gradle error in the red step above before releasing."
+          fi
           {
-            echo "## Android CI Build Report"
+            echo "## ${BADGE} — 8. Android Build Check (CI)"
             echo ""
             echo "| Field | Value |"
             echo "|---|---|"
-            echo "| Status | \`${{ job.status }}\` |"
+            echo "| Status | **${BADGE}** |"
             echo "| Ref | \`${{ github.ref_name }}\` |"
             echo "| Commit | \`${{ github.sha }}\` |"
             echo "| Release R8 Checked | \`${CHECK_MINIFY}\` |"
+            echo ""
+            echo "> ${NOTE}"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Clean up temporary keystores

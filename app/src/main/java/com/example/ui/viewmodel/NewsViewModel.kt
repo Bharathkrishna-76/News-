@@ -18,6 +18,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
@@ -154,6 +156,7 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
     val serverReporterLicenses: StateFlow<Map<String, com.example.model.ReporterLicense>> = _serverReporterLicenses
 
     private var lastGitHubCheckAtMillis: Long = 0L
+    private var lastGitHubCheckRoleKey: String = ""
     private val updateNotifPrefs by lazy {
         getApplication<Application>().getSharedPreferences("cityvoice_update_notifications", Context.MODE_PRIVATE)
     }
@@ -384,6 +387,26 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
             startCloudObservers(initialUser)
         } else {
             recordDailyActivity(incrementStoryRead = false)
+        }
+        viewModelScope.launch {
+            _currentUserProfile
+                .map { currentUpdateRoleKey(it) }
+                .distinctUntilChanged()
+                .collect { roleKey ->
+                    val cached = _githubLatestRelease.value
+                    if (cached != null && !com.example.util.GitHubReleaseService.isReleaseVisibleToRole(
+                            audienceChannel = cached.audienceChannel,
+                            isPrerelease = cached.isPrerelease,
+                            roleKey = roleKey
+                        )
+                    ) {
+                        _githubLatestRelease.value = null
+                        recomputeEffectiveUpdateConfigAndNotify()
+                    }
+                    if (hasConfiguredGitHubReleaseSource() && roleKey != lastGitHubCheckRoleKey) {
+                        checkForGitHubUpdates(force = false)
+                    }
+                }
         }
     }
 
@@ -879,6 +902,18 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
             repoTarget = resolveGitHubReleaseTarget()
         )
 
+    fun currentUpdateRoleKey(profile: UserProfile? = _currentUserProfile.value): String {
+        val currentEmail = profile?.email?.ifBlank { Firebase.auth.currentUser?.email.orEmpty() }
+            ?: Firebase.auth.currentUser?.email.orEmpty()
+        return when {
+            (profile != null && (profile.isSuperAdmin || profile.isAdmin)) ||
+                repository.isUserAdmin(currentEmail) -> com.example.util.GitHubReleaseService.ROLE_KEY_SUPER_ADMIN
+            profile != null && profile.isReporter && profile.isActive && !profile.isLicenseExpired ->
+                com.example.util.GitHubReleaseService.ROLE_KEY_REPORTER
+            else -> com.example.util.GitHubReleaseService.ROLE_KEY_READER
+        }
+    }
+
     private fun recomputeEffectiveUpdateConfigAndNotify() {
         val rawConfig = _appConfig.value
         val buildRepo = com.example.util.GitHubReleaseService.parseOwnerAndRepo(
@@ -895,9 +930,18 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
             rawConfig
         }
 
+        val roleKey = currentUpdateRoleKey()
+        val eligibleRelease = _githubLatestRelease.value?.takeIf { rel ->
+            com.example.util.GitHubReleaseService.isReleaseVisibleToRole(
+                audienceChannel = rel.audienceChannel,
+                isPrerelease = rel.isPrerelease,
+                roleKey = roleKey
+            )
+        }
+
         val merged = com.example.util.GitHubReleaseService.mergeWithAppConfig(
             baseConfig = effectiveBase,
-            githubRelease = _githubLatestRelease.value,
+            githubRelease = eligibleRelease,
             currentVersionName = com.example.BuildConfig.VERSION_NAME,
             currentVersionCode = com.example.BuildConfig.VERSION_CODE
         )
@@ -912,7 +956,11 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
                     append("v").append(merged.latestVersion)
                     if (merged.latestVersionCode > 0) append(" (Build ${merged.latestVersionCode})")
                 }
-                val sourceHint = if (merged.isGitHubUpdateSource) "New Release" else "Official Release"
+                val sourceHint = when (eligibleRelease?.audienceChannel) {
+                    com.example.util.GitHubReleaseService.CHANNEL_SUPER_ADMIN -> "Super Admin Test Release"
+                    com.example.util.GitHubReleaseService.CHANNEL_REPORTERS -> "Reporter Beta Release"
+                    else -> if (merged.isGitHubUpdateSource) "New Live Release" else "Official Release"
+                }
                 com.example.util.AppNotificationHelper.showAppUpdateNotification(
                     context = getApplication(),
                     title = merged.updateTitle.ifBlank { "🚀 ${merged.appName} $versionLabel Ready" },
@@ -935,7 +983,11 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
         val resolved = resolveGitHubReleaseTarget()
         val targetOwner = ownerOverride.trim().ifBlank { resolved?.first.orEmpty() }
         val targetRepo = repoOverride.trim().ifBlank { resolved?.second.orEmpty() }
-        val includePre = includePrereleasesOverride ?: cfg.githubIncludePrereleases
+        val roleKey = currentUpdateRoleKey()
+        val includePre = includePrereleasesOverride
+            ?: (cfg.githubIncludePrereleases ||
+                roleKey == com.example.util.GitHubReleaseService.ROLE_KEY_SUPER_ADMIN ||
+                roleKey == com.example.util.GitHubReleaseService.ROLE_KEY_REPORTER)
 
         if (targetOwner.isBlank() || targetRepo.isBlank()) {
             val err = IllegalStateException("Automatic GitHub release repository is not linked in this build.")
@@ -947,17 +999,20 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         val now = System.currentTimeMillis()
-        if (!force && (now - lastGitHubCheckAtMillis) < 60_000L && _githubLatestRelease.value != null) {
+        val roleChanged = roleKey != lastGitHubCheckRoleKey
+        if (!force && !roleChanged && (now - lastGitHubCheckAtMillis) < 60_000L && _githubLatestRelease.value != null) {
             return
         }
         lastGitHubCheckAtMillis = now
+        lastGitHubCheckRoleKey = roleKey
 
         viewModelScope.launch {
             _githubCheckState.value = GitHubReleaseCheckState.Checking
             val result = com.example.util.GitHubReleaseService.fetchLatestRelease(
                 owner = targetOwner,
                 repo = targetRepo,
-                includePrereleases = includePre
+                includePrereleases = includePre,
+                targetRoleKey = roleKey
             )
             result.fold(
                 onSuccess = { release ->

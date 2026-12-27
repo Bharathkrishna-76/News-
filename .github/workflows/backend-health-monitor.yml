@@ -1,4 +1,5 @@
-name: Backend Health & Uptime Monitor
+name: 7. Health Check — Releases, Pages & DB
+run-name: "📡 [Monitor] Releases, Pages & Firestore Health"
 
 # Manual-only endpoint health check for CityVoice's public release, Pages, and Firebase reachability.
 on:
@@ -23,18 +24,43 @@ jobs:
         env:
           REPO: ${{ github.repository }}
           OWNER: ${{ github.repository_owner }}
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
         run: |
+          set +x
           OWNER_LOWER=$(printf '%s' "$OWNER" | tr 'A-Z' 'a-z')
           REPO_NAME="${REPO#*/}"
           PROJECT_ID=""
+          GS_FILE=""
           if [ -f app/google-services.json ]; then
-            PROJECT_ID=$(python3 -c 'import json; d=json.load(open("app/google-services.json")); print(d.get("project_info",{}).get("project_id",""))' 2>/dev/null || true)
+            GS_FILE="app/google-services.json"
+          elif [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            GS_FILE="/tmp/cv_google_services.json"
+            if printf '%s' "$GOOGLE_SERVICES_JSON" | grep -q '"project_info"'; then
+              printf '%s\n' "$GOOGLE_SERVICES_JSON" > "$GS_FILE"
+            else
+              printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '\r\n\t ' | base64 -d > "$GS_FILE" 2>/dev/null || true
+            fi
+          fi
+          if [ -n "$GS_FILE" ] && [ -f "$GS_FILE" ]; then
+            PROJECT_ID=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("project_info",{}).get("project_id",""))' "$GS_FILE" 2>/dev/null || true)
+          fi
+          rm -f /tmp/cv_google_services.json
+          if [ -z "$PROJECT_ID" ] && [ -n "$FIREBASE_PROJECT_ID" ]; then
+            PROJECT_ID="$FIREBASE_PROJECT_ID"
+          fi
+
+          DB_ID="(default)"
+          if [ -f firebase.json ]; then
+            PARSED_DB=$(python3 -c 'import json; fs=json.load(open("firebase.json")).get("firestore"); print((fs[0].get("database") if isinstance(fs,list) and fs else (fs.get("database") if isinstance(fs,dict) else "")) or "(default)")' 2>/dev/null || echo "(default)")
+            [ -n "$PARSED_DB" ] && DB_ID="$PARSED_DB"
           fi
 
           check_endpoint() {
             local label="$1"
             local url="$2"
             local required="$3"
+            local accept_auth_block="$4"
             local result
             result=$(curl -sS -o /dev/null -L --max-time 15 -w "%{http_code} %{time_total}" "$url" 2>/dev/null || echo "000 0")
             local code="${result%% *}"
@@ -42,7 +68,9 @@ jobs:
             local ms
             ms=$(python3 -c 'import sys; print(int(float(sys.argv[1])*1000))' "$secs" 2>/dev/null || echo "0")
             local status="OK"
-            if [ "$code" = "000" ] || [ "$code" -ge 500 ]; then
+            if [ "$accept_auth_block" = "true" ] && { [ "$code" = "401" ] || [ "$code" = "403" ]; }; then
+              status="OK (auth enforced)"
+            elif [ "$code" = "000" ] || [ "$code" -ge 500 ]; then
               status="DOWN"
               if [ "$required" = "true" ]; then OVERALL_FAIL=1; fi
             elif [ "$code" -ge 400 ]; then
@@ -60,17 +88,22 @@ jobs:
             echo "|---|---|---|---|"
           } >> "$GITHUB_STEP_SUMMARY"
 
-          check_endpoint "GitHub Releases API (Latest)" "https://api.github.com/repos/${REPO}/releases/latest" "true"
-          check_endpoint "Evergreen CityVoice.apk Download" "https://github.com/${REPO}/releases/latest/download/CityVoice.apk" "true"
-          check_endpoint "GitHub Pages Download Site" "https://${OWNER_LOWER}.github.io/${REPO_NAME}/" "false"
+          check_endpoint "GitHub Releases API (Latest)" "https://api.github.com/repos/${REPO}/releases/latest" "true" "false"
+          check_endpoint "Evergreen CityVoice.apk Download" "https://github.com/${REPO}/releases/latest/download/CityVoice.apk" "true" "false"
+          check_endpoint "GitHub Pages Download Site" "https://${OWNER_LOWER}.github.io/${REPO_NAME}/" "false" "false"
 
           if [ -n "$PROJECT_ID" ]; then
-            check_endpoint "Firebase Firestore API Endpoint" "https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents" "false"
+            check_endpoint "Firestore DB (\`${DB_ID}\`)" "https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/${DB_ID}/documents" "false" "true"
           else
-            echo "| Firebase Firestore API Endpoint | \`n/a\` | - | SKIPPED (no google-services.json) |" >> "$GITHUB_STEP_SUMMARY"
+            echo "| Firestore DB (\`${DB_ID}\`) | \`n/a\` | - | SKIPPED (no google-services.json or FIREBASE_PROJECT_ID) |" >> "$GITHUB_STEP_SUMMARY"
           fi
 
           if [ "$OVERALL_FAIL" -ne 0 ]; then
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo "> ❌ **FAILED:** One or more required CityVoice release endpoints are unreachable." >> "$GITHUB_STEP_SUMMARY"
             echo "::error::One or more required CityVoice release endpoints failed health check."
             exit 1
+          else
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo "> ✅ **COMPLETED:** All required release endpoints are healthy." >> "$GITHUB_STEP_SUMMARY"
           fi

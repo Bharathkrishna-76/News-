@@ -1,37 +1,28 @@
-name: 2. Production Rollout (All Accounts)
+name: 2. Reporter — Beta Update
+run-name: "📰 [Reporter] Beta Update ${{ inputs.tag_name || '(auto version)' }} — ${{ inputs.build_type || 'auto' }}"
 
-# Manual-only production rollout for ALL CityVoice accounts (Readers, Reporters, Admins & Super Admin).
-# Updates the evergreen /releases/latest/download/CityVoice.apk link and GitHub Pages automatically.
+# Manual-only beta APK for Super Admin & Reporters.
+# Regular Readers and GitHub Pages are NOT notified or affected.
 on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: "Production release tag (e.g. v3.2.25)"
-        required: true
+        description: "Optional tag (leave blank to auto-name like v3.2.25-reporter-b45)"
+        required: false
         type: string
-        default: "v3.2.25"
+        default: ""
       build_type:
-        description: "Build variant (auto uses release if signing secrets exist, else debug)"
+        description: "Build type (auto uses release signing if configured, else debug)"
         required: true
         type: choice
         default: "auto"
         options:
           - auto
-          - release
           - debug
+          - release
       release_notes:
-        description: "Optional release notes shown in-app and on GitHub Pages"
+        description: "Optional notes shown to Super Admin & Reporters in-app"
         required: false
-        type: string
-        default: ""
-      minimum_version_code:
-        description: "Optional minimum_version_code for mandatory update (leave blank for optional)"
-        required: false
-        type: string
-        default: ""
-      confirm_rollout:
-        description: "Type ROLLOUT to publish to ALL mobile accounts"
-        required: true
         type: string
         default: ""
 
@@ -39,27 +30,17 @@ permissions:
   contents: read
 
 concurrency:
-  group: production-rollout-${{ github.ref }}
+  group: reporter-beta-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  production-rollout:
-    name: Build & Roll Out Production APK (All Accounts)
+  reporter-beta:
+    name: Build & Push Reporter Beta Update
     runs-on: ubuntu-latest
     permissions:
       contents: write
 
     steps:
-      - name: Verify Super Admin Rollout Confirmation
-        shell: bash
-        env:
-          CONFIRM: ${{ inputs.confirm_rollout }}
-        run: |
-          if [ "$CONFIRM" != "ROLLOUT" ]; then
-            echo "::error::Safety gate blocked rollout. Type exactly ROLLOUT in confirm_rollout to publish to all accounts."
-            exit 1
-          fi
-
       - name: Checkout repository
         uses: actions/checkout@v5
         with:
@@ -133,10 +114,17 @@ jobs:
                 printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '\r\n\t ' | base64 -d > app/google-services.json
               fi
             else
-              echo "::error::Missing GOOGLE_SERVICES_JSON secret."
+              echo "fail_reason=Missing GOOGLE_SERVICES_JSON secret in GitHub Settings -> Secrets." >> "$GITHUB_OUTPUT"
+              echo "::error::Missing GOOGLE_SERVICES_JSON secret in Settings -> Secrets and variables -> Actions."
               exit 1
             fi
           fi
+          if ! python3 -m json.tool app/google-services.json > /dev/null 2>&1; then
+            echo "fail_reason=GOOGLE_SERVICES_JSON is invalid JSON." >> "$GITHUB_OUTPUT"
+            echo "::error::app/google-services.json is not valid JSON. Re-copy it into GOOGLE_SERVICES_JSON."
+            exit 1
+          fi
+
           HAS_RELEASE="false"
           if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
             HAS_RELEASE="true"
@@ -144,16 +132,26 @@ jobs:
           SIGNING_CERT_SHA256=""
           if [ "$REQUESTED_BUILD_TYPE" = "release" ] || { [ "$REQUESTED_BUILD_TYPE" = "auto" ] && [ "$HAS_RELEASE" = "true" ]; }; then
             if [ "$HAS_RELEASE" != "true" ]; then
-              echo "::error::release build requires RELEASE_KEYSTORE_BASE64, STORE_PASSWORD, and KEY_PASSWORD secrets."
+              echo "fail_reason=Release signing secrets missing (RELEASE_KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD)." >> "$GITHUB_OUTPUT"
+              echo "::error::build_type=release requires RELEASE_KEYSTORE_BASE64, STORE_PASSWORD, and KEY_PASSWORD secrets."
               exit 1
             fi
             printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\r\n\t ' | base64 -d > my-upload-key.jks
             chmod 600 my-upload-key.jks
             SIGNING_CERT_SHA256=$(keytool -list -v -keystore my-upload-key.jks -alias upload -storepass "$STORE_PASSWORD" 2>/dev/null | awk '/SHA256:/ {print $2; exit}' | tr -d ':' | tr 'a-f' 'A-F')
+            if [ -z "$SIGNING_CERT_SHA256" ]; then
+              echo "fail_reason=Could not open release keystore (check alias 'upload' and passwords)." >> "$GITHUB_OUTPUT"
+              echo "::error::Failed to verify release keystore (alias 'upload') or extract SHA-256 fingerprint."
+              exit 1
+            fi
             echo "build_type=release" >> "$GITHUB_OUTPUT"
             echo "signing_cert_sha256=${SIGNING_CERT_SHA256}" >> "$GITHUB_OUTPUT"
           elif [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
-            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n\t ' | base64 -d > debug.keystore
+            if ! printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n\t ' | base64 -d > debug.keystore; then
+              echo "fail_reason=DEBUG_KEYSTORE_BASE64 could not be decoded." >> "$GITHUB_OUTPUT"
+              echo "::error::DEBUG_KEYSTORE_BASE64 could not be decoded."
+              exit 1
+            fi
             chmod 600 debug.keystore
             echo "build_type=debug" >> "$GITHUB_OUTPUT"
             echo "signing_cert_sha256=" >> "$GITHUB_OUTPUT"
@@ -163,33 +161,51 @@ jobs:
             echo "build_type=debug" >> "$GITHUB_OUTPUT"
             echo "signing_cert_sha256=" >> "$GITHUB_OUTPUT"
           else
-            echo "::error::Missing signing keystore secret."
+            echo "fail_reason=Missing signing keystore secret." >> "$GITHUB_OUTPUT"
+            echo "::error::Missing signing keystore. Add RELEASE_KEYSTORE_BASE64 + passwords (or DEBUG_KEYSTORE_BASE64)."
             exit 1
           fi
 
-      - name: Resolve production version & build number
+      - name: Calculate next unique build code & tag
         id: version
         shell: bash
         env:
-          INPUT_TAG: ${{ inputs.tag_name }}
-          INPUT_MIN_CODE: ${{ inputs.minimum_version_code || '' }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          INPUT_TAG: ${{ inputs.tag_name || '' }}
         run: |
           BASE_VERSION_CODE=$(grep -E 'baseVersionCode\s*=\s*[0-9]+' app/build.gradle.kts | head -n 1 | sed -E 's/[^0-9]*([0-9]+).*/\1/' || true)
           BASE_VERSION_CODE="${BASE_VERSION_CODE:-43}"
-          CI_VERSION_CODE=$((BASE_VERSION_CODE + ${{ github.run_number }}))
-          TAG_NAME=$(printf '%s' "$INPUT_TAG" | tr -d ' \r\n')
-          VERSION_NAME="${TAG_NAME#v}"
-          VERSION_NAME="${VERSION_NAME#V}"
+          BASE_VERSION_NAME=$(grep -E 'baseVersionName\s*=\s*"[^"]+"' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/' || true)
+          BASE_VERSION_NAME="${BASE_VERSION_NAME:-3.2.25}"
+
+          MAX_EXISTING=$(python3 -c 'import json,os,re,subprocess; repo=os.environ["REPO"]; raw=subprocess.run(["gh","api",f"repos/{repo}/releases?per_page=50"],capture_output=True,text=True).stdout or "[]"; data=json.loads(raw) if raw.strip().startswith("[") else []; pat=re.compile(r"\[build[:\s#=-]*(\d+)\]|[-_.]b(\d+)(?:\.apk|$)",re.I); nums=[int(g1 or g2) for r in data for g1,g2 in pat.findall(" ".join([r.get("body") or "", r.get("tag_name") or "", " ".join(a.get("name","") for a in (r.get("assets") or []))])) if (g1 or g2).isdigit()]; print(max(nums) if nums else 0)' 2>/dev/null || echo "0")
+
+          HIGHEST="$BASE_VERSION_CODE"
+          if [ "${MAX_EXISTING:-0}" -gt "$HIGHEST" ] 2>/dev/null; then
+            HIGHEST="$MAX_EXISTING"
+          fi
+          CI_VERSION_CODE=$((HIGHEST + 1))
+
+          RAW_TAG=$(printf '%s' "$INPUT_TAG" | tr -d ' \r\n')
+          if [ -z "$RAW_TAG" ]; then
+            TAG_NAME="v${BASE_VERSION_NAME}-reporter-b${CI_VERSION_CODE}"
+            VERSION_NAME="${BASE_VERSION_NAME}"
+          else
+            TAG_NAME="$RAW_TAG"
+            VERSION_NAME="${TAG_NAME#v}"
+            VERSION_NAME="${VERSION_NAME#V}"
+          fi
           SAFE_TAG=$(printf '%s' "$TAG_NAME" | tr -c 'A-Za-z0-9._-' '_')
-          APK_NAME="CityVoice-${SAFE_TAG}-b${CI_VERSION_CODE}.apk"
-          MIN_CODE_CLEAN=$(printf '%s' "$INPUT_MIN_CODE" | tr -cd '0-9')
+          APK_NAME="CityVoice-REPORTER-${SAFE_TAG}-b${CI_VERSION_CODE}.apk"
           echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
           echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
           echo "version_code=${CI_VERSION_CODE}" >> "$GITHUB_OUTPUT"
           echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
-          echo "min_version_code=${MIN_CODE_CLEAN}" >> "$GITHUB_OUTPUT"
+          echo "Resolved Reporter build: tag=${TAG_NAME}, versionName=${VERSION_NAME}, versionCode=${CI_VERSION_CODE}"
 
-      - name: Build Production APK
+      - name: Build Reporter Beta APK
+        id: build
         shell: bash
         env:
           KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
@@ -198,6 +214,7 @@ jobs:
           OFFICIAL_SIGNING_CERT_SHA256: ${{ steps.keystore.outputs.signing_cert_sha256 }}
           UPDATE_MANIFEST_PUBLIC_KEY_BASE64: ${{ secrets.UPDATE_MANIFEST_PUBLIC_KEY_BASE64 || vars.UPDATE_MANIFEST_PUBLIC_KEY_BASE64 }}
         run: |
+          set +e
           if [ "${{ steps.keystore.outputs.build_type }}" = "release" ]; then
             gradle :app:assembleRelease \
               -PciVersionCode=${{ steps.version.outputs.version_code }} \
@@ -205,7 +222,8 @@ jobs:
               -PgithubReleaseRepo="${{ github.repository }}" \
               -PofficialSigningCertSha256="${OFFICIAL_SIGNING_CERT_SHA256}" \
               -PupdateManifestPublicKeyBase64="${UPDATE_MANIFEST_PUBLIC_KEY_BASE64}" \
-              --no-daemon --no-configuration-cache
+              --no-daemon --no-configuration-cache 2>&1 | tee gradle_build.log
+            BUILD_EXIT=${PIPESTATUS[0]}
             APK_SRC="app/build/outputs/apk/release/app-release.apk"
           else
             gradle :app:assembleDebug \
@@ -213,114 +231,122 @@ jobs:
               -PciVersionName=${{ steps.version.outputs.version_name }} \
               -PgithubReleaseRepo="${{ github.repository }}" \
               -PupdateManifestPublicKeyBase64="${UPDATE_MANIFEST_PUBLIC_KEY_BASE64}" \
-              --no-daemon --no-configuration-cache
+              --no-daemon --no-configuration-cache 2>&1 | tee gradle_build.log
+            BUILD_EXIT=${PIPESTATUS[0]}
             APK_SRC="app/build/outputs/apk/debug/app-debug.apk"
           fi
-          cp "$APK_SRC" "${{ steps.version.outputs.apk_name }}"
-          cp "$APK_SRC" "CityVoice.apk"
+          set -e
 
-      - name: Generate SHA-256, optional signed manifest & release notes
-        id: manifest
+          if [ "$BUILD_EXIT" -ne 0 ] || [ ! -f "$APK_SRC" ]; then
+            ERR_SUMMARY=$(grep -E '^> |FAILURE:|Exception:|Error:|e: ' gradle_build.log | tail -n 6 | tr '\n' ' ' | sed 's/|/-/g')
+            echo "fail_reason=${ERR_SUMMARY:-Gradle build failed; check step logs.}" >> "$GITHUB_OUTPUT"
+            echo "::error::Reporter Beta APK build failed: ${ERR_SUMMARY:-See Build step log}"
+            exit 1
+          fi
+          cp "$APK_SRC" "${{ steps.version.outputs.apk_name }}"
+
+      - name: Publish Reporter Beta (Pre-Release)
+        id: publish
         shell: bash
         env:
-          CUSTOM_NOTES: ${{ inputs.release_notes || '' }}
-          MIN_VERSION_CODE: ${{ steps.version.outputs.min_version_code }}
-          MANIFEST_SIGNING_PRIVATE_KEY_PEM: ${{ secrets.MANIFEST_SIGNING_PRIVATE_KEY_PEM }}
+          GH_TOKEN: ${{ github.token }}
           REPO_SLUG: ${{ github.repository }}
-          TAG_NAME: ${{ steps.version.outputs.tag_name }}
+          CUSTOM_NOTES: ${{ inputs.release_notes || '' }}
+          APK_FILE: ${{ steps.version.outputs.apk_name }}
+          TAG: ${{ steps.version.outputs.tag_name }}
           VERSION_NAME: ${{ steps.version.outputs.version_name }}
           VERSION_CODE: ${{ steps.version.outputs.version_code }}
-          APK_FILE: ${{ steps.version.outputs.apk_name }}
           BUILD_TYPE: ${{ steps.keystore.outputs.build_type }}
+          MANIFEST_SIGNING_PRIVATE_KEY_PEM: ${{ secrets.MANIFEST_SIGNING_PRIVATE_KEY_PEM }}
         run: |
           set +x
           APK_SHA256=$(sha256sum "$APK_FILE" | awk '{print $1}')
           APK_SIZE=$(stat -c%s "$APK_FILE")
-          APK_DOWNLOAD_URL="https://github.com/${REPO_SLUG}/releases/download/${TAG_NAME}/${APK_FILE}"
-          MIN_CODE_INT="${MIN_VERSION_CODE:-0}"
-          MANDATORY_BOOL="false"
-          if [ -n "$MIN_VERSION_CODE" ] && [ "$MIN_VERSION_CODE" -gt 0 ] 2>/dev/null; then
-            MANDATORY_BOOL="true"
-          fi
-
+          APK_DOWNLOAD_URL="https://github.com/${REPO_SLUG}/releases/download/${TAG}/${APK_FILE}"
           MANIFEST_SIGNED="false"
+          ASSETS=("$APK_FILE")
           if [ -n "$MANIFEST_SIGNING_PRIVATE_KEY_PEM" ]; then
             printf '%s\n' "$MANIFEST_SIGNING_PRIVATE_KEY_PEM" > /tmp/manifest_priv.pem
             chmod 600 /tmp/manifest_priv.pem
-            CANONICAL="v1|versionCode=${VERSION_CODE}|versionName=${VERSION_NAME}|apkDownloadUrl=${APK_DOWNLOAD_URL}|sha256=${APK_SHA256}|mandatory=${MANDATORY_BOOL}|minVersionCode=${MIN_CODE_INT}"
+            CANONICAL="v1|versionCode=${VERSION_CODE}|versionName=${VERSION_NAME}|apkDownloadUrl=${APK_DOWNLOAD_URL}|sha256=${APK_SHA256}|mandatory=false|minVersionCode=0"
             MANIFEST_SIG=$(printf '%s' "$CANONICAL" | openssl dgst -sha256 -sign /tmp/manifest_priv.pem | base64 -w 0)
             rm -f /tmp/manifest_priv.pem
-            python3 -c 'import json, sys; vc, vn, fname, url, size, sha, mand, min_vc, sig = sys.argv[1:]; print(json.dumps({"schemaVersion": 1, "versionCode": int(vc), "versionName": vn, "apkFileName": fname, "apkDownloadUrl": url, "apkSizeBytes": int(size), "sha256": sha, "mandatory": mand.lower() == "true", "minVersionCode": int(min_vc), "signatureAlgorithm": "SHA256withECDSA", "signature": sig}, indent=2))' "$VERSION_CODE" "$VERSION_NAME" "$APK_FILE" "$APK_DOWNLOAD_URL" "$APK_SIZE" "$APK_SHA256" "$MANDATORY_BOOL" "$MIN_CODE_INT" "$MANIFEST_SIG" > update-manifest.json
+            python3 -c 'import json,sys; vc,vn,fn,url,sz,sha,sig=sys.argv[1:]; print(json.dumps({"schemaVersion":1,"versionCode":int(vc),"versionName":vn,"apkFileName":fn,"apkDownloadUrl":url,"apkSizeBytes":int(sz),"sha256":sha,"mandatory":False,"minVersionCode":0,"signatureAlgorithm":"SHA256withECDSA","signature":sig},indent=2))' "$VERSION_CODE" "$VERSION_NAME" "$APK_FILE" "$APK_DOWNLOAD_URL" "$APK_SIZE" "$APK_SHA256" "$MANIFEST_SIG" > update-manifest.json
+            ASSETS+=("update-manifest.json")
             MANIFEST_SIGNED="true"
           fi
 
           echo "sha256=${APK_SHA256}" >> "$GITHUB_OUTPUT"
           echo "manifest_signed=${MANIFEST_SIGNED}" >> "$GITHUB_OUTPUT"
-
           {
-            echo "### CityVoice v${VERSION_NAME} [build:${VERSION_CODE}]"
+            echo "### [REPORTERS & SUPER ADMIN] CityVoice v${VERSION_NAME} [build:${VERSION_CODE}] [channel:reporters]"
+            echo ""
+            echo "> **Who receives this update in-app:** Active **Reporters** & **Super Admin**."
+            echo "> Regular Reader accounts and GitHub Pages are **not** affected."
             echo ""
             if [ -n "$CUSTOM_NOTES" ]; then
               echo "$CUSTOM_NOTES"
             else
-              echo "**What's new:**"
               git log -5 --pretty=format:"- %s"
             fi
             echo ""
-            if [ -n "$MIN_VERSION_CODE" ]; then
-              echo "- **Mandatory Update Floor:** [min_build:${MIN_VERSION_CODE}]"
-            fi
             echo "- **Build Variant:** ${BUILD_TYPE}"
             echo "- **APK:** \`${APK_FILE}\`"
             echo "- **SHA-256:** \`${APK_SHA256}\`"
-            if [ "$MANIFEST_SIGNED" = "true" ]; then
-              echo "- **Signed Manifest:** \`update-manifest.json\` (ECDSA P-256 verified)"
-            fi
-            echo "- **Auto-Update:** Tap the in-app update notification to install automatically."
-          } > prod_release_notes.md
+          } > release_notes.md
 
-      - name: Publish Production Release (All Accounts)
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.version.outputs.tag_name }}
-          VERSION_NAME: ${{ steps.version.outputs.version_name }}
-          VERSION_CODE: ${{ steps.version.outputs.version_code }}
-          APK_FILE: ${{ steps.version.outputs.apk_name }}
-          MANIFEST_SIGNED: ${{ steps.manifest.outputs.manifest_signed }}
-        run: |
-          TITLE="CityVoice v${VERSION_NAME} (Build ${VERSION_CODE})"
-          ASSETS=("$APK_FILE" "CityVoice.apk")
-          if [ "$MANIFEST_SIGNED" = "true" ] && [ -f "update-manifest.json" ]; then
-            ASSETS+=("update-manifest.json")
-          fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "${ASSETS[@]}" --clobber
-            gh release edit "$TAG" --title "$TITLE" --notes-file prod_release_notes.md --prerelease=false --latest
+            gh release edit "$TAG" --title "[Reporter Beta] CityVoice ${TAG} (Build ${VERSION_CODE})" --notes-file release_notes.md --prerelease
           else
-            gh release create "$TAG" "${ASSETS[@]}" --title "$TITLE" --notes-file prod_release_notes.md --latest
+            gh release create "$TAG" "${ASSETS[@]}" \
+              --title "[Reporter Beta] CityVoice ${TAG} (Build ${VERSION_CODE})" \
+              --notes-file release_notes.md \
+              --prerelease
           fi
 
-      - name: Write Super Admin Rollout Report
+      - name: Write Clear Status Summary
         if: always()
         shell: bash
+        env:
+          JOB_STATUS: ${{ job.status }}
+          FAIL_KS: ${{ steps.keystore.outputs.fail_reason }}
+          FAIL_BUILD: ${{ steps.build.outputs.fail_reason }}
+          TAG: ${{ steps.version.outputs.tag_name }}
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          BUILD_TYPE: ${{ steps.keystore.outputs.build_type }}
+          SHA256: ${{ steps.publish.outputs.sha256 }}
+          MANIFEST_SIGNED: ${{ steps.publish.outputs.manifest_signed }}
+          REPO: ${{ github.repository }}
         run: |
+          if [ "$JOB_STATUS" = "success" ]; then
+            BADGE="✅ COMPLETED"
+            NEXT="Active **Reporters** and **Super Admin** will receive Build \`${VERSION_CODE}\` automatically when opening or resuming the app."
+          else
+            BADGE="❌ FAILED"
+            REASON="${FAIL_BUILD:-${FAIL_KS:-Check the red step above in this run log.}}"
+            NEXT="**Why it failed:** ${REASON}"
+          fi
           {
-            echo "## Production Rollout Report (All Accounts)"
+            echo "## ${BADGE} — 2. Reporter Beta Update"
             echo ""
-            echo "| Field | Value |"
+            echo "| Item | Value |"
             echo "|---|---|"
-            echo "| Status | \`${{ job.status }}\` |"
-            echo "| Tag | \`${{ steps.version.outputs.tag_name }}\` |"
-            echo "| Build Code | \`${{ steps.version.outputs.version_code }}\` |"
-            echo "| Variant | \`${{ steps.keystore.outputs.build_type }}\` |"
-            echo "| Mandatory Floor | \`${{ steps.version.outputs.min_version_code || 'Optional' }}\` |"
-            echo "| Signed Manifest | \`${{ steps.manifest.outputs.manifest_signed || 'false' }}\` |"
-            echo "| SHA-256 | \`${{ steps.manifest.outputs.sha256 || 'n/a' }}\` |"
-            echo "| Evergreen APK | https://github.com/${{ github.repository }}/releases/latest/download/CityVoice.apk |"
+            echo "| Status | **${BADGE}** |"
+            echo "| Audience | Active Reporters & Super Admin (Readers untouched) |"
+            echo "| Tag | \`${TAG:-n/a}\` |"
+            echo "| Build Code | \`${VERSION_CODE:-n/a}\` |"
+            echo "| Variant | \`${BUILD_TYPE:-n/a}\` |"
+            echo "| Signed Manifest | \`${MANIFEST_SIGNED:-false}\` |"
+            echo "| SHA-256 | \`${SHA256:-n/a}\` |"
+            if [ -n "$TAG" ] && [ "$JOB_STATUS" = "success" ]; then
+              echo "| Direct Release Link | https://github.com/${REPO}/releases/tag/${TAG} |"
+            fi
+            echo ""
+            echo "> ${NEXT}"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Clean up temporary signing material
+      - name: Clean up temporary files
         if: always()
         shell: bash
-        run: rm -f my-upload-key.jks debug.keystore /tmp/manifest_priv.pem prod_release_notes.md
+        run: rm -f my-upload-key.jks debug.keystore /tmp/manifest_priv.pem release_notes.md gradle_build.log

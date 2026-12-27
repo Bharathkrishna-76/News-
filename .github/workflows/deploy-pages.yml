@@ -1,8 +1,9 @@
-name: 3. Deploy GitHub Pages
+name: 4. Super Admin — Deploy Download Page
+run-name: "🌐 [Super Admin] Deploy Download Page"
 
 # Manual-only trigger: pushing code will NOT auto-run this workflow.
-# Run once via GitHub -> Actions -> 3. Deploy GitHub Pages -> Run workflow.
-# After deploying, the page automatically loads every future APK release live from GitHub Releases.
+# Run once via GitHub -> Actions -> 4. Super Admin — Deploy Download Page -> Run workflow.
+# After deploying, the page automatically loads every live APK release from GitHub Releases.
 on:
   workflow_dispatch:
 
@@ -54,16 +55,28 @@ jobs:
         id: deployment
         uses: actions/deploy-pages@v4
 
-      - name: Write Deployment Summary Report
+      - name: Write Clear Status Summary
         if: always()
         shell: bash
+        env:
+          JOB_STATUS: ${{ job.status }}
+          PAGE_URL: ${{ steps.deployment.outputs.page_url }}
         run: |
+          if [ "$JOB_STATUS" = "success" ]; then
+            BADGE="✅ COMPLETED"
+            NOTE="Download page is live and automatically pulls the latest **3. All Roles — Live Update** APK."
+          else
+            BADGE="❌ FAILED"
+            NOTE="Check GitHub -> Settings -> Pages -> Source is set to **GitHub Actions**, then re-run."
+          fi
           {
-            echo "## CityVoice GitHub Pages Report"
+            echo "## ${BADGE} — 4. Deploy Download Page"
             echo ""
             echo "| Field | Value |"
             echo "|---|---|"
-            echo "| Status | \`${{ job.status }}\` |"
-            echo "| Live URL | ${{ steps.deployment.outputs.page_url || 'Check Settings -> Pages' }} |"
-            echo "| Data Source | Live GitHub Releases API (auto-updates on every Production Rollout) |"
+            echo "| Status | **${BADGE}** |"
+            echo "| Live URL | ${PAGE_URL:-Check Settings -> Pages} |"
+            echo "| Data Source | Live GitHub Releases API |"
+            echo ""
+            echo "> ${NOTE}"
           } >> "$GITHUB_STEP_SUMMARY"

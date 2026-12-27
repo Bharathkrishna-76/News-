@@ -326,5 +326,90 @@ class GitHubReleaseUpdateTest {
         """.trimIndent()
         assertNull(GitHubReleaseService.parseAndVerifySignedManifest(evilJson, officialPubB64, requireTrustedHost = true))
     }
+
+    @Test
+    fun roleChannels_filterReleasesCorrectlyForSuperAdminReporterAndReader() {
+        val listJson = """
+            [
+              {
+                "tag_name": "v3.2.25-empty",
+                "name": "Empty Draft Tag",
+                "body": "[channel:super_admin] No APK attached",
+                "draft": false,
+                "prerelease": true,
+                "assets": []
+              },
+              {
+                "tag_name": "v3.2.25-admin-b46",
+                "name": "[Super Admin] Test Build 46",
+                "body": "Private test [build:46] [channel:super_admin]",
+                "draft": false,
+                "prerelease": true,
+                "assets": [
+                  {
+                    "name": "CityVoice-ADMIN-v3.2.25-admin-b46-b46.apk",
+                    "content_type": "application/vnd.android.package-archive",
+                    "size": 15000000,
+                    "browser_download_url": "https://github.com/cityvoice-org/CityVoice/releases/download/v3.2.25-admin-b46/CityVoice-ADMIN-v3.2.25-admin-b46-b46.apk"
+                  }
+                ]
+              },
+              {
+                "tag_name": "v3.2.25-reporter-b45",
+                "name": "[Reporter Beta] Build 45",
+                "body": "Reporter beta [build:45] [channel:reporters]",
+                "draft": false,
+                "prerelease": true,
+                "assets": [
+                  {
+                    "name": "CityVoice-REPORTER-v3.2.25-reporter-b45-b45.apk",
+                    "content_type": "application/vnd.android.package-archive",
+                    "size": 15000000,
+                    "browser_download_url": "https://github.com/cityvoice-org/CityVoice/releases/download/v3.2.25-reporter-b45/CityVoice-REPORTER-v3.2.25-reporter-b45-b45.apk"
+                  }
+                ]
+              },
+              {
+                "tag_name": "v3.2.25-b44",
+                "name": "CityVoice Live Build 44",
+                "body": "Public live update [build:44] [channel:all]",
+                "draft": false,
+                "prerelease": false,
+                "assets": [
+                  {
+                    "name": "CityVoice-v3.2.25-b44.apk",
+                    "content_type": "application/vnd.android.package-archive",
+                    "size": 15000000,
+                    "browser_download_url": "https://github.com/cityvoice-org/CityVoice/releases/download/v3.2.25-b44/CityVoice-v3.2.25-b44.apk"
+                  }
+                ]
+              }
+            ]
+        """.trimIndent()
+
+        val superAdminRel = GitHubReleaseService.parseReleaseJson(
+            listJson, "cityvoice-org", "CityVoice", targetRoleKey = GitHubReleaseService.ROLE_KEY_SUPER_ADMIN
+        )
+        assertNotNull(superAdminRel)
+        assertEquals(46, superAdminRel!!.versionCode)
+        assertEquals("3.2.25", superAdminRel.versionName)
+        assertEquals(GitHubReleaseService.CHANNEL_SUPER_ADMIN, superAdminRel.audienceChannel)
+
+        val reporterRel = GitHubReleaseService.parseReleaseJson(
+            listJson, "cityvoice-org", "CityVoice", targetRoleKey = GitHubReleaseService.ROLE_KEY_REPORTER
+        )
+        assertNotNull(reporterRel)
+        assertEquals(45, reporterRel!!.versionCode)
+        assertEquals("3.2.25", reporterRel.versionName)
+        assertEquals(GitHubReleaseService.CHANNEL_REPORTERS, reporterRel.audienceChannel)
+
+        val readerRel = GitHubReleaseService.parseReleaseJson(
+            listJson, "cityvoice-org", "CityVoice", targetRoleKey = GitHubReleaseService.ROLE_KEY_READER
+        )
+        assertNotNull(readerRel)
+        assertEquals(44, readerRel!!.versionCode)
+        assertEquals("3.2.25", readerRel.versionName)
+        assertEquals(GitHubReleaseService.CHANNEL_ALL, readerRel.audienceChannel)
+    }
 }
 

@@ -1,4 +1,5 @@
-name: Deploy Firestore Rules
+name: 6. Super Admin — Firestore Rules
+run-name: "🔐 [Super Admin] Firestore Rules (dry_run=${{ inputs.dry_run }})"
 
 # Manual-only Firestore Security Rules validation & optional deployment.
 # Defaults to dry_run=true so rules are validated safely without accidental live changes.
@@ -11,10 +12,10 @@ on:
         type: boolean
         default: true
       confirm_deploy:
-        description: "Type DEPLOY to push firestore.rules live (ignored in dry_run)"
+        description: "Confirm live push of firestore.rules (ignored in dry_run)"
         required: false
-        type: string
-        default: ""
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -34,75 +35,126 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Audit firestore.rules Safety Checks
+      - name: Audit firestore.rules & Resolve Firebase Target
         id: audit
         shell: bash
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
         run: |
+          set +x
           if [ ! -f firestore.rules ]; then
             echo "::error::firestore.rules not found in repository root."
             exit 1
           fi
-          if ! grep -q "rules_version\s*=\s*'2'" firestore.rules; then
+          if ! grep -Eq "rules_version[[:space:]]*=[[:space:]]*'2'" firestore.rules; then
             echo "::error::firestore.rules must specify rules_version = '2'."
             exit 1
           fi
-          if ! grep -q "service cloud.firestore" firestore.rules; then
+          if ! grep -Eq "service[[:space:]]+cloud\.firestore" firestore.rules; then
             echo "::error::Missing service cloud.firestore block."
             exit 1
           fi
-          if grep -E 'allow\s+(read|write|read,\s*write)\s*:\s*if\s+true\s*;' firestore.rules; then
+          if grep -E 'allow[[:space:]]+(read|write|read,[[:space:]]*write)[[:space:]]*:[[:space:]]*if[[:space:]]+true[[:space:]]*;' firestore.rules; then
             echo "::error::Refusing to deploy: found unsafe wildcard rule 'if true;' in firestore.rules."
             exit 1
           fi
-          LINES=$(wc -l < firestore.rules)
+
+          PROJECT_ID=""
+          GS_FILE=""
+          if [ -f app/google-services.json ]; then
+            GS_FILE="app/google-services.json"
+          elif [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            GS_FILE="/tmp/cv_google_services.json"
+            if printf '%s' "$GOOGLE_SERVICES_JSON" | grep -q '"project_info"'; then
+              printf '%s\n' "$GOOGLE_SERVICES_JSON" > "$GS_FILE"
+            else
+              printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '\r\n\t ' | base64 -d > "$GS_FILE" 2>/dev/null || true
+            fi
+          fi
+          if [ -n "$GS_FILE" ] && [ -f "$GS_FILE" ]; then
+            PROJECT_ID=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("project_info",{}).get("project_id",""))' "$GS_FILE" 2>/dev/null || true)
+          fi
+          rm -f /tmp/cv_google_services.json
+          if [ -z "$PROJECT_ID" ] && [ -n "$FIREBASE_PROJECT_ID" ]; then
+            PROJECT_ID="$FIREBASE_PROJECT_ID"
+          fi
+
+          DB_ID="(default)"
+          if [ -f firebase.json ]; then
+            PARSED_DB=$(python3 -c 'import json; fs=json.load(open("firebase.json")).get("firestore"); print((fs[0].get("database") if isinstance(fs,list) and fs else (fs.get("database") if isinstance(fs,dict) else "")) or "(default)")' 2>/dev/null || echo "(default)")
+            [ -n "$PARSED_DB" ] && DB_ID="$PARSED_DB"
+          fi
+
+          LINES=$(wc -l < firestore.rules | tr -d ' ')
           echo "rule_lines=${LINES}" >> "$GITHUB_OUTPUT"
-          echo "firestore.rules passed safety checks (${LINES} lines)."
+          echo "project_id=${PROJECT_ID}" >> "$GITHUB_OUTPUT"
+          echo "database_id=${DB_ID}" >> "$GITHUB_OUTPUT"
+          echo "firestore.rules passed safety checks (${LINES} lines, project=${PROJECT_ID:-unset}, db=${DB_ID})."
 
       - name: Deploy Rules to Firebase (when dry_run=false)
         if: ${{ inputs.dry_run == false }}
         shell: bash
         env:
-          CONFIRM: ${{ inputs.confirm_deploy || '' }}
+          CONFIRM: ${{ inputs.confirm_deploy }}
+          PROJECT_ID: ${{ steps.audit.outputs.project_id }}
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
         run: |
           set +x
-          if [ "$CONFIRM" != "DEPLOY" ]; then
-            echo "::error::Safety gate blocked live deploy. Type exactly DEPLOY in confirm_deploy."
+          if [ "$CONFIRM" != "true" ]; then
+            echo "::error::Safety gate blocked live deploy. Check the confirm_deploy box to push rules live."
+            exit 1
+          fi
+          if [ -z "$PROJECT_ID" ]; then
+            echo "::error::Could not determine Firebase project ID. Add GOOGLE_SERVICES_JSON or FIREBASE_PROJECT_ID to GitHub Secrets."
             exit 1
           fi
           if [ -n "$FIREBASE_SERVICE_ACCOUNT" ]; then
             printf '%s\n' "$FIREBASE_SERVICE_ACCOUNT" > /tmp/firebase_sa.json
             chmod 600 /tmp/firebase_sa.json
             export GOOGLE_APPLICATION_CREDENTIALS="/tmp/firebase_sa.json"
-            npx --yes firebase-tools deploy --only firestore:rules --non-interactive
+            npx --yes firebase-tools deploy --only firestore:rules --project "$PROJECT_ID" --non-interactive
           elif [ -n "$FIREBASE_TOKEN" ]; then
-            npx --yes firebase-tools deploy --only firestore:rules --token "$FIREBASE_TOKEN" --non-interactive
+            npx --yes firebase-tools deploy --only firestore:rules --project "$PROJECT_ID" --token "$FIREBASE_TOKEN" --non-interactive
           else
             echo "::error::Set FIREBASE_SERVICE_ACCOUNT or FIREBASE_TOKEN in GitHub Secrets to deploy live rules from CI."
             exit 1
           fi
 
-      - name: Write Firestore Rules Report
+      - name: Write Clear Status Summary
         if: always()
         shell: bash
         env:
+          JOB_STATUS: ${{ job.status }}
           DRY_RUN: ${{ inputs.dry_run }}
           RULE_LINES: ${{ steps.audit.outputs.rule_lines }}
+          PROJECT_ID: ${{ steps.audit.outputs.project_id }}
+          DB_ID: ${{ steps.audit.outputs.database_id }}
         run: |
+          if [ "$JOB_STATUS" = "success" ]; then
+            BADGE="✅ COMPLETED"
+            NOTE="Firestore rules validated (dry_run=\`${DRY_RUN}\`) for project \`${PROJECT_ID:-unset}\` database \`${DB_ID:-unknown}\`."
+          else
+            BADGE="❌ FAILED"
+            NOTE="Check the red step above (ensure FIREBASE_SERVICE_ACCOUNT or FIREBASE_TOKEN secret is set for live deploy)."
+          fi
           {
-            echo "## Firestore Security Rules Report"
+            echo "## ${BADGE} — 6. Firestore Security Rules"
             echo ""
             echo "| Field | Value |"
             echo "|---|---|"
-            echo "| Status | \`${{ job.status }}\` |"
+            echo "| Status | **${BADGE}** |"
             echo "| Dry Run | \`${DRY_RUN}\` |"
+            echo "| Project ID | \`${PROJECT_ID:-not detected}\` |"
+            echo "| Database ID | \`${DB_ID:-unknown}\` |"
             echo "| Rule Lines | \`${RULE_LINES:-0}\` |"
-            echo "| Wildcard 'if true' Check | Passed |"
             echo "| Triggered By | @${{ github.actor }} |"
+            echo ""
+            echo "> ${NOTE}"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Clean up temporary credentials
         if: always()
         shell: bash
-        run: rm -f /tmp/firebase_sa.json
+        run: rm -f /tmp/firebase_sa.json /tmp/cv_google_services.json

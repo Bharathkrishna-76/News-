@@ -1,4 +1,5 @@
-name: Automated Test Suite
+name: 9. Check — Automated Tests
+run-name: "🧪 [Check] Automated Tests (${{ inputs.test_scope || 'security_and_update' }})"
 
 # Manual-only unit, Robolectric, security, injection & stress test suite.
 on:
@@ -131,7 +132,8 @@ jobs:
           out = os.environ.get("GITHUB_STEP_SUMMARY", "")
           if out:
               with open(out, "a") as sf:
-                  sf.write("## Automated Test Suite Report\n\n")
+                  badge = "❌ FAILED" if failed > 0 else "✅ COMPLETED"
+                  sf.write(f"## {badge} — 9. Automated Tests\n\n")
                   sf.write(f"**Total:** {total} • **Passed:** {total - failed - skipped} • **Failed:** {failed} • **Skipped:** {skipped}\n\n")
                   sf.write("| Suite | Status | Tests | Failures | Skipped |\n|---|---|---|---|---|\n")
                   sf.write("\n".join(rows) + "\n")

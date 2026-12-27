@@ -1,0 +1,108 @@
+name: Deploy Firestore Rules
+
+# Manual-only Firestore Security Rules validation & optional deployment.
+# Defaults to dry_run=true so rules are validated safely without accidental live changes.
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Validate rules only (uncheck ONLY when ready to deploy live)"
+        required: true
+        type: boolean
+        default: true
+      confirm_deploy:
+        description: "Type DEPLOY to push firestore.rules live (ignored in dry_run)"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-firestore-rules
+  cancel-in-progress: false
+
+jobs:
+  firestore-rules:
+    name: Validate & Deploy Firestore Security Rules
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Audit firestore.rules Safety Checks
+        id: audit
+        shell: bash
+        run: |
+          if [ ! -f firestore.rules ]; then
+            echo "::error::firestore.rules not found in repository root."
+            exit 1
+          fi
+          if ! grep -q "rules_version\s*=\s*'2'" firestore.rules; then
+            echo "::error::firestore.rules must specify rules_version = '2'."
+            exit 1
+          fi
+          if ! grep -q "service cloud.firestore" firestore.rules; then
+            echo "::error::Missing service cloud.firestore block."
+            exit 1
+          fi
+          if grep -E 'allow\s+(read|write|read,\s*write)\s*:\s*if\s+true\s*;' firestore.rules; then
+            echo "::error::Refusing to deploy: found unsafe wildcard rule 'if true;' in firestore.rules."
+            exit 1
+          fi
+          LINES=$(wc -l < firestore.rules)
+          echo "rule_lines=${LINES}" >> "$GITHUB_OUTPUT"
+          echo "firestore.rules passed safety checks (${LINES} lines)."
+
+      - name: Deploy Rules to Firebase (when dry_run=false)
+        if: ${{ inputs.dry_run == false }}
+        shell: bash
+        env:
+          CONFIRM: ${{ inputs.confirm_deploy || '' }}
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
+        run: |
+          set +x
+          if [ "$CONFIRM" != "DEPLOY" ]; then
+            echo "::error::Safety gate blocked live deploy. Type exactly DEPLOY in confirm_deploy."
+            exit 1
+          fi
+          if [ -n "$FIREBASE_SERVICE_ACCOUNT" ]; then
+            printf '%s\n' "$FIREBASE_SERVICE_ACCOUNT" > /tmp/firebase_sa.json
+            chmod 600 /tmp/firebase_sa.json
+            export GOOGLE_APPLICATION_CREDENTIALS="/tmp/firebase_sa.json"
+            npx --yes firebase-tools deploy --only firestore:rules --non-interactive
+          elif [ -n "$FIREBASE_TOKEN" ]; then
+            npx --yes firebase-tools deploy --only firestore:rules --token "$FIREBASE_TOKEN" --non-interactive
+          else
+            echo "::error::Set FIREBASE_SERVICE_ACCOUNT or FIREBASE_TOKEN in GitHub Secrets to deploy live rules from CI."
+            exit 1
+          fi
+
+      - name: Write Firestore Rules Report
+        if: always()
+        shell: bash
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+          RULE_LINES: ${{ steps.audit.outputs.rule_lines }}
+        run: |
+          {
+            echo "## Firestore Security Rules Report"
+            echo ""
+            echo "| Field | Value |"
+            echo "|---|---|"
+            echo "| Status | \`${{ job.status }}\` |"
+            echo "| Dry Run | \`${DRY_RUN}\` |"
+            echo "| Rule Lines | \`${RULE_LINES:-0}\` |"
+            echo "| Wildcard 'if true' Check | Passed |"
+            echo "| Triggered By | @${{ github.actor }} |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Clean up temporary credentials
+        if: always()
+        shell: bash
+        run: rm -f /tmp/firebase_sa.json

@@ -1,0 +1,105 @@
+name: 4. Emergency Rollback (Production)
+
+# Manual emergency rollback: promotes a previously verified stable release back to Latest,
+# immediately restoring /releases/latest/download/CityVoice.apk and GitHub Pages.
+on:
+  workflow_dispatch:
+    inputs:
+      target_tag:
+        description: "Previous stable release tag to restore (e.g. v3.2.24)"
+        required: true
+        type: string
+      bad_tag:
+        description: "Optional faulty release tag to demote to pre-release"
+        required: false
+        type: string
+        default: ""
+      reason:
+        description: "Reason for emergency rollback (saved in report)"
+        required: true
+        type: string
+      confirm_rollback:
+        description: "Type ROLLBACK to confirm restoring production"
+        required: true
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: emergency-rollback
+  cancel-in-progress: false
+
+jobs:
+  rollback:
+    name: Restore Previous Stable Release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Verify Confirmation & Execute Rollback
+        id: rb
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TARGET_TAG: ${{ inputs.target_tag }}
+          BAD_TAG: ${{ inputs.bad_tag || '' }}
+          REASON: ${{ inputs.reason }}
+          CONFIRM: ${{ inputs.confirm_rollback }}
+        run: |
+          if [ "$CONFIRM" != "ROLLBACK" ]; then
+            echo "::error::Safety gate blocked rollback. Type exactly ROLLBACK in confirm_rollback."
+            exit 1
+          fi
+
+          CLEAN_TARGET=$(printf '%s' "$TARGET_TAG" | tr -d ' \r\n')
+          CLEAN_BAD=$(printf '%s' "$BAD_TAG" | tr -d ' \r\n')
+
+          # Verify target release exists and contains an APK asset
+          APK_COUNT=$(gh release view "$CLEAN_TARGET" --repo "$REPO" --json assets --jq '[.assets[].name | select(endswith(".apk"))] | length')
+          if [ "${APK_COUNT:-0}" -lt 1 ]; then
+            echo "::error::Target tag '$CLEAN_TARGET' does not contain any .apk asset. Rollback aborted."
+            exit 1
+          fi
+
+          # Promote target stable release back to Latest
+          gh release edit "$CLEAN_TARGET" --repo "$REPO" --prerelease=false --latest
+
+          DEMOTED="None"
+          if [ -n "$CLEAN_BAD" ] && [ "$CLEAN_BAD" != "$CLEAN_TARGET" ]; then
+            if gh release view "$CLEAN_BAD" --repo "$REPO" >/dev/null 2>&1; then
+              gh release edit "$CLEAN_BAD" --repo "$REPO" --prerelease
+              DEMOTED="$CLEAN_BAD"
+            fi
+          fi
+
+          echo "restored_tag=${CLEAN_TARGET}" >> "$GITHUB_OUTPUT"
+          echo "demoted_tag=${DEMOTED}" >> "$GITHUB_OUTPUT"
+          echo "apk_count=${APK_COUNT}" >> "$GITHUB_OUTPUT"
+
+      - name: Write Super Admin Rollback Report
+        if: always()
+        shell: bash
+        env:
+          REASON: ${{ inputs.reason }}
+          FALLBACK_TAG: ${{ inputs.target_tag }}
+          RESTORED_TAG: ${{ steps.rb.outputs.restored_tag }}
+          DEMOTED_TAG: ${{ steps.rb.outputs.demoted_tag }}
+        run: |
+          {
+            echo "## Emergency Rollback Report (Production)"
+            echo ""
+            echo "| Field | Value |"
+            echo "|---|---|"
+            echo "| Status | \`${{ job.status }}\` |"
+            echo "| Restored Stable Tag | \`${RESTORED_TAG:-$FALLBACK_TAG}\` |"
+            echo "| Demoted Faulty Tag | \`${DEMOTED_TAG:-None}\` |"
+            echo "| Reason | ${REASON} |"
+            echo "| Triggered By | @${{ github.actor }} |"
+            echo "| Restored Evergreen APK | https://github.com/${{ github.repository }}/releases/latest/download/CityVoice.apk |"
+            echo ""
+            echo "> Note: Already-installed newer devices are protected by anti-downgrade verification; new installs and older devices immediately receive the restored stable release."
+          } >> "$GITHUB_STEP_SUMMARY"

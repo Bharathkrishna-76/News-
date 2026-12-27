@@ -1,0 +1,76 @@
+name: Backend Health & Uptime Monitor
+
+# Manual-only endpoint health check for CityVoice's public release, Pages, and Firebase reachability.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  health-check:
+    name: Check Backend, Releases & Pages Health
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Run HTTPS Health & Latency Checks
+        shell: bash
+        env:
+          REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          OWNER_LOWER=$(printf '%s' "$OWNER" | tr 'A-Z' 'a-z')
+          REPO_NAME="${REPO#*/}"
+          PROJECT_ID=""
+          if [ -f app/google-services.json ]; then
+            PROJECT_ID=$(python3 -c 'import json; d=json.load(open("app/google-services.json")); print(d.get("project_info",{}).get("project_id",""))' 2>/dev/null || true)
+          fi
+
+          check_endpoint() {
+            local label="$1"
+            local url="$2"
+            local required="$3"
+            local result
+            result=$(curl -sS -o /dev/null -L --max-time 15 -w "%{http_code} %{time_total}" "$url" 2>/dev/null || echo "000 0")
+            local code="${result%% *}"
+            local secs="${result##* }"
+            local ms
+            ms=$(python3 -c 'import sys; print(int(float(sys.argv[1])*1000))' "$secs" 2>/dev/null || echo "0")
+            local status="OK"
+            if [ "$code" = "000" ] || [ "$code" -ge 500 ]; then
+              status="DOWN"
+              if [ "$required" = "true" ]; then OVERALL_FAIL=1; fi
+            elif [ "$code" -ge 400 ]; then
+              status="WARN ($code)"
+              if [ "$required" = "true" ]; then OVERALL_FAIL=1; fi
+            fi
+            echo "| ${label} | \`${code}\` | ${ms} ms | **${status}** |" >> "$GITHUB_STEP_SUMMARY"
+          }
+
+          OVERALL_FAIL=0
+          {
+            echo "## CityVoice Backend Health & Uptime Report"
+            echo ""
+            echo "| Endpoint | HTTP | Latency | Status |"
+            echo "|---|---|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          check_endpoint "GitHub Releases API (Latest)" "https://api.github.com/repos/${REPO}/releases/latest" "true"
+          check_endpoint "Evergreen CityVoice.apk Download" "https://github.com/${REPO}/releases/latest/download/CityVoice.apk" "true"
+          check_endpoint "GitHub Pages Download Site" "https://${OWNER_LOWER}.github.io/${REPO_NAME}/" "false"
+
+          if [ -n "$PROJECT_ID" ]; then
+            check_endpoint "Firebase Firestore API Endpoint" "https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents" "false"
+          else
+            echo "| Firebase Firestore API Endpoint | \`n/a\` | - | SKIPPED (no google-services.json) |" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          if [ "$OVERALL_FAIL" -ne 0 ]; then
+            echo "::error::One or more required CityVoice release endpoints failed health check."
+            exit 1
+          fi

@@ -1,7 +1,7 @@
-name: Deploy GitHub Pages
+name: 3. Deploy GitHub Pages
 
 # Manual-only trigger: pushing code will NOT auto-run this workflow.
-# Run once via GitHub -> Actions -> Deploy GitHub Pages -> Run workflow.
+# Run once via GitHub -> Actions -> 3. Deploy GitHub Pages -> Run workflow.
 # After deploying, the page automatically loads every future APK release live from GitHub Releases.
 on:
   workflow_dispatch:
@@ -53,3 +53,17 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+
+      - name: Write Deployment Summary Report
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "## CityVoice GitHub Pages Report"
+            echo ""
+            echo "| Field | Value |"
+            echo "|---|---|"
+            echo "| Status | \`${{ job.status }}\` |"
+            echo "| Live URL | ${{ steps.deployment.outputs.page_url || 'Check Settings -> Pages' }} |"
+            echo "| Data Source | Live GitHub Releases API (auto-updates on every Production Rollout) |"
+          } >> "$GITHUB_STEP_SUMMARY"

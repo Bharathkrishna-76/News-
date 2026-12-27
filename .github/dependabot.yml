@@ -1,0 +1,31 @@
+version: 2
+updates:
+  # Weekly grouped dependency update checks for Gradle / Android libraries
+  - package-ecosystem: "gradle"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "UTC"
+    open-pull-requests-limit: 5
+    groups:
+      android-and-firebase:
+        patterns:
+          - "*"
+    labels:
+      - "dependencies"
+      - "gradle"
+
+  # Weekly update checks for GitHub Actions workflow dependencies
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:30"
+      timezone: "UTC"
+    open-pull-requests-limit: 3
+    labels:
+      - "dependencies"
+      - "github-actions"

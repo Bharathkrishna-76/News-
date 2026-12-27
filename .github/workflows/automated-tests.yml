@@ -17,6 +17,15 @@ on:
         options:
           - security_and_update
           - all_unit_tests
+      keep_latest_runs:
+        description: "Completed runs to keep per workflow after tests pass (2-4)"
+        required: false
+        type: choice
+        default: "3"
+        options:
+          - "2"
+          - "3"
+          - "4"
 
 permissions:
   contents: read
@@ -142,3 +151,111 @@ jobs:
                   sf.write("| Suite | Status | Tests | Failures | Skipped |\n|---|---|---|---|---|\n")
                   sf.write("\n".join(rows) + "\n")
           ' || true
+
+  cleanup-old-runs:
+    name: Auto-Delete Old Workflow Runs (Keep Latest 2-4)
+    needs: unit-tests
+    if: ${{ success() }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: read
+
+    steps:
+      - name: Checkout workflow filenames
+        uses: actions/checkout@v5
+        with:
+          sparse-checkout: .github/workflows
+          persist-credentials: false
+
+      - name: Delete old completed workflow runs (keep latest 2-4)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          CURRENT_RUN_ID: ${{ github.run_id }}
+          KEEP_COUNT: ${{ inputs.keep_latest_runs || '3' }}
+        run: |
+          set +x
+          python3 - <<'PY'
+          import json, os, subprocess
+          from collections import defaultdict
+
+          repo = os.environ["REPO"]
+          current_run_id = int(os.environ.get("CURRENT_RUN_ID", "0") or "0")
+          raw_keep = os.environ.get("KEEP_COUNT", "3").strip()
+          keep = max(2, min(4, int(raw_keep) if raw_keep.isdigit() else 3))
+
+          local_paths = {
+              f".github/workflows/{name}"
+              for name in os.listdir(".github/workflows")
+              if name.endswith((".yml", ".yaml"))
+          }
+
+          # Fetch all workflow runs across pages (up to 500 most recent for safety/speed)
+          all_runs = []
+          for page in range(1, 6):
+              proc = subprocess.run(
+                  ["gh", "api", f"repos/{repo}/actions/runs?per_page=100&page={page}"],
+                  capture_output=True, text=True
+              )
+              if proc.returncode != 0 or not proc.stdout.strip():
+                  break
+              payload = json.loads(proc.stdout)
+              batch = payload.get("workflow_runs") or []
+              all_runs.extend(batch)
+              if len(batch) < 100:
+                  break
+
+          grouped = defaultdict(list)
+          for r in all_runs:
+              if r.get("status") != "completed":
+                  continue
+              key = r.get("path") or f"workflow_id:{r.get('workflow_id')}"
+              grouped[key].append(r)
+
+          deleted_total = 0
+          kept_total = 0
+          failed_total = 0
+          summary_rows = []
+
+          for wf_path in sorted(grouped.keys()):
+              runs = sorted(grouped[wf_path], key=lambda x: x.get("created_at") or "", reverse=True)
+              is_obsolete_file = wf_path.startswith(".github/workflows/") and wf_path not in local_paths
+              allowed_keep = 0 if is_obsolete_file else keep
+
+              to_keep = []
+              to_delete = []
+              for r in runs:
+                  rid = int(r.get("id", 0))
+                  if rid == current_run_id or len(to_keep) < allowed_keep:
+                      to_keep.append(r)
+                  else:
+                      to_delete.append(r)
+
+              deleted_here = 0
+              for r in to_delete:
+                  rid = r.get("id")
+                  del_proc = subprocess.run(
+                      ["gh", "api", "-X", "DELETE", f"repos/{repo}/actions/runs/{rid}"],
+                      capture_output=True, text=True
+                  )
+                  if del_proc.returncode == 0:
+                      deleted_here += 1
+                      deleted_total += 1
+                  else:
+                      failed_total += 1
+
+              kept_total += len(to_keep)
+              label = os.path.basename(wf_path) + (" (old removed)" if is_obsolete_file else "")
+              summary_rows.append(f"| `{label}` | {len(to_keep)} | {deleted_here} |")
+
+          out = os.environ.get("GITHUB_STEP_SUMMARY", "")
+          if out:
+              with open(out, "a") as sf:
+                  sf.write(f"## 🧹 Workflow Cleanup (Kept Latest {keep} per Workflow)\n\n")
+                  sf.write(f"**Kept:** {kept_total} • **Deleted:** {deleted_total} • **Errors:** {failed_total}\n\n")
+                  sf.write("| Workflow | Kept | Deleted |\n|---|---|---|\n")
+                  sf.write("\n".join(summary_rows) + "\n")
+          print(f"Cleanup finished: kept={kept_total}, deleted={deleted_total}, failed={failed_total}")
+          PY

@@ -296,7 +296,7 @@ jobs:
           set -e
 
           if [ "$BUILD_EXIT" -ne 0 ] || [ ! -f "$APK_SRC" ]; then
-            ERR_SUMMARY=$(grep -E '^> |FAILURE:|Exception:|Error:|e: ' gradle_build.log | tail -n 6 | tr '\n' ' ' | sed 's/|/-/g')
+            ERR_SUMMARY=$(python3 -c 'import re,sys; txt=open("gradle_build.log",errors="replace").read(); m=re.search(r"\* What went wrong:\s*(.*?)(?:\n\* Try:|\Z)",txt,re.S); chunk=(m.group(1) if m else txt[-1200:]).replace("|","-"); lines=[l.strip() for l in chunk.splitlines() if l.strip()][:8]; print(" ".join(lines)[:600])' 2>/dev/null || echo "Gradle build failed; check step logs.")
             echo "fail_reason=${ERR_SUMMARY:-Gradle build failed; check step logs.}" >> "$GITHUB_OUTPUT"
             echo "::error::Live APK build failed: ${ERR_SUMMARY:-See Build step log}"
             exit 1

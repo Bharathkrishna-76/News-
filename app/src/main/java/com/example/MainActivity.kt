@@ -12,13 +12,20 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.model.NewsArticle
 import com.example.ui.screens.AdminAuthScreen
@@ -409,6 +416,59 @@ class MainActivity : ComponentActivity() {
                                     onDismiss = {
                                         pendingOpenAppUpdateState = false
                                         pendingAutoStartUpdateState = false
+                                    }
+                                )
+                            }
+
+                            // Global floating update alert for Admin/Reporter dashboard and Detail screens
+                            // (PublicFeedScreen already shows its own top banner & dialog)
+                            var showGlobalUpdateModal by remember { mutableStateOf(false) }
+                            var dismissedGlobalUpdateKey by remember { mutableStateOf("") }
+                            val globalUpdateKey = effectiveUpdateConfig.updateIdentityKey()
+                            val globalUpdateReady = !pendingOpenAppUpdateState &&
+                                !appConfig.isAppSuspended &&
+                                (currentScreen is Screen.AdminReports || currentScreen is Screen.Detail) &&
+                                effectiveUpdateConfig.isUpdateReadyForUser(
+                                    BuildConfig.VERSION_NAME,
+                                    BuildConfig.VERSION_CODE
+                                )
+                            if (globalUpdateReady && dismissedGlobalUpdateKey != globalUpdateKey) {
+                                Surface(
+                                    onClick = { showGlobalUpdateModal = true },
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    tonalElevation = 6.dp,
+                                    shadowElevation = 6.dp,
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .navigationBarsPadding()
+                                        .padding(horizontal = 16.dp, vertical = 20.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                                    ) {
+                                        Text(
+                                            text = "🚀 Update v${effectiveUpdateConfig.latestVersion} (Build ${effectiveUpdateConfig.latestVersionCode}) ready — Tap to install",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        TextButton(
+                                            onClick = { dismissedGlobalUpdateKey = globalUpdateKey }
+                                        ) {
+                                            Text("Later")
+                                        }
+                                    }
+                                }
+                            }
+                            if (showGlobalUpdateModal && effectiveUpdateConfig.hasUploadedApkUrl && !appConfig.isAppSuspended) {
+                                com.example.ui.screens.AppUpdateDialog(
+                                    appConfig = effectiveUpdateConfig,
+                                    autoStartDownload = false,
+                                    onDismiss = {
+                                        showGlobalUpdateModal = false
+                                        dismissedGlobalUpdateKey = globalUpdateKey
                                     }
                                 )
                             }

@@ -63,6 +63,10 @@ object GitHubReleaseService {
     const val ROLE_KEY_READER = "READER"
     private const val MAX_MANIFEST_BYTES = 128 * 1024
 
+    // In-memory ETag cache (endpoint + role + pubKeyHash -> Pair<ETag, GitHubReleaseInfo>)
+    // GitHub returns HTTP 304 Not Modified for unchanged releases without counting against rate limits.
+    private val etagCache = java.util.concurrent.ConcurrentHashMap<String, Pair<String, GitHubReleaseInfo>>()
+
     private val IDENTIFIER_REGEX = Regex("^[a-zA-Z0-9._-]{1,100}$")
     private val SHA256_REGEX = Regex("^[0-9a-fA-F]{64}$")
     private val SHA256_BODY_PATTERNS = listOf(
@@ -486,16 +490,26 @@ object GitHubReleaseService {
             "$base/repos/$cleanOwner/$cleanRepo/releases/latest"
         }
 
+        val cleanPubKey = manifestPublicKeyBase64.trim()
+        val cacheKey = "$endpoint|role=${targetRoleKey.orEmpty().uppercase()}|pk=${cleanPubKey.hashCode()}"
+        val cachedEntry = etagCache[cacheKey]
+
         try {
-            val request = Request.Builder()
+            val requestBuilder = Request.Builder()
                 .url(endpoint)
                 .header("Accept", "application/vnd.github+json")
                 .header("X-GitHub-Api-Version", "2022-11-28")
                 .header("User-Agent", "CityVoice-Android-Updater/1.0")
                 .get()
-                .build()
+            if (cachedEntry != null && cachedEntry.first.isNotBlank()) {
+                requestBuilder.header("If-None-Match", cachedEntry.first)
+            }
+            val request = requestBuilder.build()
 
             client.newCall(request).execute().use { response ->
+                if (response.code == 304 && cachedEntry != null) {
+                    return@withContext Result.success(cachedEntry.second)
+                }
                 val bodyStr = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
                     val reason = when (response.code) {
@@ -517,7 +531,7 @@ object GitHubReleaseService {
                     IllegalStateException("Latest GitHub Release on $cleanOwner/$cleanRepo does not have an attached .apk file.")
                 )
 
-                val cleanPubKey = manifestPublicKeyBase64.trim()
+                val responseEtag = response.header("ETag").orEmpty().trim()
                 if (cleanPubKey.isNotEmpty()) {
                     if (parsed.manifestAssetUrl.isBlank()) {
                         return@withContext Result.failure(
@@ -557,9 +571,15 @@ object GitHubReleaseService {
                         isManifestVerified = true,
                         isMandatoryFromManifest = verifiedManifest.mandatory
                     )
+                    if (responseEtag.isNotBlank()) {
+                        etagCache[cacheKey] = responseEtag to verifiedRelease
+                    }
                     return@withContext Result.success(verifiedRelease)
                 }
 
+                if (responseEtag.isNotBlank()) {
+                    etagCache[cacheKey] = responseEtag to parsed
+                }
                 Result.success(parsed)
             }
         } catch (e: Exception) {

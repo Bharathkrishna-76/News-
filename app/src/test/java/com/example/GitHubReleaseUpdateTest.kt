@@ -496,5 +496,74 @@ class GitHubReleaseUpdateTest {
         assertEquals("Reader must receive live Build 56 only", 56, readerRel!!.versionCode)
         assertEquals("v3.2.26", readerRel.tagName)
     }
+
+    @Test
+    fun fetchLatestRelease_usesEtagCacheOn304NotModified(): Unit = runBlocking {
+        var callCount = 0
+        var sawIfNoneMatch = ""
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/repos/etag-owner/etag-repo/releases/latest") { exchange ->
+            callCount += 1
+            sawIfNoneMatch = exchange.requestHeaders.getFirst("If-None-Match").orEmpty()
+            if (callCount == 1) {
+                val body = """
+                    {
+                      "tag_name": "v3.2.30",
+                      "name": "CityVoice v3.2.30",
+                      "body": "ETag release [build:61] [channel:all]",
+                      "draft": false,
+                      "prerelease": false,
+                      "assets": [
+                        {
+                          "name": "CityVoice-v3.2.30-b61.apk",
+                          "content_type": "application/vnd.android.package-archive",
+                          "size": 15000000,
+                          "browser_download_url": "https://github.com/etag-owner/etag-repo/releases/download/v3.2.30/CityVoice-v3.2.30-b61.apk"
+                        }
+                      ]
+                    }
+                """.trimIndent().toByteArray(Charsets.UTF_8)
+                exchange.responseHeaders.add("Content-Type", "application/json")
+                exchange.responseHeaders.add("ETag", "\"etag-v3230\"")
+                exchange.sendResponseHeaders(200, body.size.toLong())
+                exchange.responseBody.use { it.write(body) }
+            } else {
+                exchange.sendResponseHeaders(304, -1)
+                exchange.close()
+            }
+        }
+        server.start()
+        try {
+            val baseUrl = "http://127.0.0.1:${server.address.port}"
+            val testClient = okhttp3.OkHttpClient.Builder().build()
+            val first = GitHubReleaseService.fetchLatestRelease(
+                owner = "etag-owner",
+                repo = "etag-repo",
+                apiBaseUrl = baseUrl,
+                client = testClient,
+                manifestPublicKeyBase64 = "",
+                allowInsecureBaseUrlForTest = true,
+                targetRoleKey = GitHubReleaseService.ROLE_KEY_READER
+            )
+            assertTrue("Expected first fetch success, got: ${first.exceptionOrNull()}", first.isSuccess)
+            assertEquals(61, first.getOrNull()?.versionCode)
+
+            val second = GitHubReleaseService.fetchLatestRelease(
+                owner = "etag-owner",
+                repo = "etag-repo",
+                apiBaseUrl = baseUrl,
+                client = testClient,
+                manifestPublicKeyBase64 = "",
+                allowInsecureBaseUrlForTest = true,
+                targetRoleKey = GitHubReleaseService.ROLE_KEY_READER
+            )
+            assertTrue("304 Not Modified must reuse cached release, got: ${second.exceptionOrNull()}", second.isSuccess)
+            assertEquals("\"etag-v3230\"", sawIfNoneMatch)
+            assertEquals(61, second.getOrNull()?.versionCode)
+            assertEquals("v3.2.30", second.getOrNull()?.tagName)
+        } finally {
+            server.stop(0)
+        }
+    }
 }
 

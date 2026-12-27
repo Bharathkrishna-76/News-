@@ -448,7 +448,11 @@ object ImageStorageHelper {
             if (parsedHost.isBlank() || SecurityHelper.isBlockedInternalHost(parsedHost)) {
                 return ""
             }
-            return candidate
+            return if (parsedHost == "images.unsplash.com" && candidate.contains("auto=format", ignoreCase = true)) {
+                candidate.replace(Regex("auto=format", RegexOption.IGNORE_CASE), "fm=jpg")
+            } else {
+                candidate
+            }
         }
         if (lower.startsWith("file://") || trimmed.startsWith("/") || lower.startsWith("content://")) {
             return trimmed

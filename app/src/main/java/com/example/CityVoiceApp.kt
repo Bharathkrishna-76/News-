@@ -53,7 +53,8 @@ class CityVoiceApp : Application(), ImageLoaderFactory {
                     )
                 }
                 if (original.header("Accept").isNullOrBlank()) {
-                    reqBuilder.header("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
+                    // Avoid image/avif negotiation: Android's HeifDecoderImpl logs getSize errors on AVIF streams.
+                    reqBuilder.header("Accept", "image/webp,image/jpeg,image/png,*/*;q=0.8")
                 }
                 chain.proceed(reqBuilder.build())
             }
@@ -68,7 +69,7 @@ class CityVoiceApp : Application(), ImageLoaderFactory {
             }
             .diskCache {
                 DiskCache.Builder()
-                    .directory(File(cacheDir, "coil_image_cache"))
+                    .directory(File(cacheDir, "coil_image_cache_v2"))
                     .maxSizeBytes(50L * 1024L * 1024L)
                     .build()
             }

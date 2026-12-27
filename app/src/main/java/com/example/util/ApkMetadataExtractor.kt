@@ -230,11 +230,15 @@ object ApkMetadataExtractor {
 
     fun sanitizeFileName(rawName: String): String {
         val base = rawName.substringAfterLast('/').substringAfterLast('\\').trim()
-        val cleaned = base.replace(Regex("[^a-zA-Z0-9._-]"), "_")
-            .replace("..", "_")
-            .take(120)
-            .ifBlank { "CityVoice_Update.apk" }
-        return if (cleaned.endsWith(".apk", ignoreCase = true)) cleaned else "$cleaned.apk"
+        val hasApkExt = base.endsWith(".apk", ignoreCase = true)
+        val stem = if (hasApkExt) base.dropLast(4) else base
+        val cleanedStem = stem
+            .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            .replace(Regex("\\.{2,}"), "_")
+            .trim('.', '_', ' ')
+            .take(116)
+            .ifBlank { "CityVoice_Update" }
+        return "$cleanedStem.apk"
     }
 
     fun cleanupStagedFile(file: File?) {

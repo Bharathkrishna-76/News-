@@ -52,8 +52,8 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         val extraId = intent.getStringExtra(com.example.util.AppNotificationHelper.EXTRA_ARTICLE_ID)
-        if (!extraId.isNullOrBlank()) {
-            pendingArticleIdState = extraId
+        if (com.example.util.SecurityHelper.isSafeFirestoreDocId(extraId)) {
+            pendingArticleIdState = extraId?.trim()
         }
         if (intent.getBooleanExtra(com.example.util.AppNotificationHelper.EXTRA_OPEN_APP_UPDATE, false)) {
             pendingOpenAppUpdateState = true
@@ -101,7 +101,12 @@ class MainActivity : ComponentActivity() {
 
         val inviteUri = intent?.data
         val isInviteLink = com.example.util.SecurityHelper.isValidInviteDeepLink(inviteUri)
-        pendingArticleIdState = intent?.getStringExtra(com.example.util.AppNotificationHelper.EXTRA_ARTICLE_ID)
+        val rawArticleId = intent?.getStringExtra(com.example.util.AppNotificationHelper.EXTRA_ARTICLE_ID)
+        pendingArticleIdState = if (com.example.util.SecurityHelper.isSafeFirestoreDocId(rawArticleId)) {
+            rawArticleId?.trim()
+        } else {
+            null
+        }
         if (intent?.getBooleanExtra(com.example.util.AppNotificationHelper.EXTRA_OPEN_APP_UPDATE, false) == true) {
             pendingOpenAppUpdateState = true
             pendingAutoStartUpdateState = intent.getBooleanExtra(
@@ -304,7 +309,8 @@ class MainActivity : ComponentActivity() {
                                 appConfig = appConfig,
                                 onOpenAdminGateway = {
                                     val user = Firebase.auth.currentUser
-                                    val isSa = user?.email?.equals("echo.cloud76@gmail.com", ignoreCase = true) == true
+                                    val isSa = user?.isEmailVerified == true &&
+                                        user.email?.equals("echo.cloud76@gmail.com", ignoreCase = true) == true
                                     if (user != null && isSa) {
                                         viewModel.loadUserProfile(user)
                                         currentScreen = Screen.AdminReports

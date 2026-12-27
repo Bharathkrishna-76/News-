@@ -193,6 +193,19 @@ object SecurityHelper {
     }
 
     /**
+     * Validates that a Firestore document ID does not contain path separators ('/'),
+     * traversal segments ('..' or '.'), control/null characters, or excessive length.
+     */
+    fun isSafeFirestoreDocId(rawId: String?): Boolean {
+        val id = rawId?.trim().orEmpty()
+        if (id.isEmpty() || id.length > 128) return false
+        if (id == "." || id == ".." || id.contains("..")) return false
+        if (id.contains('/') || id.contains('\\')) return false
+        if (id.any { it.code < 0x20 || it.code == 0x7F }) return false
+        return true
+    }
+
+    /**
      * Constant-time string comparison to avoid timing side-channels.
      */
     fun constantTimeEquals(a: String, b: String): Boolean {
@@ -541,17 +554,53 @@ object SecurityHelper {
 
     internal fun isBlockedInternalHost(host: String): Boolean {
         val h = host.lowercase().trim().removePrefix("[").removeSuffix("]")
-        if (h == "localhost" || h == "0.0.0.0" || h == "::1" || h.endsWith(".local") || h.endsWith(".internal")) {
+        if (h.isBlank()) return true
+        if (
+            h == "localhost" ||
+            h.endsWith(".localhost") ||
+            h == "0.0.0.0" ||
+            h == "::" ||
+            h == "::1" ||
+            h.endsWith(".local") ||
+            h.endsWith(".internal")
+        ) {
             return true
         }
-        val ipv4 = Regex("""^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$""").matchEntire(h)
-        if (ipv4 != null) {
-            val o1 = ipv4.groupValues[1].toIntOrNull() ?: return true
-            val o2 = ipv4.groupValues[2].toIntOrNull() ?: return true
+        // Block IPv6 link-local (fe80::/10), unique-local (fc00::/7), loopback, and IPv4-mapped addresses
+        if (h.contains(':')) {
+            val mappedV4 = h.substringAfter("::ffff:", "")
+            if (mappedV4.isNotEmpty()) {
+                return isBlockedInternalHost(mappedV4)
+            }
+            if (
+                h.startsWith("fe8") || h.startsWith("fe9") || h.startsWith("fea") || h.startsWith("feb") ||
+                h.startsWith("fc") || h.startsWith("fd") ||
+                h.startsWith("0:0:0:0:0:0:0:1") || h.startsWith("0:0:0:0:0:0:0:0")
+            ) {
+                return true
+            }
+            // Reject raw IPv6 literals for untrusted remote image/update hosts
+            return true
+        }
+        // Block integer/hex/octal obfuscated IPv4 host tricks (e.g., 2130706433, 0x7f000001, 0177.0.0.1)
+        if (h.all { it.isDigit() } || h.startsWith("0x")) return true
+        val dotParts = h.split('.')
+        if (dotParts.size == 4 && dotParts.all { it.isNotEmpty() && it.all { ch -> ch.isDigit() || ch == 'x' || ch in 'a'..'f' } }) {
+            // Any leading-zero octal or hex octet in a dotted IP is treated as suspicious/blocked
+            if (dotParts.any { (it.length > 1 && it.startsWith("0")) || it.startsWith("0x") }) {
+                return true
+            }
+            val o1 = dotParts[0].toIntOrNull() ?: return true
+            val o2 = dotParts[1].toIntOrNull() ?: return true
+            val o3 = dotParts[2].toIntOrNull() ?: return true
+            val o4 = dotParts[3].toIntOrNull() ?: return true
+            if (o1 !in 0..255 || o2 !in 0..255 || o3 !in 0..255 || o4 !in 0..255) return true
             if (o1 == 127 || o1 == 10 || o1 == 0) return true
+            if (o1 == 100 && o2 in 64..127) return true // CGNAT shared address space
             if (o1 == 169 && o2 == 254) return true // Cloud metadata / link-local
             if (o1 == 192 && o2 == 168) return true
             if (o1 == 172 && o2 in 16..31) return true
+            if (o1 >= 224) return true // Multicast & reserved
         }
         return false
     }

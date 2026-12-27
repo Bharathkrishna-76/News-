@@ -1,186 +1,1426 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="auto">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>CityVoice - Download Latest APK</title>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; connect-src https://api.github.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: https:; base-uri 'none'; form-action 'none';">
+  <meta name="theme-color" content="#1D1A4F" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#F6F8FA" media="(prefers-color-scheme: light)">
+  <meta name="description" content="Download the latest verified CityVoice Android APK directly with live release info, SHA-256 checksum verification, and release notes.">
+  <title>CityVoice — Download Latest Android APK</title>
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <style>
+    :root {
+      --primary: #4F46E5;
+      --primary-light: #818CF8;
+      --primary-blue: #1A73E8;
+      --teal: #0D9488;
+      --teal-light: #14B8A6;
+      --amber: #F59E0B;
+      --rose: #E11D48;
+      --success: #10B981;
+      --sky: #38BDF8;
+      --hero-grad: linear-gradient(125deg, #4F46E5 0%, #7C3AED 55%, #DB2777 100%);
+      --radius-xl: 26px;
+      --radius-lg: 20px;
+      --radius-md: 14px;
+      --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+      /* Light default tokens (matches Color.kt Light Surface Palette) */
+      --bg: #F6F8FA;
+      --bg-accent-1: rgba(79, 70, 229, 0.12);
+      --bg-accent-2: rgba(13, 148, 136, 0.09);
+      --bg-accent-3: rgba(219, 39, 119, 0.07);
+      --surface: #FFFFFF;
+      --surface-elevated: rgba(255, 255, 255, 0.92);
+      --surface-variant: #EEF2F6;
+      --text: #0F172A;
+      --text-muted: #64748B;
+      --border: rgba(15, 23, 42, 0.09);
+      --border-strong: rgba(79, 70, 229, 0.24);
+      --shadow-card: 0 20px 50px rgba(15, 23, 42, 0.08), 0 2px 8px rgba(15, 23, 42, 0.04);
+      --shadow-cta: 0 14px 32px rgba(79, 70, 229, 0.34);
+      --chip-bg: rgba(79, 70, 229, 0.09);
+      --chip-text: #4338CA;
+      --code-bg: #E2E8F0;
+      --code-text: #1E293B;
+      --toast-bg: #0F172A;
+      --toast-text: #F8FAFC;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root[data-theme="auto"] {
+        --bg: #0B0F19;
+        --bg-accent-1: rgba(79, 70, 229, 0.24);
+        --bg-accent-2: rgba(20, 184, 166, 0.14);
+        --bg-accent-3: rgba(219, 39, 119, 0.14);
+        --surface: #151C2C;
+        --surface-elevated: rgba(21, 28, 44, 0.88);
+        --surface-variant: #1E283D;
+        --text: #F8FAFC;
+        --text-muted: #94A3B8;
+        --border: rgba(148, 163, 184, 0.14);
+        --border-strong: rgba(129, 140, 248, 0.34);
+        --shadow-card: 0 24px 60px rgba(0, 0, 0, 0.55), 0 2px 10px rgba(0, 0, 0, 0.35);
+        --shadow-cta: 0 16px 36px rgba(79, 70, 229, 0.45);
+        --chip-bg: rgba(129, 140, 248, 0.16);
+        --chip-text: #C7D2FE;
+        --code-bg: #0F172A;
+        --code-text: #E2E8F0;
+        --toast-bg: #F8FAFC;
+        --toast-text: #0F172A;
+      }
+    }
+
+    :root[data-theme="dark"] {
+      --bg: #0B0F19;
+      --bg-accent-1: rgba(79, 70, 229, 0.24);
+      --bg-accent-2: rgba(20, 184, 166, 0.14);
+      --bg-accent-3: rgba(219, 39, 119, 0.14);
+      --surface: #151C2C;
+      --surface-elevated: rgba(21, 28, 44, 0.88);
+      --surface-variant: #1E283D;
+      --text: #F8FAFC;
+      --text-muted: #94A3B8;
+      --border: rgba(148, 163, 184, 0.14);
+      --border-strong: rgba(129, 140, 248, 0.34);
+      --shadow-card: 0 24px 60px rgba(0, 0, 0, 0.55), 0 2px 10px rgba(0, 0, 0, 0.35);
+      --shadow-cta: 0 16px 36px rgba(79, 70, 229, 0.45);
+      --chip-bg: rgba(129, 140, 248, 0.16);
+      --chip-text: #C7D2FE;
+      --code-bg: #0F172A;
+      --code-text: #E2E8F0;
+      --toast-bg: #F8FAFC;
+      --toast-text: #0F172A;
+    }
+
     * {
       box-sizing: border-box;
       margin: 0;
       padding: 0;
-      font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
     body {
-      background: radial-gradient(circle at top, #1e1e38 0%, #0c0d14 100%);
-      color: #f1f5f9;
+      font-family: var(--font-sans);
+      background-color: var(--bg);
+      color: var(--text);
       min-height: 100vh;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      padding: 24px 16px;
+      line-height: 1.55;
+      overflow-x: hidden;
+      background-image:
+        radial-gradient(ellipse 80% 50% at 15% -5%, var(--bg-accent-1), transparent 65%),
+        radial-gradient(ellipse 65% 45% at 90% 10%, var(--bg-accent-2), transparent 60%),
+        radial-gradient(ellipse 55% 40% at 50% 105%, var(--bg-accent-3), transparent 65%);
+      background-attachment: fixed;
+      transition: background-color 0.25s ease, color 0.25s ease;
     }
-    .card {
-      background: rgba(30, 32, 48, 0.7);
-      backdrop-filter: blur(16px);
-      border: 1px solid rgba(99, 102, 241, 0.25);
-      border-radius: 28px;
-      padding: 36px 28px;
-      max-width: 480px;
+
+    .container {
       width: 100%;
-      text-align: center;
-      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
+      max-width: 1040px;
+      margin: 0 auto;
+      padding: 18px 18px 56px;
     }
-    .icon-badge {
-      width: 80px;
-      height: 80px;
-      margin: 0 auto 20px;
-      background: linear-gradient(135deg, #4f46e5 0%, #06b6d4 100%);
-      border-radius: 22px;
+
+    /* Top Bar */
+    .topbar {
       display: flex;
       align-items: center;
-      justify-content: center;
-      font-size: 38px;
-      box-shadow: 0 10px 25px rgba(79, 70, 229, 0.4);
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 14px;
+      margin-bottom: 22px;
+      background: var(--surface-elevated);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
     }
-    h1 {
-      font-size: 26px;
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      text-decoration: none;
+      color: var(--text);
       font-weight: 800;
-      letter-spacing: -0.5px;
-      margin-bottom: 6px;
-      background: linear-gradient(to right, #ffffff, #c7d2fe);
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
+      font-size: 16px;
+      letter-spacing: -0.02em;
     }
-    .tagline {
-      font-size: 14px;
-      color: #94a3b8;
+
+    .brand img {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      display: block;
+      box-shadow: 0 4px 12px rgba(79, 70, 229, 0.28);
+    }
+
+    .brand-live {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--rose);
+      background: rgba(225, 29, 72, 0.11);
+      border: 1px solid rgba(225, 29, 72, 0.24);
+      padding: 3px 9px;
+      border-radius: 999px;
+    }
+
+    .pulse-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--rose);
+      animation: pulse 1.8s ease-in-out infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(1.38); opacity: 0.45; }
+    }
+
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .icon-btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--surface-variant);
+      color: var(--text);
+      border-radius: 999px;
+      min-height: 40px;
+      padding: 0 12px;
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      transition: transform 0.15s ease, border-color 0.2s ease, background-color 0.2s ease;
+    }
+
+    .icon-btn:hover {
+      border-color: var(--border-strong);
+      transform: translateY(-1px);
+    }
+
+    .icon-btn:active {
+      transform: scale(0.97);
+    }
+
+    /* Hero Download Card (Immediately visible above the fold) */
+    .hero-card {
+      position: relative;
+      overflow: hidden;
+      background: var(--surface-elevated);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-xl);
+      box-shadow: var(--shadow-card);
+      padding: 28px 24px;
       margin-bottom: 20px;
     }
-    .badge {
-      display: inline-block;
-      background: rgba(99, 102, 241, 0.15);
-      border: 1px solid rgba(99, 102, 241, 0.35);
-      color: #818cf8;
-      font-size: 13px;
-      font-weight: 700;
-      padding: 6px 14px;
-      border-radius: 999px;
-      margin-bottom: 24px;
+
+    .hero-card::before {
+      content: "";
+      position: absolute;
+      inset: 0 0 auto 0;
+      height: 5px;
+      background: var(--hero-grad);
     }
+
+    .hero-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 24px;
+      align-items: center;
+    }
+
+    @media (min-width: 780px) {
+      .hero-card {
+        padding: 36px 38px;
+      }
+      .hero-grid {
+        grid-template-columns: 1.25fr 0.9fr;
+        gap: 32px;
+      }
+    }
+
+    .hero-head {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      margin-bottom: 16px;
+    }
+
+    .emblem-wrap {
+      position: relative;
+      width: 72px;
+      height: 72px;
+      flex-shrink: 0;
+    }
+
+    .emblem-ring {
+      position: absolute;
+      inset: -6px;
+      border-radius: 24px;
+      border: 2px solid rgba(56, 189, 248, 0.35);
+      animation: ringGlow 3s ease-in-out infinite;
+    }
+
+    @keyframes ringGlow {
+      0%, 100% { transform: scale(1); opacity: 0.45; }
+      50% { transform: scale(1.06); opacity: 0.9; }
+    }
+
+    .emblem-wrap img {
+      width: 72px;
+      height: 72px;
+      border-radius: 20px;
+      display: block;
+      box-shadow: 0 12px 28px rgba(29, 26, 79, 0.45);
+    }
+
+    .hero-title {
+      font-size: clamp(28px, 4.5vw, 38px);
+      font-weight: 800;
+      line-height: 1.08;
+      letter-spacing: -0.03em;
+    }
+
+    .hero-subtitle {
+      font-size: 14px;
+      color: var(--text-muted);
+      font-weight: 500;
+      margin-top: 4px;
+    }
+
+    .hero-desc {
+      font-size: 15px;
+      color: var(--text-muted);
+      margin-bottom: 18px;
+      max-width: 540px;
+    }
+
+    .meta-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 20px;
+    }
+
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      background: var(--chip-bg);
+      color: var(--chip-text);
+      border: 1px solid var(--border);
+    }
+
+    .chip.green {
+      background: rgba(16, 185, 129, 0.13);
+      color: var(--success);
+      border-color: rgba(16, 185, 129, 0.28);
+    }
+
+    .chip.teal {
+      background: rgba(13, 148, 136, 0.13);
+      color: var(--teal);
+      border-color: rgba(13, 148, 136, 0.26);
+    }
+
+    :root[data-theme="dark"] .chip.teal {
+      color: var(--teal-light);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root[data-theme="auto"] .chip.teal {
+        color: var(--teal-light);
+      }
+    }
+
+    /* Download Action Box */
+    .download-panel {
+      background: var(--surface-variant);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .download-status {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-muted);
+    }
+
+    .status-indicator {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      color: var(--success);
+      font-weight: 700;
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--success);
+    }
+
+    .status-indicator.loading {
+      color: var(--primary-light);
+    }
+    .status-indicator.loading .status-dot {
+      background: var(--primary-light);
+      animation: pulse 1.2s ease-in-out infinite;
+    }
+
     .btn-download {
+      position: relative;
       display: flex;
       align-items: center;
       justify-content: center;
       gap: 10px;
-      background: linear-gradient(135deg, #4f46e5 0%, #4338ca 100%);
-      color: #ffffff;
+      width: 100%;
+      min-height: 58px;
+      padding: 15px 22px;
+      border-radius: 16px;
+      background: var(--hero-grad);
+      color: #FFFFFF;
       text-decoration: none;
       font-size: 16px;
-      font-weight: 700;
-      padding: 16px 24px;
-      border-radius: 16px;
-      transition: all 0.2s ease;
-      box-shadow: 0 8px 24px rgba(79, 70, 229, 0.35);
-      margin-bottom: 12px;
+      font-weight: 800;
+      letter-spacing: -0.01em;
+      box-shadow: var(--shadow-cta);
+      transition: transform 0.16s ease, box-shadow 0.2s ease, filter 0.2s ease;
+      cursor: pointer;
+      border: none;
     }
+
     .btn-download:hover {
       transform: translateY(-2px);
-      box-shadow: 0 12px 28px rgba(79, 70, 229, 0.5);
+      filter: brightness(1.06);
+      box-shadow: 0 20px 42px rgba(79, 70, 229, 0.5);
     }
-    .btn-secondary {
-      display: block;
-      color: #94a3b8;
-      font-size: 13px;
-      text-decoration: underline;
-      margin-bottom: 24px;
-      transition: color 0.2s;
+
+    .btn-download:active {
+      transform: scale(0.985);
     }
-    .btn-secondary:hover {
-      color: #cbd5e1;
-    }
-    .features {
-      background: rgba(15, 23, 42, 0.5);
-      border: 1px solid rgba(255, 255, 255, 0.05);
-      border-radius: 16px;
-      padding: 16px;
-      text-align: left;
-      font-size: 13px;
-      color: #cbd5e1;
-      line-height: 1.6;
-    }
-    .features-title {
-      font-weight: 700;
-      color: #818cf8;
+
+    .btn-download-sub {
       font-size: 11px;
-      letter-spacing: 1px;
-      text-transform: uppercase;
-      margin-bottom: 8px;
+      font-weight: 600;
+      opacity: 0.9;
+      display: block;
+      text-align: center;
     }
-    .feature-item {
+
+    .btn-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .btn-secondary {
+      appearance: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      min-height: 44px;
+      padding: 10px 12px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 700;
+      text-decoration: none;
+      cursor: pointer;
+      transition: border-color 0.2s ease, background-color 0.2s ease, transform 0.14s ease;
+    }
+
+    .btn-secondary:hover {
+      border-color: var(--border-strong);
+      transform: translateY(-1px);
+    }
+
+    .download-hint {
+      font-size: 12px;
+      color: var(--text-muted);
+      text-align: center;
+      line-height: 1.45;
+    }
+
+    /* Two-column Content Grid */
+    .content-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 18px;
+      margin-bottom: 20px;
+    }
+
+    @media (min-width: 780px) {
+      .content-grid {
+        grid-template-columns: 1.25fr 0.95fr;
+        align-items: start;
+      }
+    }
+
+    .card {
+      background: var(--surface-elevated);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 22px;
+      box-shadow: 0 12px 32px rgba(15, 23, 42, 0.05);
+    }
+
+    .card-title {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 15px;
+      font-weight: 800;
+      letter-spacing: -0.01em;
+      margin-bottom: 14px;
+    }
+
+    .card-title-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .card-icon {
+      width: 30px;
+      height: 30px;
+      border-radius: 10px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--chip-bg);
+      color: var(--primary);
+      flex-shrink: 0;
+    }
+
+    :root[data-theme="dark"] .card-icon {
+      color: var(--primary-light);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root[data-theme="auto"] .card-icon {
+        color: var(--primary-light);
+      }
+    }
+
+    /* Release notes formatted safely with DOM nodes */
+    .release-notes {
+      font-size: 14px;
+      color: var(--text-muted);
+      line-height: 1.65;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      word-break: break-word;
+    }
+
+    .release-notes h4 {
+      font-size: 14px;
+      font-weight: 800;
+      color: var(--text);
+      margin-top: 4px;
+    }
+
+    .release-notes ul {
+      padding-left: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .release-notes code {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      background: var(--code-bg);
+      color: var(--code-text);
+      padding: 2px 6px;
+      border-radius: 6px;
+    }
+
+    .release-notes strong {
+      color: var(--text);
+      font-weight: 700;
+    }
+
+    /* Verification & SHA-256 Box */
+    .verify-row {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+
+    .verify-label {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--text-muted);
+    }
+
+    .hash-box {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--surface-variant);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 12px;
+    }
+
+    .hash-text {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--text);
+      word-break: break-all;
+      flex: 1;
+    }
+
+    .copy-mini {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      border-radius: 8px;
+      padding: 6px 10px;
+      font-size: 11.5px;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .copy-mini:hover {
+      border-color: var(--border-strong);
+    }
+
+    .security-list {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      font-size: 13px;
+      color: var(--text-muted);
+    }
+
+    .security-list li {
       display: flex;
       align-items: flex-start;
       gap: 8px;
-      margin-bottom: 6px;
     }
-    .feature-item:last-child {
-      margin-bottom: 0;
+
+    .check-badge {
+      color: var(--success);
+      font-weight: 800;
+      flex-shrink: 0;
     }
-    .footer {
-      margin-top: 24px;
+
+    /* Install Steps */
+    .steps-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 12px;
+      margin-bottom: 20px;
+    }
+
+    @media (min-width: 680px) {
+      .steps-grid {
+        grid-template-columns: repeat(3, 1fr);
+      }
+    }
+
+    .step-card {
+      background: var(--surface-elevated);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 16px;
+      display: flex;
+      gap: 12px;
+      align-items: flex-start;
+    }
+
+    .step-num {
+      width: 28px;
+      height: 28px;
+      border-radius: 9px;
+      background: var(--hero-grad);
+      color: #FFFFFF;
+      font-size: 13px;
+      font-weight: 800;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .step-card h3 {
+      font-size: 13.5px;
+      font-weight: 700;
+      margin-bottom: 3px;
+    }
+
+    .step-card p {
+      font-size: 12.5px;
+      color: var(--text-muted);
+      line-height: 1.45;
+    }
+
+    /* Previous Releases List */
+    .releases-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .release-item {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 14px;
+      background: var(--surface-variant);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+    }
+
+    .release-item-info {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .release-item-title {
+      font-size: 14px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .release-item-meta {
       font-size: 12px;
-      color: #64748b;
+      color: var(--text-muted);
+    }
+
+    .tag-latest {
+      font-size: 10px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: rgba(16, 185, 129, 0.16);
+      color: var(--success);
+    }
+
+    .tag-pre {
+      font-size: 10px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: rgba(245, 158, 11, 0.16);
+      color: var(--amber);
+    }
+
+    .footer {
       text-align: center;
+      margin-top: 26px;
+      font-size: 12.5px;
+      color: var(--text-muted);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .footer a {
+      color: var(--primary-light);
+      text-decoration: none;
+      font-weight: 600;
+    }
+
+    .footer a:hover {
+      text-decoration: underline;
+    }
+
+    /* Toast */
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: 22px;
+      transform: translate(-50%, 16px);
+      background: var(--toast-bg);
+      color: var(--toast-text);
+      padding: 11px 18px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 700;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.25);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.22s ease, transform 0.22s ease;
+      z-index: 50;
+      max-width: calc(100vw - 32px);
+      text-align: center;
+    }
+
+    .toast.show {
+      opacity: 1;
+      transform: translate(-50%, 0);
     }
   </style>
 </head>
 <body>
-  <div class="card">
-    <div class="icon-badge">📰</div>
-    <h1>CityVoice</h1>
-    <div class="tagline">Live Local News & Public Voice</div>
-    <div class="badge">Version 3.2.16 (Build 34) • Master Release</div>
+  <div class="container">
+    <!-- Top Header -->
+    <header class="topbar">
+      <a class="brand" href="./">
+        <img src="./favicon.svg" alt="CityVoice emblem">
+        <span>CityVoice</span>
+        <span class="brand-live"><span class="pulse-dot"></span>Live</span>
+      </a>
+      <div class="topbar-actions">
+        <button id="refreshBtn" class="icon-btn" type="button" aria-label="Refresh latest release info">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36"></path>
+            <polyline points="21 3 21 9 15 9"></polyline>
+          </svg>
+          <span>Refresh</span>
+        </button>
+        <button id="themeBtn" class="icon-btn" type="button" aria-label="Switch color theme">
+          <span id="themeIcon" aria-hidden="true">🌓</span>
+          <span id="themeLabel">Auto</span>
+        </button>
+      </div>
+    </header>
 
-    <a href="/CityVoice.apk" class="btn-download" download="CityVoice.apk">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-        <polyline points="7 10 12 15 17 10"></polyline>
-        <line x1="12" y1="15" x2="12" y2="3"></line>
-      </svg>
-      Download CityVoice v3.2.16 APK
-    </a>
+    <!-- Primary Hero + Direct Download Card -->
+    <section class="hero-card" aria-label="Download latest CityVoice APK">
+      <div class="hero-grid">
+        <div>
+          <div class="hero-head">
+            <div class="emblem-wrap">
+              <div class="emblem-ring" aria-hidden="true"></div>
+              <img src="./favicon.svg" alt="CityVoice app icon">
+            </div>
+            <div>
+              <h1 class="hero-title">CityVoice</h1>
+              <div class="hero-subtitle">Hyper-Local Civic Broadcast • Android</div>
+            </div>
+          </div>
 
-    <div class="features">
-      <div class="features-title">What's New in v3.2.16 Master</div>
-      <div class="feature-item">
-        <span>☁️</span>
-        <span><b>Google Drive APK Release Manager:</b> Upload APKs directly from Admin Brand Kit to Google Drive with automatic version name, build code, file size, and SHA-256 extraction.</span>
+          <p class="hero-desc">
+            Get real-time verified neighborhood news, live breaking alerts, reporter broadcasts, and instant community updates—straight from the official release channel.
+          </p>
+
+          <div class="meta-chips" id="metaChips">
+            <span class="chip" id="versionChip">Loading latest version…</span>
+            <span class="chip teal" id="sizeChip">Direct APK</span>
+            <span class="chip green" id="dateChip">Official Release</span>
+            <span class="chip" id="downloadsChip" hidden>0 downloads</span>
+          </div>
+        </div>
+
+        <!-- Instant 1-Tap Download Panel -->
+        <div class="download-panel">
+          <div class="download-status">
+            <span class="status-indicator loading" id="statusBadge">
+              <span class="status-dot"></span>
+              <span id="statusText">Checking latest release…</span>
+            </span>
+            <span id="buildText">Android 7.0+</span>
+          </div>
+
+          <a id="downloadBtn" class="btn-download" href="https://github.com/Bharathkrishna-76/News-/releases/latest/download/CityVoice.apk" download="CityVoice.apk" rel="noopener">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="7 10 12 15 17 10"></polyline>
+              <line x1="12" y1="15" x2="12" y2="3"></line>
+            </svg>
+            <span>
+              <span id="downloadBtnLabel">Download Latest APK</span>
+              <span class="btn-download-sub" id="downloadBtnSub">Direct HTTPS download • CityVoice.apk</span>
+            </span>
+          </a>
+
+          <div class="btn-row">
+            <button id="shareBtn" class="btn-secondary" type="button">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="18" cy="5" r="3"></circle>
+                <circle cx="6" cy="12" r="3"></circle>
+                <circle cx="18" cy="19" r="3"></circle>
+                <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line>
+                <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line>
+              </svg>
+              <span>Share</span>
+            </button>
+            <button id="copyLinkBtn" class="btn-secondary" type="button">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+              </svg>
+              <span>Copy Link</span>
+            </button>
+          </div>
+
+          <p class="download-hint" id="downloadHint">
+            Tapping Download starts the APK file immediately via GitHub Releases HTTPS.
+          </p>
+        </div>
       </div>
-      <div class="feature-item">
-        <span>🚀</span>
-        <span><b>Staged Rollout &amp; 1-Tap Rollback:</b> Stage builds safely, roll out to all accounts when ready, or roll back instantly to a previous stable release / halt broadcast if issues arise.</span>
+    </section>
+
+    <!-- What's New & Security Verification -->
+    <section class="content-grid">
+      <article class="card">
+        <div class="card-title">
+          <div class="card-title-left">
+            <span class="card-icon" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 2l3 7h7l-5.5 4.2L18.5 21 12 16.6 5.5 21l2-7.8L2 9h7z"></path>
+              </svg>
+            </span>
+            <span id="notesHeading">What's New in This Release</span>
+          </div>
+          <span class="chip" id="releaseTagPill">Latest</span>
+        </div>
+        <div class="release-notes" id="releaseNotes">
+          <p>Fetching live release notes from the official CityVoice release channel…</p>
+        </div>
+      </article>
+
+      <aside class="card">
+        <div class="card-title">
+          <div class="card-title-left">
+            <span class="card-icon" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+                <polyline points="9 12 11 14 15 10"></polyline>
+              </svg>
+            </span>
+            <span>Verified &amp; Protected</span>
+          </div>
+          <span class="tag-latest" id="manifestBadge" hidden>Signed Manifest</span>
+        </div>
+
+        <div class="verify-row" id="shaRow" hidden>
+          <span class="verify-label">Official APK SHA-256 Checksum</span>
+          <div class="hash-box">
+            <span class="hash-text" id="shaValue"></span>
+            <button id="copyShaBtn" class="copy-mini" type="button">Copy</button>
+          </div>
+        </div>
+
+        <ul class="security-list">
+          <li><span class="check-badge">✓</span><span>Served strictly over <b>HTTPS</b> from official GitHub Releases.</span></li>
+          <li><span class="check-badge">✓</span><span>In-app updater checks <b>SHA-256 hash</b>, package ID &amp; anti-downgrade version floor before installing.</span></li>
+          <li><span class="check-badge">✓</span><span>Verifies the <b>official signing certificate</b> against your installed CityVoice app.</span></li>
+          <li><span class="check-badge">✓</span><span><b>Zero trackers</b> — lightweight direct install package.</span></li>
+        </ul>
+      </aside>
+    </section>
+
+    <!-- 3-Step Install Guide -->
+    <section class="steps-grid" aria-label="How to install CityVoice">
+      <div class="step-card">
+        <div class="step-num">1</div>
+        <div>
+          <h3>Tap Download APK</h3>
+          <p>The latest official CityVoice APK downloads immediately to your phone.</p>
+        </div>
       </div>
-      <div class="feature-item">
-        <span>⚡</span>
-        <span><b>Zero-Interruption Direct Updates:</b> Users detect updates by build code, download directly in-app with SHA-256 verification (bypassing Drive HTML prompts), and launch the Android installer automatically.</span>
+      <div class="step-card">
+        <div class="step-num">2</div>
+        <div>
+          <h3>Open Downloaded File</h3>
+          <p>Tap the finished download notification and allow installs from your browser if prompted.</p>
+        </div>
       </div>
-      <div class="feature-item">
-        <span>✍️</span>
-        <span><b>Brand Kit Custom Fonts (.ttf / .otf):</b> Upload TrueType or OpenType fonts directly in Admin Branding and apply them app-wide or per news report.</span>
+      <div class="step-card">
+        <div class="step-num">3</div>
+        <div>
+          <h3>Install &amp; Stay Updated</h3>
+          <p>Sign in and enjoy live updates—future releases notify you right inside the app.</p>
+        </div>
       </div>
-      <div class="feature-item">
-        <span>🌓</span>
-        <span><b>Persistent Dark / Light Theme &amp; Cloud Sync:</b> Real-time Firestore news sync, clean deleted-story notification cleanup, and persistent theme preference.</span>
+    </section>
+
+    <!-- Dynamic Release History -->
+    <section class="card" id="historyCard" hidden>
+      <div class="card-title">
+        <div class="card-title-left">
+          <span class="card-icon" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="10"></circle>
+              <polyline points="12 6 12 12 16 14"></polyline>
+            </svg>
+          </span>
+          <span>Recent Releases</span>
+        </div>
+        <a class="copy-mini" style="text-decoration:none" href="https://github.com/Bharathkrishna-76/News-/releases" target="_blank" rel="noopener noreferrer">View All</a>
       </div>
-    </div>
+      <div class="releases-list" id="releasesList"></div>
+    </section>
+
+    <footer class="footer">
+      <div>CityVoice Live News Network • Automatically synced with official GitHub Releases</div>
+      <div>
+        <a href="https://github.com/Bharathkrishna-76/News-/releases" target="_blank" rel="noopener noreferrer">All Releases</a>
+        <span> • </span>
+        <a href="https://github.com/Bharathkrishna-76/News-" target="_blank" rel="noopener noreferrer">Public Repository</a>
+      </div>
+    </footer>
   </div>
 
-  <div class="footer">
-    CityVoice Live News Network • v3.2.16 (Build 34)
-  </div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      var OWNER = "Bharathkrishna-76";
+      var REPO = "News-";
+      var EVERGREEN_APK_URL = "https://github.com/" + OWNER + "/" + REPO + "/releases/latest/download/CityVoice.apk";
+      var LATEST_API_URL = "https://api.github.com/repos/" + OWNER + "/" + REPO + "/releases/latest";
+      var ALL_RELEASES_API_URL = "https://api.github.com/repos/" + OWNER + "/" + REPO + "/releases?per_page=6";
+      var ALLOWED_HOSTS = {
+        "github.com": true,
+        "objects.githubusercontent.com": true,
+        "github-releases.githubusercontent.com": true,
+        "release-assets.githubusercontent.com": true
+      };
+
+      var currentDownloadUrl = EVERGREEN_APK_URL;
+      var currentVersionLabel = "Latest Release";
+      var currentSha256 = "";
+
+      function byId(id) { return document.getElementById(id); }
+
+      function showToast(msg) {
+        var el = byId("toast");
+        el.textContent = msg;
+        el.classList.add("show");
+        clearTimeout(showToast._t);
+        showToast._t = setTimeout(function () {
+          el.classList.remove("show");
+        }, 2600);
+      }
+
+      function isTrustedDownloadUrl(raw) {
+        if (!raw || typeof raw !== "string") return false;
+        try {
+          var parsed = new URL(raw);
+          return parsed.protocol === "https:" && Boolean(ALLOWED_HOSTS[parsed.hostname.toLowerCase()]);
+        } catch (e) {
+          return false;
+        }
+      }
+
+      function formatBytes(bytes) {
+        if (!bytes || bytes <= 0) return "Direct APK";
+        var mb = bytes / (1024 * 1024);
+        if (mb >= 1) return mb.toFixed(1) + " MB";
+        return Math.max(1, Math.round(bytes / 1024)) + " KB";
+      }
+
+      function formatDate(iso) {
+        if (!iso) return "Official Release";
+        try {
+          var d = new Date(iso);
+          return d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+        } catch (e) {
+          return "Official Release";
+        }
+      }
+
+      function extractBuildCode(tag, assetName, notes) {
+        var source = (notes || "") + " " + (assetName || "") + " " + (tag || "");
+        var mNotes = source.match(/\[build:(\d+)\]/i);
+        if (mNotes) return mNotes[1];
+        var mFile = source.match(/[-_](?:b|build)(\d+)(?:\.apk|\b)/i);
+        if (mFile) return mFile[1];
+        return "";
+      }
+
+      function extractSha256(asset, notes) {
+        if (asset && typeof asset.digest === "string") {
+          var cleanDigest = asset.digest.replace(/^sha256:/i, "").trim().toLowerCase();
+          if (/^[0-9a-f]{64}$/.test(cleanDigest)) return cleanDigest;
+        }
+        if (typeof notes === "string") {
+          var m = notes.match(/SHA-256[\s*:`]*([0-9a-f]{64})/i);
+          if (m) return m[1].toLowerCase();
+        }
+        return "";
+      }
+
+      function pickBestApkAsset(release) {
+        var assets = Array.isArray(release && release.assets) ? release.assets : [];
+        var apkAssets = assets.filter(function (a) {
+          return a && typeof a.name === "string" && a.name.toLowerCase().endsWith(".apk") && isTrustedDownloadUrl(a.browser_download_url);
+        });
+        if (!apkAssets.length) return { apk: null, evergreen: null, hasManifest: false };
+
+        var evergreen = apkAssets.find(function (a) { return a.name.toLowerCase() === "cityvoice.apk"; }) || null;
+        var versioned = apkAssets.find(function (a) { return a.name.toLowerCase() !== "cityvoice.apk"; }) || null;
+        var hasManifest = assets.some(function (a) { return a && a.name === "update-manifest.json"; });
+        return { apk: evergreen || versioned, versioned: versioned || evergreen, evergreen: evergreen, hasManifest: hasManifest };
+      }
+
+      // Safe inline text renderer (never uses innerHTML)
+      function appendFormattedInline(parent, text) {
+        var tokenRegex = /(\*\*[^*]+\*\*|`[^`]+`)/g;
+        var lastIdx = 0;
+        var match;
+        while ((match = tokenRegex.exec(text)) !== null) {
+          if (match.index > lastIdx) {
+            parent.appendChild(document.createTextNode(text.slice(lastIdx, match.index)));
+          }
+          var tok = match[0];
+          if (tok.startsWith("**") && tok.endsWith("**")) {
+            var strong = document.createElement("strong");
+            strong.textContent = tok.slice(2, -2);
+            parent.appendChild(strong);
+          } else if (tok.startsWith("`") && tok.endsWith("`")) {
+            var code = document.createElement("code");
+            code.textContent = tok.slice(1, -1);
+            parent.appendChild(code);
+          }
+          lastIdx = match.index + tok.length;
+        }
+        if (lastIdx < text.length) {
+          parent.appendChild(document.createTextNode(text.slice(lastIdx)));
+        }
+      }
+
+      function renderReleaseNotesSafely(container, markdown) {
+        while (container.firstChild) container.removeChild(container.firstChild);
+        var clean = (markdown || "").trim();
+        if (!clean) {
+          var pEmpty = document.createElement("p");
+          pEmpty.textContent = "Includes the latest improvements, performance upgrades, and security hardening for CityVoice.";
+          container.appendChild(pEmpty);
+          return;
+        }
+
+        var lines = clean.split(/\r?\n/);
+        var activeList = null;
+
+        lines.forEach(function (rawLine) {
+          var line = rawLine.trim();
+          if (!line) {
+            activeList = null;
+            return;
+          }
+          if (/^#{1,4}\s+/.test(line)) {
+            activeList = null;
+            var h = document.createElement("h4");
+            appendFormattedInline(h, line.replace(/^#{1,4}\s+/, ""));
+            container.appendChild(h);
+          } else if (/^[-*•]\s+/.test(line)) {
+            if (!activeList) {
+              activeList = document.createElement("ul");
+              container.appendChild(activeList);
+            }
+            var li = document.createElement("li");
+            appendFormattedInline(li, line.replace(/^[-*•]\s+/, ""));
+            activeList.appendChild(li);
+          } else {
+            activeList = null;
+            var p = document.createElement("p");
+            appendFormattedInline(p, line);
+            container.appendChild(p);
+          }
+        });
+      }
+
+      function renderLatestRelease(release) {
+        var tag = (release.tag_name || "").trim();
+        var picked = pickBestApkAsset(release);
+        var targetApk = picked.apk;
+        var versionedApk = picked.versioned;
+
+        var totalDownloads = 0;
+        (release.assets || []).forEach(function (a) {
+          if (a && typeof a.name === "string" && a.name.toLowerCase().endsWith(".apk")) {
+            totalDownloads += Number(a.download_count || 0);
+          }
+        });
+
+        var buildCode = extractBuildCode(tag, versionedApk && versionedApk.name, release.body);
+        currentVersionLabel = tag ? tag + (buildCode ? " (Build " + buildCode + ")" : "") : "Latest Release";
+
+        var dlUrl = targetApk && isTrustedDownloadUrl(targetApk.browser_download_url)
+          ? targetApk.browser_download_url
+          : EVERGREEN_APK_URL;
+        currentDownloadUrl = dlUrl;
+
+        var dlBtn = byId("downloadBtn");
+        dlBtn.href = dlUrl;
+        dlBtn.setAttribute("download", (targetApk && targetApk.name) ? targetApk.name : "CityVoice.apk");
+
+        byId("downloadBtnLabel").textContent = tag ? "Download " + tag + " APK" : "Download Latest APK";
+        byId("downloadBtnSub").textContent = formatBytes(targetApk && targetApk.size) + " • Direct HTTPS • " + ((targetApk && targetApk.name) || "CityVoice.apk");
+
+        byId("versionChip").textContent = currentVersionLabel;
+        byId("sizeChip").textContent = formatBytes(targetApk && targetApk.size);
+        byId("dateChip").textContent = "Updated " + formatDate(release.published_at || release.created_at);
+        byId("releaseTagPill").textContent = tag || "Latest";
+
+        var downloadsChip = byId("downloadsChip");
+        if (totalDownloads > 0) {
+          downloadsChip.textContent = totalDownloads.toLocaleString() + (totalDownloads === 1 ? " download" : " downloads");
+          downloadsChip.hidden = false;
+        } else {
+          downloadsChip.hidden = true;
+        }
+
+        var statusBadge = byId("statusBadge");
+        statusBadge.classList.remove("loading");
+        byId("statusText").textContent = "Latest release ready";
+        byId("buildText").textContent = buildCode ? "Build " + buildCode + " • Android 7.0+" : "Android 7.0+";
+
+        if (picked.hasManifest) {
+          byId("manifestBadge").hidden = false;
+        }
+
+        currentSha256 = extractSha256(versionedApk || targetApk, release.body);
+        if (currentSha256) {
+          byId("shaValue").textContent = currentSha256;
+          byId("shaRow").hidden = false;
+        } else {
+          byId("shaRow").hidden = true;
+        }
+
+        renderReleaseNotesSafely(byId("releaseNotes"), release.body);
+      }
+
+      function renderFallbackState() {
+        currentDownloadUrl = EVERGREEN_APK_URL;
+        byId("downloadBtn").href = EVERGREEN_APK_URL;
+        byId("downloadBtnLabel").textContent = "Download Latest APK";
+        byId("downloadBtnSub").textContent = "Evergreen link • CityVoice.apk";
+        byId("versionChip").textContent = "Latest Official Build";
+        byId("statusBadge").classList.remove("loading");
+        byId("statusText").textContent = "Direct link ready";
+        renderReleaseNotesSafely(
+          byId("releaseNotes"),
+          "Live release metadata is temporarily unavailable, but the **Download Latest APK** button points straight to the newest official CityVoice build on GitHub Releases."
+        );
+      }
+
+      function renderReleaseHistory(releases) {
+        var card = byId("historyCard");
+        var list = byId("releasesList");
+        while (list.firstChild) list.removeChild(list.firstChild);
+
+        var valid = (Array.isArray(releases) ? releases : []).filter(function (r) {
+          return r && !r.draft;
+        });
+        if (valid.length <= 1) {
+          card.hidden = true;
+          return;
+        }
+
+        valid.forEach(function (rel, idx) {
+          var picked = pickBestApkAsset(rel);
+          var row = document.createElement("div");
+          row.className = "release-item";
+
+          var info = document.createElement("div");
+          info.className = "release-item-info";
+
+          var title = document.createElement("div");
+          title.className = "release-item-title";
+          title.appendChild(document.createTextNode(rel.name || rel.tag_name || "Release"));
+          if (idx === 0 && !rel.prerelease) {
+            var badge = document.createElement("span");
+            badge.className = "tag-latest";
+            badge.textContent = "Latest";
+            title.appendChild(badge);
+          } else if (rel.prerelease) {
+            var pre = document.createElement("span");
+            pre.className = "tag-pre";
+            pre.textContent = "Pre-release";
+            title.appendChild(pre);
+          }
+
+          var meta = document.createElement("div");
+          meta.className = "release-item-meta";
+          var parts = [formatDate(rel.published_at || rel.created_at)];
+          if (picked.apk && picked.apk.size) parts.push(formatBytes(picked.apk.size));
+          meta.textContent = parts.join(" • ");
+
+          info.appendChild(title);
+          info.appendChild(meta);
+          row.appendChild(info);
+
+          if (picked.apk && isTrustedDownloadUrl(picked.apk.browser_download_url)) {
+            var link = document.createElement("a");
+            link.className = "btn-secondary";
+            link.style.minHeight = "38px";
+            link.style.padding = "6px 14px";
+            link.href = picked.apk.browser_download_url;
+            link.setAttribute("download", picked.apk.name);
+            link.rel = "noopener";
+            link.textContent = "Download APK";
+            link.addEventListener("click", function () {
+              showToast("Downloading " + (rel.tag_name || "CityVoice") + " APK…");
+            });
+            row.appendChild(link);
+          }
+
+          list.appendChild(row);
+        });
+
+        card.hidden = false;
+      }
+
+      function fetchReleases() {
+        byId("statusBadge").classList.add("loading");
+        byId("statusText").textContent = "Checking latest release…";
+
+        var latestPromise = fetch(LATEST_API_URL, { headers: { Accept: "application/vnd.github+json" } })
+          .then(function (res) { if (!res.ok) throw new Error("HTTP " + res.status); return res.json(); })
+          .then(renderLatestRelease)
+          .catch(renderFallbackState);
+
+        var historyPromise = fetch(ALL_RELEASES_API_URL, { headers: { Accept: "application/vnd.github+json" } })
+          .then(function (res) { if (!res.ok) throw new Error("HTTP " + res.status); return res.json(); })
+          .then(renderReleaseHistory)
+          .catch(function () { byId("historyCard").hidden = true; });
+
+        return Promise.all([latestPromise, historyPromise]);
+      }
+
+      // Theme cycling: Auto -> Dark -> Light -> Auto
+      var THEME_ORDER = ["auto", "dark", "light"];
+      var THEME_META = {
+        auto: { icon: "🌓", label: "Auto" },
+        dark: { icon: "🌙", label: "Dark" },
+        light: { icon: "☀️", label: "Light" }
+      };
+
+      function applyTheme(mode) {
+        var valid = THEME_META[mode] ? mode : "auto";
+        document.documentElement.setAttribute("data-theme", valid);
+        byId("themeIcon").textContent = THEME_META[valid].icon;
+        byId("themeLabel").textContent = THEME_META[valid].label;
+        try { localStorage.setItem("cityvoice_pages_theme", valid); } catch (e) {}
+      }
+
+      var savedTheme = "auto";
+      try { savedTheme = localStorage.getItem("cityvoice_pages_theme") || "auto"; } catch (e) {}
+      applyTheme(savedTheme);
+
+      byId("themeBtn").addEventListener("click", function () {
+        var cur = document.documentElement.getAttribute("data-theme") || "auto";
+        var next = THEME_ORDER[(THEME_ORDER.indexOf(cur) + 1) % THEME_ORDER.length];
+        applyTheme(next);
+      });
+
+      byId("refreshBtn").addEventListener("click", function () {
+        fetchReleases().then(function () { showToast("Release info refreshed!"); });
+      });
+
+      byId("downloadBtn").addEventListener("click", function () {
+        showToast("Download started — tap the finished APK to install!");
+      });
+
+      function copyText(text, okMsg) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(function () {
+            showToast(okMsg);
+          }).catch(function () {
+            fallbackCopy(text, okMsg);
+          });
+        } else {
+          fallbackCopy(text, okMsg);
+        }
+      }
+
+      function fallbackCopy(text, okMsg) {
+        var ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand("copy"); showToast(okMsg); } catch (e) { showToast("Copy unavailable"); }
+        document.body.removeChild(ta);
+      }
+
+      byId("copyLinkBtn").addEventListener("click", function () {
+        copyText(currentDownloadUrl, "Direct APK link copied!");
+      });
+
+      byId("copyShaBtn").addEventListener("click", function () {
+        if (currentSha256) copyText(currentSha256, "SHA-256 checksum copied!");
+      });
+
+      byId("shareBtn").addEventListener("click", function () {
+        var shareUrl = window.location.href.split("?")[0];
+        var shareText = "Download CityVoice (" + currentVersionLabel + ") directly: " + currentDownloadUrl;
+        if (navigator.share) {
+          navigator.share({
+            title: "CityVoice — Download Latest APK",
+            text: shareText,
+            url: shareUrl
+          }).catch(function () {});
+        } else {
+          copyText(shareText, "Share message copied!");
+        }
+      });
+
+      fetchReleases();
+    })();
+  </script>
 </body>
 </html>

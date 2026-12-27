@@ -225,7 +225,7 @@ object CustomFontManager {
 
     fun decodePayloadToBytes(payload: String): ByteArray? {
         val trimmed = payload.trim()
-        if (trimmed.isBlank()) return null
+        if (trimmed.isBlank() || trimmed.length > MAX_ENCODED_PAYLOAD_CHARS * 2) return null
         return try {
             if (trimmed.startsWith(GZ_PREFIX)) {
                 val b64 = trimmed.removePrefix(GZ_PREFIX)
@@ -245,7 +245,8 @@ object CustomFontManager {
                 }
             } else {
                 val clean = if (trimmed.contains("base64,")) trimmed.substringAfter("base64,") else trimmed
-                Base64.decode(clean, Base64.DEFAULT)
+                val decoded = Base64.decode(clean, Base64.DEFAULT)
+                if (decoded.size > MAX_DECOMPRESSED_BYTES) null else decoded
             }
         } catch (e: Exception) {
             Log.w(TAG, "Failed to decode custom font payload: ${e.message}")
@@ -264,11 +265,13 @@ object CustomFontManager {
         val nextFamilies = HashMap<String, FontFamily>()
         val nextFiles = HashMap<String, File>()
 
+        val dirCanonical = dir.canonicalPath
         for (item in fonts) {
-            val safeId = item.id.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { continue }
+            val safeId = item.id.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(100).ifBlank { continue }
             val safeExt = if (item.format.equals("otf", ignoreCase = true)) "otf" else "ttf"
             val targetName = "$safeId.$safeExt"
             val targetFile = File(dir, targetName)
+            if (!targetFile.canonicalPath.startsWith(dirCanonical + File.separator)) continue
 
             val rawBytes = decodePayloadToBytes(item.fontDataBase64) ?: continue
             if (detectFontFormat(rawBytes) == null) continue

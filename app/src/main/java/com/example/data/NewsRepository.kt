@@ -406,7 +406,7 @@ class NewsRepository(
         if (trimmed.isBlank()) return ""
         val resolved = when {
             trimmed.startsWith("file://") || trimmed.startsWith("/") -> {
-                com.example.util.ImageStorageHelper.fileToDataUri(trimmed)
+                com.example.util.ImageStorageHelper.fileToDataUri(trimmed, appContext)
                     ?: throw IllegalArgumentException("Could not encode local image for cloud sync. Please re-select the photo.")
             }
             trimmed.startsWith("content://") -> {
@@ -420,7 +420,7 @@ class NewsRepository(
         if (resolved.length > 750_000) {
             throw IllegalArgumentException("Cover image is too large to sync (max 750 KB). Please pick a smaller image.")
         }
-        if (resolved.isNotBlank() && !resolved.startsWith("data:image/")) {
+        if (resolved.isNotBlank() && !com.example.util.ImageStorageHelper.isSafeRasterDataUri(resolved)) {
             require(com.example.util.SecurityHelper.isSafeRemoteHttpsUrl(resolved)) {
                 "Cover image URL must be a valid https:// web image address."
             }
@@ -2975,7 +2975,7 @@ class NewsRepository(
         }
         val localUrl = com.example.util.ImageStorageHelper.saveImageLocally(context, uri)
         val fallbackDataUri = if (localUrl.isNotBlank()) {
-            com.example.util.ImageStorageHelper.fileToDataUri(localUrl)
+            com.example.util.ImageStorageHelper.fileToDataUri(localUrl, context)
         } else {
             null
         }

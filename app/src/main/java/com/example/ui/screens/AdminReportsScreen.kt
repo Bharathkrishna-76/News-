@@ -80,7 +80,7 @@ fun AdminReportsScreen(
         return
     }
 
-    val invitationAppLink = appConfig.resolvedUpdateApkUrl()
+    val invitationAppLink = viewModel.resolveGitHubPagesUrl().ifBlank { appConfig.resolvedUpdateApkUrl() }
 
     // Admin vs Reporter role check - ONLY verified echo.cloud76@gmail.com is Admin
     val isAdmin = activeAuthUser.isEmailVerified &&
@@ -115,7 +115,7 @@ fun AdminReportsScreen(
     fun launchMailIntent(profile: UserProfile) {
         val directInviteLink = getDynamicInviteLink(profile)
         val downloadStep = if (invitationAppLink.isNotBlank()) {
-            "🔗 Step 1: Download & Install App\n$invitationAppLink\n\n🔑 Step 2: Instant Activation Link (Tap after installing app):\n$directInviteLink"
+            "🔗 Step 1: Open Download Page & Tap Download\n$invitationAppLink\n\n🔑 Step 2: Instant Activation Link (Tap after installing app):\n$directInviteLink"
         } else {
             "🔑 Instant Activation Link (Tap after installing CityVoice):\n$directInviteLink"
         }
@@ -152,7 +152,7 @@ fun AdminReportsScreen(
 
     fun shareLinkViaApps(profile: UserProfile) {
         val directInviteLink = getDynamicInviteLink(profile)
-        val downloadLine = if (invitationAppLink.isNotBlank()) "\n📥 1. Download App:\n$invitationAppLink\n" else ""
+        val downloadLine = if (invitationAppLink.isNotBlank()) "\n📥 1. Open Download Page & Tap Download:\n$invitationAppLink\n" else ""
         val shareText = """
             📰 CityVoice Newsroom Invitation: ${profile.role}
             Hello ${profile.displayName}, you have been assigned ${profile.role} access (${profile.licenseDays} Days)!
@@ -769,7 +769,7 @@ fun AdminReportsScreen(
         val dynamicInviteLink = getDynamicInviteLink(profile)
         InviteSuccessDialog(
             profile = profile,
-            appLink = dynamicInviteLink,
+            appLink = invitationAppLink.ifBlank { dynamicInviteLink },
             onDismiss = { activeInviteProfile = null },
             onCopyLink = { link ->
                 clipboardManager.setText(AnnotatedString(link))
@@ -1390,7 +1390,7 @@ fun InviteSuccessDialog(
                     }
                 }
 
-                Text("Direct App Invitation Link:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                Text("App Download Webpage Link:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
 
                 Surface(
                     shape = RoundedCornerShape(10.dp),
@@ -1401,7 +1401,7 @@ fun InviteSuccessDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -1413,8 +1413,8 @@ fun InviteSuccessDialog(
                             modifier = Modifier.weight(1f)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        IconButton(onClick = { onCopyLink(appLink) }, modifier = Modifier.size(28.dp)) {
-                            Icon(Icons.Default.ContentCopy, contentDescription = "Copy Link", tint = PrimaryIndigo, modifier = Modifier.size(16.dp))
+                        IconButton(onClick = { onCopyLink(appLink) }, modifier = Modifier.size(48.dp)) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = "Copy Link", tint = PrimaryIndigo, modifier = Modifier.size(18.dp))
                         }
                     }
                 }

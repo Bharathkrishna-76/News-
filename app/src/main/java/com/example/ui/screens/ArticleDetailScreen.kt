@@ -544,7 +544,15 @@ fun ArticleDetailScreen(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable {
-                                    val shareText = "${liveArticle.title}\n\n${liveArticle.summary.ifBlank { liveArticle.content.take(150) }}...\n\nRead full story on $brandAppName"
+                                    val downloadPageUrl = viewModel?.resolveGitHubPagesUrl()?.ifBlank {
+                                        viewModel.resolveDirectInviteDownloadUrl()
+                                    }.orEmpty().ifBlank {
+                                        com.example.util.GitHubReleaseService.buildGitHubPagesUrl(
+                                            com.example.util.GitHubReleaseService.parseOwnerAndRepo(com.example.BuildConfig.GITHUB_RELEASE_REPO)
+                                        )
+                                    }
+                                    val linkFooter = if (downloadPageUrl.isNotBlank()) "\n\nDownload $brandAppName app:\n$downloadPageUrl" else ""
+                                    val shareText = "${liveArticle.title}\n\n${liveArticle.summary.ifBlank { liveArticle.content.take(150) }}...\n\nRead full story on $brandAppName$linkFooter"
                                     val sendIntent = Intent().apply {
                                         action = Intent.ACTION_SEND
                                         putExtra(Intent.EXTRA_TEXT, shareText)

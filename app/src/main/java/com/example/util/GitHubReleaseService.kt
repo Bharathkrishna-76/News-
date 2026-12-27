@@ -701,6 +701,19 @@ object GitHubReleaseService {
     }
 
     /**
+     * Builds the canonical HTTPS GitHub Pages download webpage URL
+     * (`https://{owner-lowercase}.github.io/{repo}/`) where visitors can tap Download to get the APK.
+     */
+    fun buildGitHubPagesUrl(repoTarget: Pair<String, String>?): String {
+        val (rawOwner, rawRepo) = repoTarget ?: return ""
+        val owner = rawOwner.trim()
+        val repo = rawRepo.trim().removeSuffix(".git")
+        if (!isValidGitHubIdentifier(owner) || !isValidGitHubIdentifier(repo)) return ""
+        val url = "https://${owner.lowercase()}.github.io/$repo/"
+        return if (SecurityHelper.isSafeRemoteHttpsUrl(url)) url else ""
+    }
+
+    /**
      * Resolves the best direct 1-tap APK download link for inviting new users.
      * Prefers the evergreen `/releases/latest/download/CityVoice.apk` asset when present,
      * falls back to the latest release's verified direct `.apk` download URL, then configured

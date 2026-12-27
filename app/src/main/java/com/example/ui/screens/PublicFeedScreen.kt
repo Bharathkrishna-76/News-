@@ -424,7 +424,7 @@ fun PublicFeedScreen(
     val githubLatestRelease by viewModel.githubLatestRelease.collectAsState()
     val githubCheckState by viewModel.githubCheckState.collectAsState()
     val inviteDownloadUrl = remember(githubLatestRelease, effectiveUpdateConfig, appConfig) {
-        viewModel.resolveDirectInviteDownloadUrl()
+        viewModel.resolveGitHubPagesUrl().ifBlank { viewModel.resolveDirectInviteDownloadUrl() }
     }
     LaunchedEffect(activeNavTab) {
         if (activeNavTab == FeedNavigationTab.PROFILE &&
@@ -542,7 +542,9 @@ fun PublicFeedScreen(
     }
 
     fun shareArticle(article: NewsArticle) {
-        val shareText = "${article.title}\n\n${article.summary.ifBlank { article.content.take(150) }}...\n\nRead more on ${appConfig.appName}"
+        val downloadPageUrl = viewModel.resolveGitHubPagesUrl().ifBlank { inviteDownloadUrl }
+        val linkFooter = if (downloadPageUrl.isNotBlank()) "\n\nDownload ${appConfig.appName} app:\n$downloadPageUrl" else ""
+        val shareText = "${article.title}\n\n${article.summary.ifBlank { article.content.take(150) }}...\n\nRead more on ${appConfig.appName}$linkFooter"
         val sendIntent = Intent().apply {
             action = Intent.ACTION_SEND
             putExtra(Intent.EXTRA_TEXT, shareText)
@@ -1435,16 +1437,36 @@ fun PublicFeedScreen(
 
     // Settings Dialog
     if (showSettingsDialog) {
+        val activeUpdateRole = viewModel.currentUpdateRoleKey(currentUserProfile)
+        val visibleGitHubRelease = githubLatestRelease?.takeIf { rel ->
+            com.example.util.GitHubReleaseService.isReleaseVisibleToRole(
+                audienceChannel = rel.audienceChannel,
+                isPrerelease = rel.isPrerelease,
+                roleKey = activeUpdateRole
+            )
+        }
+        val channelLabel = when (activeUpdateRole) {
+            com.example.util.GitHubReleaseService.ROLE_KEY_SUPER_ADMIN -> "Super Admin (All Builds)"
+            com.example.util.GitHubReleaseService.ROLE_KEY_REPORTER -> "Reporter Beta & Live"
+            else -> "Live Release (Readers)"
+        }
         SettingsDialog(
             appConfig = effectiveUpdateConfig,
             currentThemeMode = themeMode,
             onThemeChange = { viewModel.setThemeMode(it) },
+            githubLatestRelease = visibleGitHubRelease,
+            updateChannelLabel = channelLabel,
             onCheckForUpdatesNow = { onResult ->
                 if (viewModel.hasConfiguredGitHubReleaseSource()) {
                     viewModel.checkForGitHubUpdates(force = true) { res ->
                         res.fold(
                             onSuccess = { rel ->
-                                val isNewer = com.example.util.GitHubReleaseService.isReleaseNewerThan(
+                                val isVisible = com.example.util.GitHubReleaseService.isReleaseVisibleToRole(
+                                    audienceChannel = rel.audienceChannel,
+                                    isPrerelease = rel.isPrerelease,
+                                    roleKey = viewModel.currentUpdateRoleKey()
+                                )
+                                val isNewer = isVisible && com.example.util.GitHubReleaseService.isReleaseNewerThan(
                                     rel.versionName,
                                     rel.versionCode,
                                     currentAppVersion,

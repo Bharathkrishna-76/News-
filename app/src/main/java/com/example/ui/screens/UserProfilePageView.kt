@@ -882,7 +882,7 @@ private fun InviteFriendsProfileCard(
                                 } else {
                                     append("Join me on $resolvedAppName — Live Local News & Public Voice!\n\n")
                                 }
-                                append("Tap this link to automatically download & install the latest $resolvedAppName app:\n")
+                                append("Open this download page and tap Download to get the latest $resolvedAppName app:\n")
                                 append(cleanUrl)
                             }
                             val shareIntent = Intent(Intent.ACTION_SEND).apply {

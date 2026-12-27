@@ -34,6 +34,8 @@ fun SettingsDialog(
     appConfig: AppConfig,
     currentThemeMode: String,
     onThemeChange: (String) -> Unit,
+    githubLatestRelease: com.example.util.GitHubReleaseInfo? = null,
+    updateChannelLabel: String = "",
     onCheckForUpdatesNow: (((String) -> Unit) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
@@ -158,7 +160,9 @@ fun SettingsDialog(
                 DisposableEffect(lifecycleOwner) {
                     val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
                         if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
-                            com.example.util.DownloadHelper.resumePendingInstallIfReady(context)
+                            if (com.example.util.DownloadHelper.downloadState.value is com.example.util.UpdateDownloadState.NeedsInstallPermission) {
+                                com.example.util.DownloadHelper.resumePendingInstallIfReady(context)
+                            }
                         }
                     }
                     lifecycleOwner.lifecycle.addObserver(observer)
@@ -190,22 +194,42 @@ fun SettingsDialog(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                                 Text(
                                     text = "Installed: v${com.example.BuildConfig.VERSION_NAME} (Build ${com.example.BuildConfig.VERSION_CODE})",
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.Bold
                                 )
                                 val cloudBuildSuffix = if (appConfig.latestVersionCode > 0) " (Build ${appConfig.latestVersionCode})" else ""
-                                Text(
-                                    text = if (isUpdateReady) {
-                                        "Available on Cloud: v${appConfig.latestVersion}$cloudBuildSuffix"
-                                    } else {
+                                val ghBuildSuffix = if (githubLatestRelease != null && githubLatestRelease.versionCode > 0) {
+                                    " (Build ${githubLatestRelease.versionCode})"
+                                } else {
+                                    ""
+                                }
+                                val cloudOlderThanInstalled = appConfig.latestVersionCode > 0 &&
+                                    appConfig.latestVersionCode < com.example.BuildConfig.VERSION_CODE
+                                val statusSubtitle = when {
+                                    isUpdateReady ->
+                                        "Available: v${appConfig.latestVersion}$cloudBuildSuffix"
+                                    githubLatestRelease != null ->
+                                        "Latest Release: v${githubLatestRelease.versionName}$ghBuildSuffix"
+                                    cloudOlderThanInstalled ->
+                                        "Latest Release: v${com.example.BuildConfig.VERSION_NAME} (Build ${com.example.BuildConfig.VERSION_CODE})"
+                                    else ->
                                         "Cloud Release: v${appConfig.latestVersion.ifBlank { com.example.BuildConfig.VERSION_NAME }}$cloudBuildSuffix"
-                                    },
+                                }
+                                Text(
+                                    text = statusSubtitle,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                                if (updateChannelLabel.isNotBlank()) {
+                                    Text(
+                                        text = "Channel: $updateChannelLabel",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
+                                    )
+                                }
                             }
 
                             if (isUpdateReady) {

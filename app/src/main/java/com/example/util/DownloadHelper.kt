@@ -1,7 +1,11 @@
 package com.example.util
 
+import android.app.Activity
+import android.app.PendingIntent
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -247,7 +251,9 @@ object DownloadHelper {
         client: OkHttpClient = okHttpClient,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> }
     ): File = withContext(Dispatchers.IO) {
-        val baseDir = context.externalCacheDir ?: context.cacheDir
+        // Use internal app cacheDir rather than externalCacheDir: OEM installers (MIUI/HyperOS,
+        // ColorOS, OxygenOS, Vivo) frequently drop externalCacheDir reads mid-stage and close silently.
+        val baseDir = context.cacheDir
         val updatesDir = File(baseDir, UPDATES_SUBDIR).apply { mkdirs() }
         val canonicalBase = updatesDir.canonicalPath
         val targetFile = File(updatesDir, safeFileName)
@@ -308,6 +314,7 @@ object DownloadHelper {
                             }
                         }
                         output.flush()
+                        runCatching { output.fd.sync() }
                     }
                 }
 
@@ -410,21 +417,135 @@ object DownloadHelper {
     }
 
     fun launchApkInstaller(context: Context, apkFile: File): Boolean {
+        if (!apkFile.exists() || apkFile.length() <= 0L) {
+            onInstallFailure(PackageInstaller.STATUS_FAILURE_INVALID, "Downloaded APK file is missing or empty.")
+            return false
+        }
+        // Primary: PackageInstaller.Session streams the APK directly into Android OS PackageManager,
+        // avoiding OEM FileProvider staging failures and returning real status/error codes.
+        if (launchPackageInstallerSession(context, apkFile)) {
+            return true
+        }
+        // Fallback: hardened ACTION_VIEW via internal cacheDir FileProvider + ClipData + explicit grants.
+        return launchLegacyFileProviderInstaller(context, apkFile)
+    }
+
+    private fun launchPackageInstallerSession(context: Context, apkFile: File): Boolean {
+        val appContext = context.applicationContext ?: context
+        val installer = try {
+            appContext.packageManager.packageInstaller
+        } catch (_: Throwable) {
+            return false
+        }
+
+        var sessionId = -1
+        var session: PackageInstaller.Session? = null
+        return try {
+            val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+                setAppPackageName(appContext.packageName)
+                setSize(apkFile.length())
+            }
+            sessionId = installer.createSession(params)
+            session = installer.openSession(sessionId)
+
+            apkFile.inputStream().use { input ->
+                session.openWrite("cityvoice_update.apk", 0, apkFile.length()).use { out ->
+                    input.copyTo(out, bufferSize = 64 * 1024)
+                    session.fsync(out)
+                }
+            }
+
+            val callbackIntent = Intent(appContext, ApkInstallResultReceiver::class.java).apply {
+                action = ApkInstallResultReceiver.ACTION_INSTALL_RESULT
+                putExtra(ApkInstallResultReceiver.EXTRA_APK_FILE_PATH, apkFile.absolutePath)
+            }
+            val flags = PendingIntent.FLAG_UPDATE_CURRENT or if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                PendingIntent.FLAG_MUTABLE
+            } else {
+                0
+            }
+            val pendingIntent = PendingIntent.getBroadcast(appContext, sessionId, callbackIntent, flags)
+            session.commit(pendingIntent.intentSender)
+            session.close()
+            session = null
+            true
+        } catch (_: Throwable) {
+            runCatching { session?.close() }
+            if (sessionId >= 0) {
+                runCatching { installer.abandonSession(sessionId) }
+            }
+            false
+        }
+    }
+
+    internal fun launchLegacyFileProviderInstaller(context: Context, apkFile: File): Boolean {
         return try {
             if (!apkFile.exists()) return false
             val authority = "${context.packageName}.fileprovider"
             val uri = FileProvider.getUriForFile(context, authority, apkFile)
             val intent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(uri, "application/vnd.android.package-archive")
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                clipData = ClipData.newRawUri("CityVoice Update", uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                if (context !is Activity) {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }
+            // Explicitly grant URI read access to resolved OEM installer packages so trampoline
+            // activities do not drop the temporary permission while staging the APK.
+            val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.packageManager.queryIntentActivities(
+                    intent,
+                    PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong())
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                context.packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+            }
+            for (info in resolved) {
+                val pkg = info.activityInfo?.packageName.orEmpty()
+                if (pkg.isNotBlank()) {
+                    runCatching {
+                        context.grantUriPermission(pkg, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                }
             }
             context.startActivity(intent)
             true
         } catch (e: Exception) {
-            showToast(context, "Unable to launch package installer: ${e.message}", Toast.LENGTH_LONG)
+            val msg = "Unable to launch package installer: ${e.message ?: "Unknown error"}"
+            _downloadState.value = UpdateDownloadState.Error(msg)
+            showToast(context, msg, Toast.LENGTH_LONG)
             false
         }
+    }
+
+    internal fun onInstallSuccess() {
+        pendingInstallApkPath?.let { path ->
+            runCatching { File(path).delete() }
+        }
+        pendingInstallApkPath = null
+        _downloadState.value = UpdateDownloadState.Idle
+    }
+
+    internal fun onInstallFailure(status: Int, statusMessage: String) {
+        val message = when (status) {
+            PackageInstaller.STATUS_FAILURE_ABORTED ->
+                "Installation was cancelled. Tap Update to try again."
+            PackageInstaller.STATUS_FAILURE_CONFLICT ->
+                "Install conflict: an older or differently signed CityVoice app is installed. Uninstall the old app first, then install again."
+            PackageInstaller.STATUS_FAILURE_INCOMPATIBLE ->
+                "This APK is not compatible with your phone's Android version or processor."
+            PackageInstaller.STATUS_FAILURE_STORAGE ->
+                "Not enough free storage to install CityVoice. Free up space and try again."
+            PackageInstaller.STATUS_FAILURE_INVALID ->
+                "The downloaded APK file appears invalid or incomplete. Please retry the download."
+            PackageInstaller.STATUS_FAILURE_BLOCKED ->
+                "Installation was blocked by device security or Play Protect. Allow installs from this source and retry."
+            else -> statusMessage.takeIf { it.isNotBlank() }
+                ?: "Installation failed (code $status). Please retry."
+        }
+        _downloadState.value = UpdateDownloadState.Error(message)
     }
 
     /**

@@ -281,6 +281,35 @@ jobs:
           fi
           cp "$APK_SRC" "${{ steps.version.outputs.apk_name }}"
 
+          # Re-sign with v1+v2+v3 schemes using the EXACT same keystore so older Android 7.x and
+          # strict OEM package scanners never reject the APK during staging.
+          APKSIGNER="${ANDROID_HOME}/build-tools/36.0.0/apksigner"
+          if [ -x "$APKSIGNER" ]; then
+            set +x
+            if [ "${{ steps.keystore.outputs.build_type }}" = "release" ] && [ -f "$KEYSTORE_PATH" ] && [ -n "$STORE_PASSWORD" ]; then
+              "$APKSIGNER" sign \
+                --v1-signing-enabled true \
+                --v2-signing-enabled true \
+                --v3-signing-enabled true \
+                --ks "$KEYSTORE_PATH" \
+                --ks-key-alias upload \
+                --ks-pass env:STORE_PASSWORD \
+                --key-pass env:KEY_PASSWORD \
+                "${{ steps.version.outputs.apk_name }}"
+            elif [ -f debug.keystore ]; then
+              DEBUG_KS_PASS="android" "$APKSIGNER" sign \
+                --v1-signing-enabled true \
+                --v2-signing-enabled true \
+                --v3-signing-enabled true \
+                --ks debug.keystore \
+                --ks-key-alias androiddebugkey \
+                --ks-pass env:DEBUG_KS_PASS \
+                --key-pass env:DEBUG_KS_PASS \
+                "${{ steps.version.outputs.apk_name }}"
+            fi
+            "$APKSIGNER" verify --verbose "${{ steps.version.outputs.apk_name }}" | head -n 10
+          fi
+
       - name: Publish Super Admin Update (Pre-Release)
         id: publish
         shell: bash

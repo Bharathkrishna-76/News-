@@ -908,12 +908,17 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
 
     fun hasConfiguredGitHubReleaseSource(): Boolean = resolveGitHubReleaseTarget() != null
 
+    fun resolveGitHubPagesUrl(): String =
+        com.example.util.GitHubReleaseService.buildGitHubPagesUrl(resolveGitHubReleaseTarget())
+
     fun resolveDirectInviteDownloadUrl(): String =
-        com.example.util.GitHubReleaseService.buildDirectInviteApkUrl(
-            latestRelease = _githubLatestRelease.value,
-            effectiveConfig = _effectiveUpdateConfig.value,
-            repoTarget = resolveGitHubReleaseTarget()
-        )
+        resolveGitHubPagesUrl().ifBlank {
+            com.example.util.GitHubReleaseService.buildDirectInviteApkUrl(
+                latestRelease = _githubLatestRelease.value,
+                effectiveConfig = _effectiveUpdateConfig.value,
+                repoTarget = resolveGitHubReleaseTarget()
+            )
+        }
 
     fun currentUpdateRoleKey(profile: UserProfile? = _currentUserProfile.value): String {
         val currentEmail = profile?.email?.ifBlank { Firebase.auth.currentUser?.email.orEmpty() }

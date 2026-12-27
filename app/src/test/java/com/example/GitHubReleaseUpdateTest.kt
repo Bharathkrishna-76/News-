@@ -565,5 +565,20 @@ class GitHubReleaseUpdateTest {
             server.stop(0)
         }
     }
+
+    @Test
+    fun buildGitHubPagesUrl_formatsValidPagesUrlAndRejectsInvalidIdentifiers() {
+        assertEquals(
+            "https://bharathkrishna-76.github.io/News-/",
+            GitHubReleaseService.buildGitHubPagesUrl("Bharathkrishna-76" to "News-")
+        )
+        assertEquals(
+            "https://octocat.github.io/CityVoice/",
+            GitHubReleaseService.buildGitHubPagesUrl("OctoCat" to "CityVoice.git")
+        )
+        assertEquals("", GitHubReleaseService.buildGitHubPagesUrl(null))
+        assertEquals("", GitHubReleaseService.buildGitHubPagesUrl("../bad" to "repo"))
+        assertEquals("", GitHubReleaseService.buildGitHubPagesUrl("owner" to "repo?x=1"))
+    }
 }
 

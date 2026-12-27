@@ -2,9 +2,11 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -56,6 +58,7 @@ fun formatWatchDuration(totalSeconds: Long): String {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun WatchTimeAnalyticsTab(
     watchLogs: List<WatchTimeEntry>,
@@ -144,9 +147,15 @@ fun WatchTimeAnalyticsTab(
         if (scopedLogs.isNotEmpty()) totalWatchSeconds / scopedLogs.size else 0L
     }
 
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter
+    ) {
     Column(
         modifier = Modifier
-            .fillMaxSize()
+            .fillMaxWidth()
+            .widthIn(max = 840.dp)
+            .fillMaxHeight()
             .padding(16.dp)
     ) {
         Row(
@@ -185,8 +194,9 @@ fun WatchTimeAnalyticsTab(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 12.dp, horizontal = 8.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly
+                    .horizontalScroll(rememberScrollState())
+                    .padding(vertical = 12.dp, horizontal = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally)
             ) {
                 WatchStatBox("Total Watch", formatWatchDuration(totalWatchSeconds), PrimaryIndigo)
                 WatchStatBox("Readers", "${userAggregates.size}", SecondaryTeal)
@@ -214,7 +224,9 @@ fun WatchTimeAnalyticsTab(
         Spacer(modifier = Modifier.height(10.dp))
 
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -384,7 +396,10 @@ fun WatchTimeAnalyticsTab(
                                             text = "${article.category} • By ${article.authorName}",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = PrimaryIndigo,
-                                            fontWeight = FontWeight.Bold
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f).padding(end = 8.dp)
                                         )
                                         Surface(
                                             shape = RoundedCornerShape(10.dp),
@@ -412,32 +427,36 @@ fun WatchTimeAnalyticsTab(
 
                                     Spacer(modifier = Modifier.height(8.dp))
 
-                                    Row(
+                                    FlowRow(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                        verticalAlignment = Alignment.CenterVertically
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
                                         Text(
                                             text = "👁️ ${article.viewsCount} views",
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1
                                         )
                                         Text(
                                             text = "❤️ ${article.likesCount} likes",
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1
                                         )
                                         Text(
                                             text = "💬 $realCommentsCount comments",
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1
                                         )
                                         if (uniqueReaders > 0) {
                                             Text(
                                                 text = "👤 $uniqueReaders readers",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = PrimaryIndigo,
-                                                fontWeight = FontWeight.SemiBold
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1
                                             )
                                         }
                                     }
@@ -520,6 +539,7 @@ fun WatchTimeAnalyticsTab(
                 }
             }
         }
+    }
     }
 }
 

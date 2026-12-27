@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
@@ -51,9 +52,10 @@ fun AdminAuthScreen(
     var termsChecked by remember(hasAcceptedTerms) { mutableStateOf(hasAcceptedTerms) }
 
     Scaffold(
+        contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal),
         topBar = {
             TopAppBar(
-                title = { Text("Editorial & Admin Login") },
+                title = { Text("Editorial & Admin Login", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
                     IconButton(onClick = onBack, modifier = Modifier.testTag("admin_back_button")) {
                         Icon(Icons.Default.ArrowBack, contentDescription = "Back")
@@ -74,12 +76,16 @@ fun AdminAuthScreen(
                         )
                     )
                 )
-                .padding(padding),
+                .padding(padding)
+                .navigationBarsPadding()
+                .imePadding()
+                .verticalScroll(rememberScrollState()),
             contentAlignment = Alignment.Center
         ) {
             Card(
                 modifier = Modifier
-                    .fillMaxWidth(0.9f)
+                    .fillMaxWidth()
+                    .widthIn(max = 480.dp)
                     .padding(16.dp),
                 shape = RoundedCornerShape(24.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -279,7 +285,7 @@ fun AdminAuthScreen(
                         },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(50.dp)
+                            .heightIn(min = 50.dp)
                             .testTag("google_signin_button"),
                         enabled = !isLoading && termsChecked,
                         shape = RoundedCornerShape(14.dp)
@@ -287,7 +293,7 @@ fun AdminAuthScreen(
                         if (isLoading) {
                             CircularProgressIndicator(modifier = Modifier.size(24.dp), color = Color.White, strokeWidth = 2.dp)
                         } else {
-                            Text("Sign in with Google", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            Text("Sign in with Google", fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }

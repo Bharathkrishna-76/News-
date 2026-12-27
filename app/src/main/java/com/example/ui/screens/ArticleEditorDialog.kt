@@ -23,6 +23,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -90,7 +92,11 @@ fun ArticleEditorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        modifier = Modifier.fillMaxWidth(0.96f),
+        modifier = Modifier
+            .safeDrawingPadding()
+            .imePadding()
+            .fillMaxWidth(0.95f)
+            .widthIn(max = 640.dp),
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
         title = {
             Row(
@@ -101,7 +107,10 @@ fun ArticleEditorDialog(
                 Text(
                     text = if (article == null) "Publish News Report" else "Edit Report",
                     style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(end = 8.dp)
                 )
                 IconButton(onClick = onDismiss) {
                     Icon(Icons.Default.Close, contentDescription = "Close")
@@ -109,13 +118,15 @@ fun ArticleEditorDialog(
             }
         },
         text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 520.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val maxScrollHeight = if (maxWidth < 400.dp) 420.dp else 560.dp
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = maxScrollHeight)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
                 // News Type Selector (Feed, Breaking, Scrolling Ticker)
                 Text("Select Report Type", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                 Row(
@@ -151,7 +162,10 @@ fun ArticleEditorDialog(
                                     text = typeLabel,
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (isSelected) PrimaryIndigo else MaterialTheme.colorScheme.onSurface
+                                    color = if (isSelected) PrimaryIndigo else MaterialTheme.colorScheme.onSurface,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -161,7 +175,9 @@ fun ArticleEditorDialog(
                 // Main Language Selection (Kannada, English, Telugu, Hindi)
                 Text("Primary Language (ಕನ್ನಡ / English / తెలుగు / हिंदी)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     listOf("Kannada", "English", "Telugu", "Hindi").forEach { lang ->
@@ -273,7 +289,7 @@ fun ArticleEditorDialog(
                     supportingText = if (contentError) {
                         { Text("Article content cannot be empty.", color = MaterialTheme.colorScheme.error) }
                     } else null,
-                    modifier = Modifier.fillMaxWidth().height(130.dp).testTag("dialog_content_input"),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp).testTag("dialog_content_input"),
                     shape = RoundedCornerShape(12.dp)
                 )
 
@@ -313,7 +329,8 @@ fun ArticleEditorDialog(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(130.dp)
+                                    .aspectRatio(16f / 9f)
+                                    .heightIn(min = 120.dp, max = 220.dp)
                                     .clip(RoundedCornerShape(10.dp))
                             ) {
                                 CityVoiceImage(
@@ -393,7 +410,8 @@ fun ArticleEditorDialog(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(170.dp)
+                                    .aspectRatio(16f / 9f)
+                                    .heightIn(min = 140.dp, max = 240.dp)
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(Color.Black.copy(alpha = 0.05f))
                             ) {
@@ -478,15 +496,12 @@ fun ArticleEditorDialog(
                     }
                 }
 
-                // Category & Location
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+                // Category & Location (stack vertically on narrow widths)
+                val categoryDropdown: @Composable (Modifier) -> Unit = { dropdownModifier ->
                     ExposedDropdownMenuBox(
                         expanded = showCategoryMenu,
                         onExpandedChange = { showCategoryMenu = !showCategoryMenu },
-                        modifier = Modifier.weight(1f)
+                        modifier = dropdownModifier
                     ) {
                         OutlinedTextField(
                             value = category,
@@ -495,7 +510,8 @@ fun ArticleEditorDialog(
                             label = { Text("Category") },
                             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = showCategoryMenu) },
                             modifier = Modifier.fillMaxWidth().menuAnchor(),
-                            shape = RoundedCornerShape(12.dp)
+                            shape = RoundedCornerShape(12.dp),
+                            singleLine = true
                         )
                         ExposedDropdownMenu(
                             expanded = showCategoryMenu,
@@ -512,11 +528,12 @@ fun ArticleEditorDialog(
                             }
                         }
                     }
-
+                }
+                val locationDropdown: @Composable (Modifier) -> Unit = { dropdownModifier ->
                     ExposedDropdownMenuBox(
                         expanded = showLocationMenu,
                         onExpandedChange = { showLocationMenu = !showLocationMenu },
-                        modifier = Modifier.weight(1f)
+                        modifier = dropdownModifier
                     ) {
                         OutlinedTextField(
                             value = location,
@@ -552,6 +569,23 @@ fun ArticleEditorDialog(
                     }
                 }
 
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                    if (maxWidth < 360.dp) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            categoryDropdown(Modifier.fillMaxWidth())
+                            locationDropdown(Modifier.fillMaxWidth())
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            categoryDropdown(Modifier.weight(1f))
+                            locationDropdown(Modifier.weight(1f))
+                        }
+                    }
+                }
+
                 // Breaking Toggle
                 Row(
                     modifier = Modifier
@@ -562,7 +596,7 @@ fun ArticleEditorDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                         Text("Mark as Breaking Alert", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
                         Text("Displays live pulsing alert banner", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
@@ -596,7 +630,7 @@ fun ArticleEditorDialog(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                             Text("Enable Public Comments", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
                             Text("Allow readers to discuss this report", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
@@ -610,7 +644,7 @@ fun ArticleEditorDialog(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                             Text("Display Like Counts", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
                             Text("Show public reaction counts", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
@@ -624,12 +658,13 @@ fun ArticleEditorDialog(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                             Text("Display View Counts", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
                             Text("Show readership view statistics", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Switch(checked = showViews, onCheckedChange = { showViews = it })
                     }
+                }
                 }
             }
         },

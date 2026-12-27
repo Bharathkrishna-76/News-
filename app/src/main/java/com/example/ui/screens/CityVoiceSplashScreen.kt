@@ -23,9 +23,11 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -39,8 +41,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -268,11 +272,22 @@ fun CityVoiceSplashScreen(
             modifier = Modifier.fillMaxSize()
         )
 
-        Column(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(horizontal = 24.dp, vertical = 20.dp),
+        ) {
+            val isCompactHeight = maxHeight < 520.dp
+            val sonarSize = if (isCompactHeight) 144.dp else 216.dp
+            val emblemSize = if (isCompactHeight) 88.dp else 124.dp
+            val liveBottomPadding = if (isCompactHeight) 14.dp else 34.dp
+            val sectionGap = if (isCompactHeight) 10.dp else 20.dp
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = if (isCompactHeight) 12.dp else 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
@@ -281,7 +296,7 @@ fun CityVoiceSplashScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center,
                 modifier = Modifier
-                    .padding(top = 8.dp)
+                    .padding(top = 4.dp)
                     .alpha(if (showWordmark) 0.9f else 0f)
             ) {
                 Box(
@@ -297,7 +312,9 @@ fun CityVoiceSplashScreen(
                         letterSpacing = 2.sp,
                         fontWeight = FontWeight.SemiBold
                     ),
-                    color = OnSurfaceVariantDark
+                    color = OnSurfaceVariantDark,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 
@@ -308,7 +325,7 @@ fun CityVoiceSplashScreen(
             ) {
                 Box(
                     contentAlignment = Alignment.Center,
-                    modifier = Modifier.size(216.dp)
+                    modifier = Modifier.size(sonarSize)
                 ) {
                     // Expanding concentric broadcast sonar rings
                     Canvas(modifier = Modifier.fillMaxSize()) {
@@ -338,7 +355,7 @@ fun CityVoiceSplashScreen(
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .size(124.dp)
+                            .size(emblemSize)
                             .scale(emblemScale.value)
                             .clip(CircleShape)
                             .background(SplashBackdropTop)
@@ -371,7 +388,7 @@ fun CityVoiceSplashScreen(
                         border = BorderStroke(1.5.dp, SplashBackdropTop),
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
-                            .padding(bottom = 34.dp)
+                            .padding(bottom = liveBottomPadding)
                             .scale(emblemScale.value)
                     ) {
                         Row(
@@ -445,7 +462,7 @@ fun CityVoiceSplashScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(sectionGap))
 
                 // Multilingual regional news desk chips lighting up sequentially
                 AnimatedVisibility(
@@ -456,6 +473,7 @@ fun CityVoiceSplashScreen(
                     )
                 ) {
                     Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -509,6 +527,7 @@ fun CityVoiceSplashScreen(
                     signalProgress = signalProgress.value
                 )
             }
+        }
         }
     }
 }
@@ -598,7 +617,10 @@ private fun LiveNewsroomWireCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f, fill = false)
+                ) {
                     Box(
                         modifier = Modifier
                             .size(7.dp)
@@ -615,7 +637,9 @@ private fun LiveNewsroomWireCard(
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 1.1.sp
                         ),
-                        color = if (isBreaking) BreakingRed else SecondaryTealLight
+                        color = if (isBreaking) BreakingRed else SecondaryTealLight,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 

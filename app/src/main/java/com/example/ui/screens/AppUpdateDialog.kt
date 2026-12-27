@@ -28,6 +28,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -99,7 +100,10 @@ fun AppUpdateDialog(
         onDismissRequest = {
             if (!isForced && !isDownloadingOrVerifying) onDismiss()
         },
-        modifier = Modifier.fillMaxWidth(0.92f),
+        modifier = Modifier
+            .safeDrawingPadding()
+            .fillMaxWidth(0.94f)
+            .widthIn(max = 520.dp),
         properties = androidx.compose.ui.window.DialogProperties(
             dismissOnBackPress = !isForced && !isDownloadingOrVerifying,
             dismissOnClickOutside = !isForced && !isDownloadingOrVerifying,
@@ -112,7 +116,7 @@ fun AppUpdateDialog(
             tonalElevation = 8.dp,
             border = BorderStroke(1.dp, PrimaryIndigo.copy(alpha = 0.3f)),
             modifier = Modifier
-                .fillMaxWidth(0.92f)
+                .fillMaxWidth()
                 .padding(vertical = 12.dp)
         ) {
             Column(
@@ -275,7 +279,10 @@ fun AppUpdateDialog(
                                         text = "Downloading update...",
                                         style = MaterialTheme.typography.labelLarge,
                                         fontWeight = FontWeight.Bold,
-                                        color = PrimaryIndigo
+                                        color = PrimaryIndigo,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f).padding(end = 8.dp)
                                     )
                                     val pctText = if (state.progress >= 0f) "${(state.progress * 100).toInt()}%" else "..."
                                     Text(
@@ -374,12 +381,12 @@ fun AppUpdateDialog(
                                     shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(48.dp)
+                                        .heightIn(min = 48.dp)
                                         .testTag("dialog_grant_install_permission_button")
                                 ) {
                                     Icon(Icons.Default.InstallMobile, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Allow & Install Automatically", fontWeight = FontWeight.Bold)
+                                    Text("Allow & Install Automatically", fontWeight = FontWeight.Bold, maxLines = 2, textAlign = TextAlign.Center)
                                 }
                             }
                         }
@@ -409,12 +416,12 @@ fun AppUpdateDialog(
                                 shape = RoundedCornerShape(16.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(52.dp)
+                                    .heightIn(min = 52.dp)
                                     .testTag("dialog_open_installer_button")
                             ) {
                                 Icon(Icons.Default.InstallMobile, contentDescription = null, modifier = Modifier.size(20.dp))
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("OPEN INSTALLER NOW", fontWeight = FontWeight.ExtraBold)
+                                Text("OPEN INSTALLER NOW", fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -452,14 +459,14 @@ fun AppUpdateDialog(
                                 },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(52.dp)
+                                    .heightIn(min = 52.dp)
                                     .testTag("dialog_update_retry_button"),
                                 shape = RoundedCornerShape(16.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = PrimaryIndigo)
                             ) {
                                 Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(20.dp))
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("RETRY DOWNLOAD", fontWeight = FontWeight.ExtraBold)
+                                Text("RETRY DOWNLOAD", fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -489,7 +496,7 @@ fun AppUpdateDialog(
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(54.dp)
+                                .heightIn(min = 54.dp)
                                 .testTag("dialog_update_now_button"),
                             shape = RoundedCornerShape(16.dp),
                             colors = ButtonDefaults.buttonColors(
@@ -501,7 +508,9 @@ fun AppUpdateDialog(
                             Text(
                                 text = if (isForced) "DOWNLOAD & INSTALL UPDATE" else "UPDATE APP NOW",
                                 fontWeight = FontWeight.ExtraBold,
-                                fontSize = 15.sp
+                                fontSize = 15.sp,
+                                maxLines = 2,
+                                textAlign = TextAlign.Center
                             )
                         }
                     }
@@ -516,14 +525,16 @@ fun AppUpdateDialog(
                         },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(48.dp)
+                            .heightIn(min = 48.dp)
                             .testTag("dialog_update_later_button")
                     ) {
                         Text(
                             text = "LATER / REMIND ME",
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp
+                            fontSize = 14.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }

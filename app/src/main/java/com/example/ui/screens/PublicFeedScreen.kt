@@ -20,6 +20,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -107,6 +108,8 @@ fun PublicFeedScreen(
     var showStreakDialog by remember { mutableStateOf(false) }
     var showNotificationsDialog by remember { mutableStateOf(false) }
     var showWeatherCityDialog by remember { mutableStateOf(false) }
+    var isSearchExpanded by remember { mutableStateOf(false) }
+    val feedListState = rememberLazyListState()
 
     if (showWeatherCityDialog) {
         WeatherCityPickerDialog(
@@ -227,7 +230,7 @@ fun PublicFeedScreen(
                     ) {
                         Icon(Icons.Default.Lock, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
                     }
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = if (!hasAcceptedTerms) "Welcome to ${appConfig.appName}" else "Google Sign-In Required",
                             fontWeight = FontWeight.ExtraBold,
@@ -246,7 +249,9 @@ fun PublicFeedScreen(
             },
             text = {
                 Column(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
@@ -388,18 +393,20 @@ fun PublicFeedScreen(
                     },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(52.dp)
+                        .heightIn(min = 52.dp)
                         .testTag("startup_google_signin_button"),
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = PrimaryIndigo),
                     enabled = !isSigningInGoogle && termsChecked
                 ) {
                     Icon(Icons.Default.Login, contentDescription = null, modifier = Modifier.size(20.dp))
-                    Spacer(modifier = Modifier.width(10.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = if (termsChecked) "Accept & Sign in with Google" else "Accept Terms to Sign In",
                         fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp
+                        fontSize = 15.sp,
+                        maxLines = 2,
+                        textAlign = TextAlign.Center
                     )
                 }
             }
@@ -579,6 +586,7 @@ fun PublicFeedScreen(
         )
     } else {
         Scaffold(
+        contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal),
         topBar = {
             Surface(
                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
@@ -589,6 +597,7 @@ fun PublicFeedScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .statusBarsPadding()
+                        .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
                         .padding(horizontal = 14.dp, vertical = 8.dp)
                 ) {
                     val user = currentUser
@@ -596,7 +605,7 @@ fun PublicFeedScreen(
                     val isSuperAdmin = userEmail == "echo.cloud76@gmail.com"
                     val isStaff = isSuperAdmin || (currentUserProfile != null && (currentUserProfile!!.isAdmin || currentUserProfile!!.isReporter))
 
-                    // Row 1: Brand Logo + Name (flexible weight) & Right Action Buttons (protected fixed widths)
+                    // Single compact Top Bar row so the news feed gets maximum vertical screen space
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -606,7 +615,7 @@ fun PublicFeedScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .weight(1f)
-                                .padding(end = 8.dp)
+                                .padding(end = 4.dp)
                                 .clip(RoundedCornerShape(14.dp))
                                 .then(
                                     if (isStaff) {
@@ -630,10 +639,10 @@ fun PublicFeedScreen(
                                 .testTag("app_branding_logo")
                         ) {
                             Surface(
-                                modifier = Modifier.requiredSize(38.dp),
-                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.requiredSize(34.dp),
+                                shape = RoundedCornerShape(10.dp),
                                 color = PrimaryIndigo,
-                                shadowElevation = 3.dp
+                                shadowElevation = 2.dp
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     if (appConfig.customLogoUrl.isNotBlank()) {
@@ -649,7 +658,7 @@ fun PublicFeedScreen(
                                             imageVector = Icons.Default.Campaign,
                                             contentDescription = null,
                                             tint = Color.White,
-                                            modifier = Modifier.size(22.dp)
+                                            modifier = Modifier.size(20.dp)
                                         )
                                     }
                                     if (holdProgress > 0.05f) {
@@ -657,7 +666,7 @@ fun PublicFeedScreen(
                                             progress = { holdProgress },
                                             color = Color.White,
                                             strokeWidth = 2.5.dp,
-                                            modifier = Modifier.size(32.dp)
+                                            modifier = Modifier.size(28.dp)
                                         )
                                     }
                                 }
@@ -669,19 +678,19 @@ fun PublicFeedScreen(
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(
                                         text = appConfig.appName,
-                                        style = MaterialTheme.typography.titleLarge,
+                                        style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.ExtraBold,
-                                        letterSpacing = (-0.5).sp,
+                                        letterSpacing = (-0.4).sp,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f, fill = false)
                                     )
-                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Spacer(modifier = Modifier.width(5.dp))
                                     LivePulseDot()
                                     Spacer(modifier = Modifier.width(3.dp))
                                     Text(
                                         text = "LIVE",
-                                        fontSize = 10.sp,
+                                        fontSize = 9.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = LiveBroadcastRed,
                                         maxLines = 1,
@@ -689,7 +698,7 @@ fun PublicFeedScreen(
                                     )
                                 }
                                 Text(
-                                    text = if (isStaff) "Tap for Studio Portal" else "$todayFormatted • Daily Edition",
+                                    text = if (isStaff) "Tap for Studio Portal" else todayFormatted,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (isStaff) PrimaryIndigo else MaterialTheme.colorScheme.onSurfaceVariant,
                                     fontWeight = if (isStaff) FontWeight.SemiBold else FontWeight.Normal,
@@ -699,171 +708,123 @@ fun PublicFeedScreen(
                             }
                         }
 
-                        // Protected Right Actions: Streak Pill + Notifications Bell + Settings
+                        // Compact right actions: Search toggle + Streak + Bell + Settings
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            UserStreakPill(
-                                streak = currentUserStreak,
-                                onClick = { showStreakDialog = true }
-                            )
+                            if (activeNavTab != FeedNavigationTab.PROFILE) {
+                                IconButton(
+                                    onClick = {
+                                        if (isSearchExpanded && searchQuery.isNotBlank()) {
+                                            viewModel.setSearchQuery("")
+                                        }
+                                        isSearchExpanded = !isSearchExpanded
+                                    },
+                                    modifier = Modifier.testTag("toggle_search_button")
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(
+                                                if (isSearchExpanded || searchQuery.isNotBlank()) {
+                                                    PrimaryIndigo.copy(alpha = 0.16f)
+                                                } else {
+                                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                                                }
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isSearchExpanded || searchQuery.isNotBlank()) Icons.Default.Close else Icons.Outlined.Search,
+                                            contentDescription = if (isSearchExpanded) "Close search" else "Search news",
+                                            tint = if (isSearchExpanded || searchQuery.isNotBlank()) PrimaryIndigo else MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
 
-                            FilledTonalIconButton(
+                            IconButton(
                                 onClick = { showNotificationsDialog = true },
-                                modifier = Modifier
-                                    .requiredSize(40.dp)
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("notifications_bell_button"),
-                                shape = RoundedCornerShape(12.dp),
-                                colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                    containerColor = if (unreadNotificationCount > 0) PrimaryIndigo.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
-                                )
+                                modifier = Modifier.testTag("notifications_bell_button")
                             ) {
-                                BadgedBox(
-                                    badge = {
-                                        if (unreadNotificationCount > 0) {
-                                            Badge(containerColor = LiveBroadcastRed) {
-                                                Text(
-                                                    text = if (unreadNotificationCount > 9) "9+" else "$unreadNotificationCount",
-                                                    fontSize = 9.sp,
-                                                    fontWeight = FontWeight.Bold
-                                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(
+                                            if (unreadNotificationCount > 0) PrimaryIndigo.copy(alpha = 0.16f)
+                                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    BadgedBox(
+                                        badge = {
+                                            if (unreadNotificationCount > 0) {
+                                                Badge(containerColor = LiveBroadcastRed) {
+                                                    Text(
+                                                        text = if (unreadNotificationCount > 9) "9+" else "$unreadNotificationCount",
+                                                        fontSize = 9.sp,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                }
                                             }
                                         }
+                                    ) {
+                                        Icon(
+                                            imageVector = if (unreadNotificationCount > 0) Icons.Filled.NotificationsActive else Icons.Outlined.Notifications,
+                                            contentDescription = "News Notifications",
+                                            tint = if (unreadNotificationCount > 0) PrimaryIndigo else MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.size(18.dp)
+                                        )
                                     }
+                                }
+                            }
+
+                            IconButton(
+                                onClick = { showSettingsDialog = true },
+                                modifier = Modifier.testTag("settings_button")
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)),
+                                    contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
-                                        imageVector = if (unreadNotificationCount > 0) Icons.Filled.NotificationsActive else Icons.Outlined.Notifications,
-                                        contentDescription = "News Notifications",
-                                        tint = if (unreadNotificationCount > 0) PrimaryIndigo else MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(19.dp)
+                                        imageVector = Icons.Outlined.Tune,
+                                        contentDescription = "Settings",
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
-                            }
-
-                            FilledTonalIconButton(
-                                onClick = { showSettingsDialog = true },
-                                modifier = Modifier
-                                    .requiredSize(40.dp)
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("settings_button"),
-                                shape = RoundedCornerShape(12.dp),
-                                colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
-                                )
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Tune,
-                                    contentDescription = "Settings",
-                                    tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(18.dp)
-                                )
                             }
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    // Row 2: Role/Edition Info & Animated Weather Capsule (plenty of horizontal space on all devices)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(end = 8.dp)
-                        ) {
-                            if (isStaff) {
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = PrimaryIndigo.copy(alpha = 0.14f),
-                                    modifier = Modifier.clickable { onNavigateToAdmin() }
-                                ) {
-                                    Text(
-                                        text = if (isSuperAdmin) "ADMIN" else "REPORTER",
-                                        color = PrimaryIndigo,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                                    )
+                    // Expandable Search Bar (hidden during normal browsing to maximize news area)
+                    AnimatedVisibility(visible = activeNavTab != FeedNavigationTab.PROFILE && (isSearchExpanded || searchQuery.isNotBlank())) {
+                        Box(modifier = Modifier.padding(top = 8.dp)) {
+                            GoogleNewsSearchBar(
+                                query = searchQuery,
+                                onQueryChange = viewModel::setSearchQuery,
+                                onClear = {
+                                    viewModel.setSearchQuery("")
+                                    isSearchExpanded = false
                                 }
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = todayFormatted,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            } else {
-                                Text(
-                                    text = "Verified Local & Public News",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                            border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)),
-                            modifier = Modifier
-                                .clickable { showWeatherCityDialog = true }
-                                .testTag("weather_pill")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.LocationCity,
-                                    contentDescription = "Weather City",
-                                    tint = SecondaryTeal,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                                Spacer(modifier = Modifier.width(3.dp))
-                                Text(
-                                    text = userLocationName,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.widthIn(max = 110.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                AnimatedWeatherStatus(
-                                    weatherIcon = weatherIcon,
-                                    userTemperature = userTemperature
-                                )
-                            }
+                            )
                         }
                     }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    // Dailyhunt & Google News Modern Search Capsule
-                    GoogleNewsSearchBar(
-                        query = searchQuery,
-                        onQueryChange = viewModel::setSearchQuery,
-                        onClear = { viewModel.setSearchQuery("") }
-                    )
                 }
             }
         },
         bottomBar = {
-            // Dailyhunt / Google News M3 Bottom Navigation
+            // M3 NavigationBar handles WindowInsets.navigationBars natively (avoid double padding)
             NavigationBar(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .windowInsetsPadding(WindowInsets.navigationBars),
+                modifier = Modifier.fillMaxWidth(),
                 containerColor = MaterialTheme.colorScheme.surface,
                 tonalElevation = 6.dp
             ) {
@@ -876,7 +837,7 @@ fun PublicFeedScreen(
                             contentDescription = "Headlines"
                         )
                     },
-                    label = { Text("Headlines", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
+                    label = { Text("Headlines", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     colors = NavigationBarItemDefaults.colors(
                         selectedIconColor = PrimaryIndigo,
                         indicatorColor = PrimaryIndigo.copy(alpha = 0.15f)
@@ -902,7 +863,7 @@ fun PublicFeedScreen(
                             )
                         }
                     },
-                    label = { Text("Breaking", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
+                    label = { Text("Breaking", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     colors = NavigationBarItemDefaults.colors(
                         selectedIconColor = LiveBroadcastRed,
                         indicatorColor = LiveBroadcastRed.copy(alpha = 0.15f)
@@ -928,7 +889,7 @@ fun PublicFeedScreen(
                             )
                         }
                     },
-                    label = { Text("Videos", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
+                    label = { Text("Videos", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     colors = NavigationBarItemDefaults.colors(
                         selectedIconColor = VideoPlayRed,
                         indicatorColor = VideoPlayRed.copy(alpha = 0.15f)
@@ -954,7 +915,7 @@ fun PublicFeedScreen(
                             )
                         }
                     },
-                    label = { Text("Saved", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
+                    label = { Text("Saved", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     colors = NavigationBarItemDefaults.colors(
                         selectedIconColor = AccentAmber,
                         indicatorColor = AccentAmber.copy(alpha = 0.15f)
@@ -970,7 +931,7 @@ fun PublicFeedScreen(
                             contentDescription = "Profile"
                         )
                     },
-                    label = { Text("Profile", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
+                    label = { Text("Profile", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     colors = NavigationBarItemDefaults.colors(
                         selectedIconColor = PrimaryIndigo,
                         indicatorColor = PrimaryIndigo.copy(alpha = 0.15f)
@@ -984,6 +945,7 @@ fun PublicFeedScreen(
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.background)
                 .padding(padding)
+                .imePadding()
         ) {
             if (activeNavTab == FeedNavigationTab.PROFILE) {
                 UserProfilePageView(
@@ -1036,395 +998,517 @@ fun PublicFeedScreen(
                     }
                 )
             } else {
-                Column(modifier = Modifier.fillMaxSize()) {
-                    // Right-to-Left Live Flash / Scrolling Ticker (Shown across tabs or headlines)
-                    val tickerArticles = (articles.filter { it.isBreaking || it.newsType == "SCROLLING_TICKER" || it.newsType == "BREAKING" } + articles.take(5)).distinctBy { it.id }
-                if ((tickerArticles.isNotEmpty() || appConfig.scrollingMarqueeText.isNotBlank()) && activeNavTab != FeedNavigationTab.SAVED) {
-                    Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
-                        ScrollingNewsMarquee(
-                            articles = tickerArticles,
-                            customMarqueeText = appConfig.scrollingMarqueeText,
-                            onArticleClick = onArticleClick
-                        )
-                    }
+                val user = currentUser
+                val userEmail = user?.email?.trim()?.lowercase().orEmpty()
+                val isSuperAdmin = userEmail == "echo.cloud76@gmail.com"
+                val isStaff = isSuperAdmin || (currentUserProfile != null && (currentUserProfile!!.isAdmin || currentUserProfile!!.isReporter))
+                val tickerArticles = remember(articles) {
+                    (articles.filter { it.isBreaking || it.newsType == "SCROLLING_TICKER" || it.newsType == "BREAKING" } + articles.take(5)).distinctBy { it.id }
                 }
-
-                // Daily Active Streak Celebration Banner
-                if (!streakBanner.isNullOrBlank()) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = Color(0xFFFF6B35).copy(alpha = 0.13f),
-                        border = BorderStroke(1.dp, Color(0xFFFF6B35).copy(alpha = 0.35f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 4.dp)
-                            .clickable { showStreakDialog = true }
-                            .testTag("streak_milestone_banner")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = streakBanner.orEmpty(),
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFFD84315),
-                                modifier = Modifier.weight(1f)
-                            )
-                            IconButton(
-                                onClick = { viewModel.dismissStreakBanner() },
-                                modifier = Modifier.size(28.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = "Dismiss streak banner",
-                                    tint = Color(0xFFD84315),
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // In-App Update Top Floating Alert Banner (triggers from GitHub Releases OR Admin Google Drive rollout)
                 val isUpdateAvailable = effectiveUpdateConfig.isUpdateReadyForUser(currentAppVersion, currentAppVersionCode) && !dismissedUpdateSession
+                val latestStory = articles.firstOrNull()
+                val displayArticles = remember(filteredArticles) { filteredArticles.distinctBy { it.id } }
 
-                if (isUpdateAvailable) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = PrimaryIndigo.copy(alpha = 0.12f),
-                        border = BorderStroke(1.dp, PrimaryIndigo.copy(alpha = 0.35f)),
+                // All feed chrome (weather, ticker, streak banner, language & category pills, JUST IN,
+                // section header) scrolls naturally inside LazyColumn so every phone screen size gets
+                // full-height uninterrupted reading & scrolling.
+                Box(modifier = Modifier.fillMaxSize()) {
+                    LazyColumn(
+                        state = feedListState,
                         modifier = Modifier
+                            .fillMaxHeight()
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 4.dp)
-                            .clickable { showAppUpdateModal = true }
-                            .testTag("update_alert_banner")
+                            .widthIn(max = 680.dp)
+                            .align(Alignment.TopCenter),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 24.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                Icon(
-                                    imageVector = Icons.Default.RocketLaunch,
-                                    contentDescription = null,
-                                    tint = PrimaryIndigo,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Column {
-                                    Text(
-                                        text = buildString {
-                                            append("Update Available: v${effectiveUpdateConfig.latestVersion}")
-                                        },
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = PrimaryIndigo
-                                    )
-                                    Text(
-                                        text = effectiveUpdateConfig.updateTitle.ifBlank { "Tap to install the latest CityVoice app version" },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-
-                            Button(
-                                onClick = { showAppUpdateModal = true },
-                                shape = RoundedCornerShape(10.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = PrimaryIndigo),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                modifier = Modifier.height(30.dp)
-                            ) {
-                                Text("Update", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                }
-
-                // Languages Bar (All, Kannada, English, Telugu, Hindi)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 14.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    mainLanguages.forEach { (langKey, langDisplay) ->
-                        val isSelected = selectedLanguage.equals(langKey, ignoreCase = true)
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = if (isSelected) PrimaryIndigo else MaterialTheme.colorScheme.surface,
-                            border = if (isSelected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(20.dp))
-                                .clickable { viewModel.setSelectedLanguage(langKey) }
-                        ) {
-                            Text(
-                                text = langDisplay,
-                                fontSize = 12.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                            )
-                        }
-                    }
-                }
-
-                // Category Chips (Dailyhunt & Google News style)
-                if (activeNavTab == FeedNavigationTab.HEADLINES) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 14.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        categories.forEach { cat ->
-                            val isSelected = selectedCategory.equals(cat.name, ignoreCase = true)
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (isSelected) SecondaryTeal else MaterialTheme.colorScheme.surface,
-                                border = if (isSelected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable { viewModel.setSelectedCategory(cat.name) }
-                                    .testTag("category_tab_${cat.name}")
+                        // Compact edition & weather strip (scrolls away naturally)
+                        item(key = "header_meta_weather") {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 8.dp)
+                                ) {
+                                    if (isStaff) {
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = PrimaryIndigo.copy(alpha = 0.14f),
+                                            modifier = Modifier.clickable { onNavigateToAdmin() }
+                                        ) {
+                                            Text(
+                                                text = if (isSuperAdmin) "ADMIN" else "REPORTER",
+                                                color = PrimaryIndigo,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = todayFormatted,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    } else {
+                                        Text(
+                                            text = "Verified Local & Public News",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    UserStreakPill(
+                                        streak = currentUserStreak,
+                                        onClick = { showStreakDialog = true }
+                                    )
+
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)),
+                                        modifier = Modifier
+                                            .clickable { showWeatherCityDialog = true }
+                                            .testTag("weather_pill")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.LocationCity,
+                                                contentDescription = "Weather City",
+                                                tint = SecondaryTeal,
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(3.dp))
+                                            Text(
+                                                text = userLocationName,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.widthIn(max = 96.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            AnimatedWeatherStatus(
+                                                weatherIcon = weatherIcon,
+                                                userTemperature = userTemperature
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Right-to-Left Live Flash / Scrolling Ticker
+                        if ((tickerArticles.isNotEmpty() || appConfig.scrollingMarqueeText.isNotBlank()) && activeNavTab != FeedNavigationTab.SAVED) {
+                            item(key = "header_ticker") {
+                                ScrollingNewsMarquee(
+                                    articles = tickerArticles,
+                                    customMarqueeText = appConfig.scrollingMarqueeText,
+                                    onArticleClick = onArticleClick
+                                )
+                            }
+                        }
+
+                        // Daily Active Streak Celebration Banner
+                        if (!streakBanner.isNullOrBlank()) {
+                            item(key = "header_streak_banner") {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = Color(0xFFFF6B35).copy(alpha = 0.13f),
+                                    border = BorderStroke(1.dp, Color(0xFFFF6B35).copy(alpha = 0.35f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { showStreakDialog = true }
+                                        .testTag("streak_milestone_banner")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(start = 12.dp, top = 4.dp, bottom = 4.dp, end = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = streakBanner.orEmpty(),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFFD84315),
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        IconButton(
+                                            onClick = { viewModel.dismissStreakBanner() }
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Close,
+                                                contentDescription = "Dismiss streak banner",
+                                                tint = Color(0xFFD84315),
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // In-App Update Top Floating Alert Banner
+                        if (isUpdateAvailable) {
+                            item(key = "header_update_banner") {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = PrimaryIndigo.copy(alpha = 0.12f),
+                                    border = BorderStroke(1.dp, PrimaryIndigo.copy(alpha = 0.35f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { showAppUpdateModal = true }
+                                        .testTag("update_alert_banner")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                            Icon(
+                                                imageVector = Icons.Default.RocketLaunch,
+                                                contentDescription = null,
+                                                tint = PrimaryIndigo,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Column {
+                                                Text(
+                                                    text = "Update Available: v${effectiveUpdateConfig.latestVersion}",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = PrimaryIndigo
+                                                )
+                                                Text(
+                                                    text = effectiveUpdateConfig.updateTitle.ifBlank { "Tap to install the latest CityVoice app version" },
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+
+                                        Button(
+                                            onClick = { showAppUpdateModal = true },
+                                            shape = RoundedCornerShape(10.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = PrimaryIndigo),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                        ) {
+                                            Text("Update", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Languages Bar (All, Kannada, English, Telugu, Hindi)
+                        item(key = "header_languages") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                mainLanguages.forEach { (langKey, langDisplay) ->
+                                    val isSelected = selectedLanguage.equals(langKey, ignoreCase = true)
+                                    Surface(
+                                        shape = RoundedCornerShape(20.dp),
+                                        color = if (isSelected) PrimaryIndigo else MaterialTheme.colorScheme.surface,
+                                        border = if (isSelected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(20.dp))
+                                            .clickable { viewModel.setSelectedLanguage(langKey) }
+                                    ) {
+                                        Text(
+                                            text = langDisplay,
+                                            fontSize = 12.sp,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Category Chips (Dailyhunt & Google News style)
+                        if (activeNavTab == FeedNavigationTab.HEADLINES) {
+                            item(key = "header_categories") {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(cat.icon, fontSize = 12.sp)
-                                    Spacer(modifier = Modifier.width(5.dp))
-                                    Text(
-                                        text = cat.name,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
-                                    )
+                                    categories.forEach { cat ->
+                                        val isSelected = selectedCategory.equals(cat.name, ignoreCase = true)
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = if (isSelected) SecondaryTeal else MaterialTheme.colorScheme.surface,
+                                            border = if (isSelected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)),
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .clickable { viewModel.setSelectedCategory(cat.name) }
+                                                .testTag("category_tab_${cat.name}")
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(cat.icon, fontSize = 12.sp)
+                                                Spacer(modifier = Modifier.width(5.dp))
+                                                Text(
+                                                    text = cat.name,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
-                    }
-                }
 
-                // Live Just In Flash Bar for Newest Posted Story (Always shown at top side)
-                val latestStory = articles.firstOrNull()
-                if (latestStory != null && activeNavTab == FeedNavigationTab.HEADLINES && searchQuery.isBlank()) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = BreakingRed.copy(alpha = 0.12f),
-                        border = BorderStroke(1.dp, BreakingRed.copy(alpha = 0.4f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 4.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable { onArticleClick(latestStory) }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
+                        // Live Just In Flash Bar for Newest Posted Story
+                        if (latestStory != null && activeNavTab == FeedNavigationTab.HEADLINES && searchQuery.isBlank()) {
+                            item(key = "header_just_in") {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = BreakingRed.copy(alpha = 0.12f),
+                                    border = BorderStroke(1.dp, BreakingRed.copy(alpha = 0.4f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable { onArticleClick(latestStory) }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(9.dp)
+                                                .clip(CircleShape)
+                                                .background(BreakingRed)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = "JUST IN • ${latestStory.authorName}: ${latestStory.title}",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontFamily = resolveFontFamily(latestStory.fontFamily)),
+                                            fontWeight = FontWeight.Bold,
+                                            color = BreakingRed,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = BreakingRed
+                                        ) {
+                                            Text(
+                                                text = "TOP STORY",
+                                                color = Color.White,
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.Black,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Feed Section Header
+                        item(key = "header_section_title") {
+                            Row(
                                 modifier = Modifier
-                                    .size(10.dp)
-                                    .clip(CircleShape)
-                                    .background(BreakingRed)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "🔴 JUST IN • ${latestStory.authorName}: ${latestStory.title}",
-                                style = MaterialTheme.typography.labelMedium.copy(fontFamily = resolveFontFamily(latestStory.fontFamily)),
-                                fontWeight = FontWeight.Bold,
-                                color = BreakingRed,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = BreakingRed
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 2.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "TOP STORY",
-                                    color = Color.White,
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.Black,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    text = when (activeNavTab) {
+                                        FeedNavigationTab.HEADLINES -> if (selectedCategory == "All") "Top Stories for You" else "$selectedCategory News"
+                                        FeedNavigationTab.BREAKING -> "⚡ Live Breaking Flash"
+                                        FeedNavigationTab.VIDEOS -> "🎥 Video Desk Reports"
+                                        FeedNavigationTab.SAVED -> "🔖 Saved Bookmarks"
+                                        FeedNavigationTab.PROFILE -> "👤 User Profile"
+                                    },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.ExtraBold
                                 )
+
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = if (displayArticles.size == 1) "1 story" else "${displayArticles.size} stories",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    IconButton(onClick = { viewModel.refreshArticles() }) {
+                                        Icon(
+                                            imageVector = Icons.Default.Refresh,
+                                            contentDescription = "Refresh stories",
+                                            tint = PrimaryIndigo,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
-                    }
-                }
 
-                // Feed Section Header
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = when (activeNavTab) {
-                            FeedNavigationTab.HEADLINES -> if (selectedCategory == "All") "Top Stories for You" else "$selectedCategory News"
-                            FeedNavigationTab.BREAKING -> "⚡ Live Breaking Flash"
-                            FeedNavigationTab.VIDEOS -> "🎥 Video Desk Reports"
-                            FeedNavigationTab.SAVED -> "🔖 Saved Bookmarks"
-                            FeedNavigationTab.PROFILE -> "👤 User Profile"
-                        },
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.ExtraBold
-                    )
-
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = "${filteredArticles.size} stories",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        IconButton(
-                            onClick = { viewModel.refreshArticles() },
-                            modifier = Modifier.size(32.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Refresh,
-                                contentDescription = "Refresh stories",
-                                tint = PrimaryIndigo,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
-                }
-
-                // Main Feed List
-                if (isLoading) {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = PrimaryIndigo, strokeWidth = 3.dp, modifier = Modifier.size(36.dp))
-                    }
-                } else if (filteredArticles.isEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.padding(24.dp)
-                        ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                                modifier = Modifier.size(64.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = if (activeNavTab == FeedNavigationTab.SAVED) Icons.Outlined.BookmarkBorder else Icons.Outlined.SearchOff,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(28.dp)
+                        // Main Feed Body
+                        if (isLoading) {
+                            item(key = "feed_loading") {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(220.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    CircularProgressIndicator(
+                                        color = PrimaryIndigo,
+                                        strokeWidth = 3.dp,
+                                        modifier = Modifier.size(36.dp)
                                     )
                                 }
                             }
-                            Spacer(modifier = Modifier.height(14.dp))
-                            Text(
-                                text = if (activeNavTab == FeedNavigationTab.SAVED) "No bookmarks saved yet" else "No news reports found",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = if (activeNavTab == FeedNavigationTab.SAVED) "Tap the bookmark icon on any story to save it here" else "Try clearing search or language filters",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 24.dp)
-                    ) {
-                        itemsIndexed(filteredArticles.distinctBy { it.id }, key = { _, item -> item.id.ifBlank { "story_${item.hashCode()}" } }) { index, article ->
-                            val isBookmarked = bookmarkedIds.contains(article.id)
-                            val isLiked = likedIds.contains(article.id)
-                            val commentsForArticle = allComments.count { it.articleId == article.id }
+                        } else if (displayArticles.isEmpty()) {
+                            item(key = "feed_empty") {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 48.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        modifier = Modifier.padding(24.dp)
+                                    ) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                            modifier = Modifier.size(64.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = if (activeNavTab == FeedNavigationTab.SAVED) Icons.Outlined.BookmarkBorder else Icons.Outlined.SearchOff,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(28.dp)
+                                                )
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.height(14.dp))
+                                        Text(
+                                            text = if (activeNavTab == FeedNavigationTab.SAVED) "No bookmarks saved yet" else "No news reports found",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            text = if (activeNavTab == FeedNavigationTab.SAVED) "Tap the bookmark icon on any story to save it here" else "Try clearing search or language filters",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            itemsIndexed(
+                                displayArticles,
+                                key = { _, item -> item.id.ifBlank { "story_${item.hashCode()}" } }
+                            ) { index, article ->
+                                val isBookmarked = bookmarkedIds.contains(article.id)
+                                val isLiked = likedIds.contains(article.id)
+                                val commentsForArticle = allComments.count { it.articleId == article.id }
 
-                            // For the first story in Headlines (when not searching), render the Lead Spotlight Card!
-                            if (index == 0 && activeNavTab == FeedNavigationTab.HEADLINES && searchQuery.isBlank()) {
-                                GoogleNewsLeadHeroCard(
-                                    article = article,
-                                    commentsCount = commentsForArticle,
-                                    isBookmarked = isBookmarked,
-                                    isLiked = isLiked,
-                                    onBookmarkClick = { viewModel.toggleBookmark(article.id) },
-                                    onLikeClick = {
-                                        if (currentUser == null) {
-                                            android.widget.Toast.makeText(context, "Please sign in with Google to like reports.", android.widget.Toast.LENGTH_SHORT).show()
-                                            showStartupSignInDialog = true
-                                        } else {
-                                            val nowLiked = viewModel.toggleLike(article.id, article.title)
-                                            android.widget.Toast.makeText(context, if (nowLiked) "❤️ Liked report" else "Like removed", android.widget.Toast.LENGTH_SHORT).show()
-                                        }
-                                    },
-                                    onShareClick = { shareArticle(article) },
-                                    onWatchVideo = { watchVideo(article) },
-                                    onClick = { onArticleClick(article) }
-                                )
-                            } else if (article.isVideoArticle) {
-                                // Dailyhunt Dedicated Video News Card
-                                DailyhuntVideoCard(
-                                    article = article,
-                                    commentsCount = commentsForArticle,
-                                    isBookmarked = isBookmarked,
-                                    isLiked = isLiked,
-                                    onBookmarkClick = { viewModel.toggleBookmark(article.id) },
-                                    onLikeClick = {
-                                        if (currentUser == null) {
-                                            android.widget.Toast.makeText(context, "Please sign in with Google to like reports.", android.widget.Toast.LENGTH_SHORT).show()
-                                            showStartupSignInDialog = true
-                                        } else {
-                                            val nowLiked = viewModel.toggleLike(article.id, article.title)
-                                            android.widget.Toast.makeText(context, if (nowLiked) "❤️ Liked report" else "Like removed", android.widget.Toast.LENGTH_SHORT).show()
-                                        }
-                                    },
-                                    onShareClick = { shareArticle(article) },
-                                    onWatchVideo = { watchVideo(article) },
-                                    onClick = { onArticleClick(article) }
-                                )
-                            } else {
-                                // Google News 2-Column Compact Magazine Card
-                                GoogleNewsCompactRowCard(
-                                    article = article,
-                                    commentsCount = commentsForArticle,
-                                    isBookmarked = isBookmarked,
-                                    isLiked = isLiked,
-                                    onBookmarkClick = { viewModel.toggleBookmark(article.id) },
-                                    onLikeClick = {
-                                        if (currentUser == null) {
-                                            android.widget.Toast.makeText(context, "Please sign in with Google to like reports.", android.widget.Toast.LENGTH_SHORT).show()
-                                            showStartupSignInDialog = true
-                                        } else {
-                                            val nowLiked = viewModel.toggleLike(article.id, article.title)
-                                            android.widget.Toast.makeText(context, if (nowLiked) "❤️ Liked report" else "Like removed", android.widget.Toast.LENGTH_SHORT).show()
-                                        }
-                                    },
-                                    onShareClick = { shareArticle(article) },
-                                    onClick = { onArticleClick(article) }
-                                )
+                                if (index == 0 && activeNavTab == FeedNavigationTab.HEADLINES && searchQuery.isBlank()) {
+                                    GoogleNewsLeadHeroCard(
+                                        article = article,
+                                        commentsCount = commentsForArticle,
+                                        isBookmarked = isBookmarked,
+                                        isLiked = isLiked,
+                                        onBookmarkClick = { viewModel.toggleBookmark(article.id) },
+                                        onLikeClick = {
+                                            if (currentUser == null) {
+                                                android.widget.Toast.makeText(context, "Please sign in with Google to like reports.", android.widget.Toast.LENGTH_SHORT).show()
+                                                showStartupSignInDialog = true
+                                            } else {
+                                                val nowLiked = viewModel.toggleLike(article.id, article.title)
+                                                android.widget.Toast.makeText(context, if (nowLiked) "❤️ Liked report" else "Like removed", android.widget.Toast.LENGTH_SHORT).show()
+                                            }
+                                        },
+                                        onShareClick = { shareArticle(article) },
+                                        onWatchVideo = { watchVideo(article) },
+                                        onClick = { onArticleClick(article) }
+                                    )
+                                } else if (article.isVideoArticle) {
+                                    DailyhuntVideoCard(
+                                        article = article,
+                                        commentsCount = commentsForArticle,
+                                        isBookmarked = isBookmarked,
+                                        isLiked = isLiked,
+                                        onBookmarkClick = { viewModel.toggleBookmark(article.id) },
+                                        onLikeClick = {
+                                            if (currentUser == null) {
+                                                android.widget.Toast.makeText(context, "Please sign in with Google to like reports.", android.widget.Toast.LENGTH_SHORT).show()
+                                                showStartupSignInDialog = true
+                                            } else {
+                                                val nowLiked = viewModel.toggleLike(article.id, article.title)
+                                                android.widget.Toast.makeText(context, if (nowLiked) "❤️ Liked report" else "Like removed", android.widget.Toast.LENGTH_SHORT).show()
+                                            }
+                                        },
+                                        onShareClick = { shareArticle(article) },
+                                        onWatchVideo = { watchVideo(article) },
+                                        onClick = { onArticleClick(article) }
+                                    )
+                                } else {
+                                    GoogleNewsCompactRowCard(
+                                        article = article,
+                                        commentsCount = commentsForArticle,
+                                        isBookmarked = isBookmarked,
+                                        isLiked = isLiked,
+                                        onBookmarkClick = { viewModel.toggleBookmark(article.id) },
+                                        onLikeClick = {
+                                            if (currentUser == null) {
+                                                android.widget.Toast.makeText(context, "Please sign in with Google to like reports.", android.widget.Toast.LENGTH_SHORT).show()
+                                                showStartupSignInDialog = true
+                                            } else {
+                                                val nowLiked = viewModel.toggleLike(article.id, article.title)
+                                                android.widget.Toast.makeText(context, if (nowLiked) "❤️ Liked report" else "Like removed", android.widget.Toast.LENGTH_SHORT).show()
+                                            }
+                                        },
+                                        onShareClick = { shareArticle(article) },
+                                        onClick = { onArticleClick(article) }
+                                    )
+                                }
                             }
                         }
                     }
@@ -1432,7 +1516,6 @@ fun PublicFeedScreen(
             }
         }
     }
-}
 }
 
     // Settings Dialog
@@ -1594,15 +1677,15 @@ fun GoogleNewsSearchBar(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .height(48.dp),
+            .heightIn(min = 48.dp),
         shape = RoundedCornerShape(24.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
     ) {
         Row(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 14.dp),
+                .fillMaxWidth()
+                .padding(start = 14.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
@@ -1621,6 +1704,8 @@ fun GoogleNewsSearchBar(
                     Text(
                         "Search stories, city, topics...",
                         style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
                     )
                 },
@@ -1638,8 +1723,8 @@ fun GoogleNewsSearchBar(
             )
 
             if (query.isNotEmpty()) {
-                IconButton(onClick = onClear, modifier = Modifier.size(26.dp)) {
-                    Icon(Icons.Default.Close, contentDescription = "Clear", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(15.dp))
+                IconButton(onClick = onClear) {
+                    Icon(Icons.Default.Close, contentDescription = "Clear", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                 }
             }
         }
@@ -1679,7 +1764,8 @@ fun GoogleNewsLeadHeroCard(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(210.dp)
+                        .aspectRatio(16f / 9f)
+                        .heightIn(min = 160.dp, max = 230.dp)
                 ) {
                     CityVoiceImage(
                         source = thumbnail,
@@ -1712,6 +1798,7 @@ fun GoogleNewsLeadHeroCard(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(
+                            modifier = Modifier.weight(1f, fill = false),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -1725,6 +1812,8 @@ fun GoogleNewsLeadHeroCard(
                                     color = Color.White,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                 )
                             }
@@ -1740,6 +1829,7 @@ fun GoogleNewsLeadHeroCard(
                                         color = Color.White,
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 1,
                                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
                                     )
                                 }
@@ -1754,6 +1844,7 @@ fun GoogleNewsLeadHeroCard(
                                         color = Color.White,
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 1,
                                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
                                     )
                                 }
@@ -1761,6 +1852,7 @@ fun GoogleNewsLeadHeroCard(
                         }
 
                         if (article.isVideoArticle) {
+                            Spacer(modifier = Modifier.width(6.dp))
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
                                 color = VideoPlayRed.copy(alpha = 0.95f),
@@ -1772,7 +1864,7 @@ fun GoogleNewsLeadHeroCard(
                                 ) {
                                     Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
                                     Spacer(modifier = Modifier.width(3.dp))
-                                    Text("VIDEO", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                    Text("VIDEO", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                                 }
                             }
                         }
@@ -1782,20 +1874,20 @@ fun GoogleNewsLeadHeroCard(
                     Row(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
+                            .fillMaxWidth()
                             .padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(Icons.Default.LocationOn, contentDescription = null, tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.size(14.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text(article.location, color = Color.White, style = MaterialTheme.typography.labelSmall)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("•", color = Color.White.copy(alpha = 0.7f), fontSize = 11.sp)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(article.language.uppercase(), color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("•", color = Color.White.copy(alpha = 0.7f), fontSize = 11.sp)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(article.formattedPublishedTime, color = Color.White.copy(alpha = 0.92f), style = MaterialTheme.typography.labelSmall)
+                        Text(
+                            text = "${article.location} • ${article.language.uppercase()} • ${article.formattedPublishedTime}",
+                            color = Color.White.copy(alpha = 0.95f),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
@@ -1834,7 +1926,12 @@ fun GoogleNewsLeadHeroCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 6.dp)
+                    ) {
                         Box(
                             modifier = Modifier
                                 .size(24.dp)
@@ -1854,7 +1951,9 @@ fun GoogleNewsLeadHeroCard(
                             text = article.authorName,
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
 
@@ -1870,9 +1969,10 @@ fun GoogleNewsLeadHeroCard(
                             Text(
                                 text = "${article.viewsCount}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
                         }
 
                         if (article.showComments) {
@@ -1886,9 +1986,10 @@ fun GoogleNewsLeadHeroCard(
                             Text(
                                 text = "$commentsCount",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
                         }
 
                         // Like Button (if enabled by reporter)
@@ -1896,6 +1997,7 @@ fun GoogleNewsLeadHeroCard(
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
+                                    .minimumInteractiveComponentSize()
                                     .clip(RoundedCornerShape(10.dp))
                                     .clickable(onClick = onLikeClick)
                                     .padding(horizontal = 6.dp, vertical = 4.dp)
@@ -1911,13 +2013,14 @@ fun GoogleNewsLeadHeroCard(
                                     text = "${article.likesCount}",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = if (isLiked) LiveBroadcastRed else MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = if (isLiked) LiveBroadcastRed else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
                                 )
                             }
                         }
 
-                        // Bookmark Button
-                        IconButton(onClick = onBookmarkClick, modifier = Modifier.size(36.dp)) {
+                        // Bookmark Button (48dp touch target)
+                        IconButton(onClick = onBookmarkClick) {
                             Icon(
                                 imageVector = if (isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
                                 contentDescription = "Bookmark",
@@ -1926,8 +2029,8 @@ fun GoogleNewsLeadHeroCard(
                             )
                         }
 
-                        // Share Button
-                        IconButton(onClick = onShareClick, modifier = Modifier.size(36.dp)) {
+                        // Share Button (48dp touch target)
+                        IconButton(onClick = onShareClick) {
                             Icon(
                                 imageVector = Icons.Outlined.Share,
                                 contentDescription = "Share",
@@ -2083,7 +2186,12 @@ fun GoogleNewsCompactRowCard(
                     text = "By ${article.authorName}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontWeight = FontWeight.Medium
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 6.dp)
                 )
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2098,9 +2206,10 @@ fun GoogleNewsCompactRowCard(
                         Text(
                             text = "${article.viewsCount}",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
                     }
 
                     if (article.showComments) {
@@ -2114,15 +2223,17 @@ fun GoogleNewsCompactRowCard(
                         Text(
                             text = "$commentsCount",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
                     }
 
                     if (article.showLikes) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
+                                .minimumInteractiveComponentSize()
                                 .clip(RoundedCornerShape(8.dp))
                                 .clickable(onClick = onLikeClick)
                                 .padding(horizontal = 5.dp, vertical = 4.dp)
@@ -2138,26 +2249,27 @@ fun GoogleNewsCompactRowCard(
                                 text = "${article.likesCount}",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
-                                color = if (isLiked) LiveBroadcastRed else MaterialTheme.colorScheme.onSurfaceVariant
+                                color = if (isLiked) LiveBroadcastRed else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
                             )
                         }
                     }
 
-                    IconButton(onClick = onBookmarkClick, modifier = Modifier.size(32.dp)) {
+                    IconButton(onClick = onBookmarkClick) {
                         Icon(
                             imageVector = if (isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
-                            contentDescription = null,
+                            contentDescription = "Bookmark",
                             tint = if (isBookmarked) AccentAmber else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(17.dp)
                         )
                     }
 
-                    IconButton(onClick = onShareClick, modifier = Modifier.size(32.dp)) {
+                    IconButton(onClick = onShareClick) {
                         Icon(
                             imageVector = Icons.Outlined.Share,
-                            contentDescription = null,
+                            contentDescription = "Share",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(15.dp)
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }
@@ -2169,6 +2281,7 @@ fun GoogleNewsCompactRowCard(
 /**
  * Dedicated Dailyhunt Video Card with Auto YouTube Playback
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DailyhuntVideoCard(
     article: NewsArticle,
@@ -2198,7 +2311,8 @@ fun DailyhuntVideoCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(180.dp)
+                    .aspectRatio(16f / 9f)
+                    .heightIn(min = 160.dp, max = 260.dp)
             ) {
                 CityVoiceImage(
                     source = thumbnail,
@@ -2244,7 +2358,8 @@ fun DailyhuntVideoCard(
                 ) {
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = Color.Black.copy(alpha = 0.72f)
+                        color = Color.Black.copy(alpha = 0.72f),
+                        modifier = Modifier.weight(1f, fill = false).padding(end = 6.dp)
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -2256,7 +2371,9 @@ fun DailyhuntVideoCard(
                                 text = "${article.language.uppercase()} • ${article.category.uppercase()}",
                                 color = Color.White,
                                 fontSize = 9.sp,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -2294,22 +2411,26 @@ fun DailyhuntVideoCard(
                 Row(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
+                        .fillMaxWidth()
                         .padding(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (article.showViews) {
                         Icon(Icons.Default.Visibility, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("${article.viewsCount} views", color = Color.White, style = MaterialTheme.typography.labelSmall)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("•", color = Color.White.copy(alpha = 0.7f))
-                        Spacer(modifier = Modifier.width(8.dp))
                     }
-                    Text(article.location, color = Color.White, style = MaterialTheme.typography.labelSmall)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("•", color = Color.White.copy(alpha = 0.7f))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(article.formattedPublishedTime, color = Color.White.copy(alpha = 0.92f), style = MaterialTheme.typography.labelSmall)
+                    Text(
+                        text = buildString {
+                            if (article.showViews) append("${article.viewsCount} views • ")
+                            append(article.location)
+                            append(" • ")
+                            append(article.formattedPublishedTime)
+                        },
+                        color = Color.White.copy(alpha = 0.95f),
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
 
@@ -2340,26 +2461,28 @@ fun DailyhuntVideoCard(
                     text = "By ${article.authorName}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontWeight = FontWeight.Medium
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     OutlinedButton(
                         onClick = onWatchVideo,
                         shape = RoundedCornerShape(12.dp),
                         border = BorderStroke(1.dp, VideoPlayRed),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        modifier = Modifier.height(34.dp)
+                        modifier = Modifier.heightIn(min = 40.dp)
                     ) {
-                        Icon(Icons.Default.PlayArrow, contentDescription = null, tint = VideoPlayRed, modifier = Modifier.size(14.dp))
+                        Icon(Icons.Default.PlayArrow, contentDescription = null, tint = VideoPlayRed, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Watch Video", color = VideoPlayRed, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text("Watch", color = VideoPlayRed, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                     }
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2374,15 +2497,17 @@ fun DailyhuntVideoCard(
                             Text(
                                 text = "$commentsCount",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
                         }
 
                         if (article.showLikes) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
+                                    .minimumInteractiveComponentSize()
                                     .clip(RoundedCornerShape(8.dp))
                                     .clickable(onClick = onLikeClick)
                                     .padding(horizontal = 5.dp, vertical = 4.dp)
@@ -2398,26 +2523,27 @@ fun DailyhuntVideoCard(
                                     text = "${article.likesCount}",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = if (isLiked) LiveBroadcastRed else MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = if (isLiked) LiveBroadcastRed else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
                                 )
                             }
                         }
 
-                        IconButton(onClick = onBookmarkClick, modifier = Modifier.size(32.dp)) {
+                        IconButton(onClick = onBookmarkClick) {
                             Icon(
                                 imageVector = if (isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
-                                contentDescription = null,
+                                contentDescription = "Bookmark",
                                 tint = if (isBookmarked) AccentAmber else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp)
-                              )
+                                modifier = Modifier.size(17.dp)
+                            )
                         }
 
-                        IconButton(onClick = onShareClick, modifier = Modifier.size(32.dp)) {
+                        IconButton(onClick = onShareClick) {
                             Icon(
                                 imageVector = Icons.Outlined.Share,
-                                contentDescription = null,
+                                contentDescription = "Share",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(15.dp)
+                                modifier = Modifier.size(16.dp)
                             )
                         }
                     }
@@ -2482,11 +2608,15 @@ fun AppSuspendedView(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .verticalScroll(rememberScrollState())
             .padding(24.dp),
         contentAlignment = Alignment.Center
     ) {
         Card(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 480.dp),
             shape = RoundedCornerShape(26.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             border = BorderStroke(1.5.dp, Color.Red.copy(alpha = 0.35f)),
@@ -2599,7 +2729,10 @@ fun AppSuspendedView(
                 Text("Administrator Verification", fontWeight = FontWeight.Bold)
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.verticalScroll(rememberScrollState())
+                ) {
                     Text("Enter the 4-digit administrator security PIN to open the management portal.")
                     OutlinedTextField(
                         value = enteredPin,

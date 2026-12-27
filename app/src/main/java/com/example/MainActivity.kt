@@ -13,9 +13,12 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -442,7 +445,10 @@ class MainActivity : ComponentActivity() {
                                     modifier = Modifier
                                         .align(Alignment.BottomCenter)
                                         .navigationBarsPadding()
-                                        .padding(horizontal = 16.dp, vertical = 20.dp)
+                                        .displayCutoutPadding()
+                                        .imePadding()
+                                        .widthIn(max = 560.dp)
+                                        .padding(horizontal = 16.dp, vertical = 16.dp)
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,

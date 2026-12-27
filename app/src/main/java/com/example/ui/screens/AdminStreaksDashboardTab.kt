@@ -40,6 +40,7 @@ private enum class StreakFilter(val label: String) {
     INACTIVE("Inactive")
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AdminStreaksDashboardTab(
     streaks: List<UserStreak>,
@@ -104,9 +105,15 @@ fun AdminStreaksDashboardTab(
 
     val flameOrange = Color(0xFFFF6B35)
 
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter
+    ) {
     LazyColumn(
         modifier = Modifier
-            .fillMaxSize()
+            .fillMaxWidth()
+            .widthIn(max = 840.dp)
+            .fillMaxHeight()
             .testTag("admin_streaks_dashboard"),
         contentPadding = PaddingValues(14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -206,7 +213,10 @@ fun AdminStreaksDashboardTab(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp)
+                        ) {
                             Icon(
                                 imageVector = Icons.Default.BarChart,
                                 contentDescription = null,
@@ -217,14 +227,17 @@ fun AdminStreaksDashboardTab(
                             Text(
                                 text = "7-Day Daily Active Readers",
                                 style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         Text(
                             text = "${streaks.size} tracked",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
                         )
                     }
 
@@ -385,6 +398,7 @@ fun AdminStreaksDashboardTab(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -439,6 +453,7 @@ private fun StreakKpiCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun UserStreakDashboardCard(
     rank: Int,
@@ -577,10 +592,10 @@ private fun UserStreakDashboardCard(
             }
 
             // Metrics & Status Row
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Surface(
                     shape = RoundedCornerShape(8.dp),
@@ -591,6 +606,7 @@ private fun UserStreakDashboardCard(
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
                         color = statusColor,
+                        maxLines = 1,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                     )
                 }
@@ -603,16 +619,17 @@ private fun UserStreakDashboardCard(
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
                         color = SecondaryTeal,
+                        maxLines = 1,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                     )
                 }
-                Spacer(modifier = Modifier.weight(1f))
                 Text(
                     text = "Best ${streak.longestStreakDays}d • ${streak.totalActiveDays} total • ${streak.todayReadStoriesCount} read today",
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.align(Alignment.CenterVertically)
                 )
             }
 
@@ -626,9 +643,13 @@ private fun UserStreakDashboardCard(
                     text = "Last 7 Days:",
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(end = 8.dp)
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.horizontalScroll(rememberScrollState())
+                ) {
                     last7Dates.forEach { date ->
                         val active = date in streak.activeDates || streak.lastActiveDate == date
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {

@@ -178,6 +178,7 @@ fun AdminReportsScreen(
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal),
         topBar = {
             TopAppBar(
                 title = {
@@ -197,12 +198,15 @@ fun AdminReportsScreen(
                             )
                         }
                         Spacer(modifier = Modifier.width(10.dp))
-                        Column {
+                        Column(modifier = Modifier.weight(1f, fill = false)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
                                     text = if (isAdmin) "${appConfig.appName} Portal" else "${appConfig.appName} Studio",
                                     style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Badge(
@@ -213,6 +217,7 @@ fun AdminReportsScreen(
                                         color = if (isAdmin) PrimaryIndigo else SecondaryTeal,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 9.sp,
+                                        maxLines = 1,
                                         modifier = Modifier.padding(horizontal = 4.dp)
                                     )
                                 }
@@ -220,7 +225,9 @@ fun AdminReportsScreen(
                             Text(
                                 text = currentUser?.email ?: "Signed In User",
                                 fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -265,6 +272,8 @@ fun AdminReportsScreen(
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.background)
                 .padding(padding)
+                .navigationBarsPadding()
+                .imePadding()
         ) {
             when {
                 verifiedProfile == null && !isAdmin -> {
@@ -279,9 +288,12 @@ fun AdminReportsScreen(
                 }
                 isExpired -> {
                     // Reporter License Expired View
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Box(
+                        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                        contentAlignment = Alignment.Center
+                    ) {
                         Card(
-                            modifier = Modifier.padding(24.dp),
+                            modifier = Modifier.fillMaxWidth().widthIn(max = 480.dp).padding(24.dp),
                             shape = RoundedCornerShape(20.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f)),
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f))
@@ -318,9 +330,12 @@ fun AdminReportsScreen(
                 }
                 isDeactivated || isUnauthorizedReader -> {
                     // Blocked reporter view
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Box(
+                        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                        contentAlignment = Alignment.Center
+                    ) {
                         Card(
-                            modifier = Modifier.padding(24.dp),
+                            modifier = Modifier.fillMaxWidth().widthIn(max = 480.dp).padding(24.dp),
                             shape = RoundedCornerShape(20.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f)),
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f))
@@ -988,7 +1003,9 @@ fun AdminReportsScreen(
                     // Mode Selection Tabs (Set / Add / Reduce)
                     Text("Action Mode", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         listOf(
@@ -1008,6 +1025,7 @@ fun AdminReportsScreen(
                                         text = label,
                                         fontSize = 11.sp,
                                         maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                                     )
                                 },
@@ -1015,8 +1033,7 @@ fun AdminReportsScreen(
                                     selectedContainerColor = PrimaryIndigo,
                                     selectedLabelColor = Color.White
                                 ),
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.weight(1f)
+                                shape = RoundedCornerShape(10.dp)
                             )
                         }
                     }
@@ -1239,7 +1256,9 @@ fun InviteReporterDialog(
         text = {
             Column(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
             ) {
                 OutlinedTextField(
                     value = email,
@@ -1270,7 +1289,9 @@ fun InviteReporterDialog(
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("License Validity Period", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = PrimaryIndigo)
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         val presets = listOf("7" to "7 Days", "30" to "30 Days", "90" to "90 Days", "365" to "1 Year")
@@ -1278,9 +1299,8 @@ fun InviteReporterDialog(
                             FilterChip(
                                 selected = validityDaysText == days,
                                 onClick = { validityDaysText = days },
-                                label = { Text(label, fontSize = 11.sp, fontWeight = FontWeight.Bold) },
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.weight(1f)
+                                label = { Text(label, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1) },
+                                shape = RoundedCornerShape(10.dp)
                             )
                         }
                     }
@@ -1339,15 +1359,15 @@ fun InviteReporterDialog(
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = PrimaryIndigo),
                 shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.height(44.dp)
+                modifier = Modifier.heightIn(min = 48.dp)
             ) {
                 Icon(Icons.Default.Send, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Invite & Share Link", fontWeight = FontWeight.Bold)
+                Text("Invite & Share Link", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss, modifier = Modifier.height(44.dp)) {
+            TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text("Cancel")
             }
         }
@@ -1373,7 +1393,10 @@ fun InviteSuccessDialog(
             }
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState())
+            ) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = PrimaryIndigo.copy(alpha = 0.08f),
@@ -1432,22 +1455,24 @@ fun InviteSuccessDialog(
                     OutlinedButton(
                         onClick = { onCopyLink(appLink) },
                         shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.weight(1f)
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                     ) {
                         Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Copy Link", fontSize = 11.sp)
+                        Text("Copy Link", fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
 
                     Button(
                         onClick = onShareLink,
                         colors = ButtonDefaults.buttonColors(containerColor = PrimaryIndigo),
                         shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.weight(1f)
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                     ) {
                         Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(14.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Share Link", fontSize = 11.sp)
+                        Text("Share Link", fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -1742,17 +1767,23 @@ fun AdminReportItemCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f, fill = false).padding(end = 6.dp)
+                ) {
                     // Language Badge
                     Surface(
                         shape = RoundedCornerShape(6.dp),
-                        color = PrimaryIndigo.copy(alpha = 0.12f)
+                        color = PrimaryIndigo.copy(alpha = 0.12f),
+                        modifier = Modifier.weight(1f, fill = false)
                     ) {
                         Text(
                             text = "${article.language} • ${article.category}",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             color = PrimaryIndigo,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                         )
                     }
@@ -2139,14 +2170,15 @@ fun AdminReportersManagementTab(
 
                                 Spacer(modifier = Modifier.width(12.dp))
 
-                                Column {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Text(
                                             text = reporter.displayName.ifBlank { "Journalist" },
                                             style = MaterialTheme.typography.titleMedium,
                                             fontWeight = FontWeight.Bold,
                                             maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
                                         )
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Badge(
@@ -2198,7 +2230,10 @@ fun AdminReportersManagementTab(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.weight(1f).padding(end = 6.dp)
+                                        ) {
                                             Icon(
                                                 imageVector = if (reporter.isLicenseExpired) Icons.Default.HourglassDisabled
                                                               else if (reporter.daysRemaining <= 7) Icons.Default.Warning
@@ -2214,7 +2249,9 @@ fun AdminReportersManagementTab(
                                                 text = "REPORTER LICENSE VALIDITY",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.ExtraBold,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
 
@@ -2230,6 +2267,7 @@ fun AdminReportersManagementTab(
                                                 color = Color.White,
                                                 fontWeight = FontWeight.Bold,
                                                 fontSize = 11.sp,
+                                                maxLines = 1,
                                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                             )
                                         }
@@ -2348,7 +2386,9 @@ fun AdminReportersManagementTab(
 
                             // Clean Actions Bar (No duplicate Renew button)
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.End,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -2718,16 +2758,16 @@ fun AdminAppConfigTab(
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = PrimaryIndigo),
                             enabled = !isUploadingLogo,
-                            modifier = Modifier.fillMaxWidth().height(42.dp)
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         ) {
                             if (isUploadingLogo) {
                                 CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Uploading Logo...", fontSize = 12.sp)
+                                Text("Uploading Logo...", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             } else {
                                 Icon(Icons.Default.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Choose & Upload Local Logo", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                Text("Choose & Upload Local Logo", fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
 
@@ -2735,11 +2775,11 @@ fun AdminAppConfigTab(
                             OutlinedButton(
                                 onClick = { customLogoUrl = "" },
                                 shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.fillMaxWidth().height(36.dp)
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                             ) {
                                 Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(14.dp), tint = Color.Red)
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("Reset to Default Icon", fontSize = 11.sp, color = Color.Red)
+                                Text("Reset to Default Icon", fontSize = 11.sp, color = Color.Red, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -3235,7 +3275,10 @@ fun AdminAppConfigTab(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f).padding(end = 12.dp)
+                    ) {
                         Icon(
                             imageVector = if (isAppSuspended) Icons.Default.Block else Icons.Default.CheckCircle,
                             contentDescription = null,
@@ -3357,12 +3400,12 @@ fun AdminAppConfigTab(
 
         Button(
             onClick = { triggerSave() },
-            modifier = Modifier.fillMaxWidth().height(50.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
             shape = RoundedCornerShape(14.dp)
         ) {
             Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.width(8.dp))
-            Text("Save Brand Kit & Settings", fontWeight = FontWeight.Bold)
+            Text("Save Brand Kit & Settings", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
 
         Spacer(modifier = Modifier.height(30.dp))

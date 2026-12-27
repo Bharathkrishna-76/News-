@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.AppConfig
@@ -43,7 +44,11 @@ fun SettingsDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        modifier = Modifier.fillMaxWidth(0.95f),
+        modifier = Modifier
+            .safeDrawingPadding()
+            .imePadding()
+            .fillMaxWidth(0.94f)
+            .widthIn(max = 560.dp),
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
@@ -51,13 +56,14 @@ fun SettingsDialog(
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 6.dp,
             modifier = Modifier
-                .fillMaxWidth(0.92f)
-                .padding(vertical = 16.dp)
+                .fillMaxWidth()
+                .heightIn(max = 820.dp)
+                .padding(vertical = 12.dp)
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(22.dp)
+                    .padding(horizontal = 20.dp, vertical = 18.dp)
                     .verticalScroll(rememberScrollState())
             ) {
                 // Header
@@ -66,7 +72,10 @@ fun SettingsDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                    ) {
                         Box(
                             modifier = Modifier
                                 .size(38.dp)
@@ -85,7 +94,9 @@ fun SettingsDialog(
                         Text(
                             text = "Settings",
                             style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
 
@@ -327,7 +338,8 @@ fun SettingsDialog(
                                 },
                                 enabled = !isCheckingUpdate,
                                 shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.weight(1f)
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                             ) {
                                 if (isCheckingUpdate) {
                                     CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
@@ -335,7 +347,12 @@ fun SettingsDialog(
                                     Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
                                 }
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text(if (isCheckingUpdate) "Checking..." else "Check Updates", fontSize = 12.sp)
+                                Text(
+                                    if (isCheckingUpdate) "Checking..." else "Check Updates",
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
 
                             Button(
@@ -365,14 +382,17 @@ fun SettingsDialog(
                                     containerColor = if (isUpdateReady) PrimaryIndigo else MaterialTheme.colorScheme.surfaceVariant,
                                     contentColor = if (isUpdateReady) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
                                 ),
-                                modifier = Modifier.weight(1f)
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                             ) {
                                 Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(15.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(
                                     if (isUpdateReady) "Update App" else "No Update",
                                     fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -617,7 +637,10 @@ fun SettingsDialog(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f).padding(end = 8.dp)
+                            ) {
                                 Icon(
                                     imageVector = Icons.Outlined.Description,
                                     contentDescription = null,
@@ -628,7 +651,9 @@ fun SettingsDialog(
                                 Text(
                                     text = "View Terms & Conditions",
                                     style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.SemiBold
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                             Icon(
@@ -652,10 +677,10 @@ fun SettingsDialog(
 
                 Button(
                     onClick = onDismiss,
-                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     shape = RoundedCornerShape(14.dp)
                 ) {
-                    Text("Done")
+                    Text("Done", maxLines = 1)
                 }
             }
         }
@@ -679,7 +704,10 @@ fun ThemeOptionRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.weight(1f).padding(end = 8.dp)
+        ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,

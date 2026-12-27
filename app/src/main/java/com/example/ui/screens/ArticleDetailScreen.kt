@@ -25,6 +25,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -121,6 +122,7 @@ fun ArticleDetailScreen(
     )
 
     Scaffold(
+        contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal),
         topBar = {
             Surface(
                 color = MaterialTheme.colorScheme.background,
@@ -129,17 +131,15 @@ fun ArticleDetailScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                        .windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)))
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     FilledTonalIconButton(
                         onClick = onBack,
                         shape = CircleShape,
-                        modifier = Modifier
-                            .size(40.dp)
-                            .testTag("back_button"),
+                        modifier = Modifier.testTag("back_button"),
                         colors = IconButtonDefaults.filledTonalIconButtonColors(
                             containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
                         )
@@ -152,12 +152,14 @@ fun ArticleDetailScreen(
                     }
 
                     Row(
+                        modifier = Modifier.weight(1f, fill = false).padding(horizontal = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = PrimaryIndigo.copy(alpha = 0.12f)
+                            color = PrimaryIndigo.copy(alpha = 0.12f),
+                            modifier = Modifier.weight(1f, fill = false)
                         ) {
                             Text(
                                 text = liveArticle.category.uppercase(),
@@ -165,6 +167,8 @@ fun ArticleDetailScreen(
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.ExtraBold,
                                 letterSpacing = 0.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                             )
                         }
@@ -177,6 +181,8 @@ fun ArticleDetailScreen(
                                 color = SecondaryTeal,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
                             )
                         }
@@ -198,9 +204,7 @@ fun ArticleDetailScreen(
                                 }
                             },
                             shape = CircleShape,
-                            modifier = Modifier
-                                .size(40.dp)
-                                .testTag("detail_bookmark_button"),
+                            modifier = Modifier.testTag("detail_bookmark_button"),
                             colors = IconButtonDefaults.filledTonalIconButtonColors(
                                 containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
                             )
@@ -222,10 +226,15 @@ fun ArticleDetailScreen(
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.background)
                 .padding(padding)
+                .navigationBarsPadding()
+                .imePadding(),
+            contentAlignment = Alignment.TopCenter
         ) {
             Column(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .fillMaxWidth()
+                    .widthIn(max = 720.dp)
+                    .fillMaxHeight()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 18.dp, vertical = 8.dp)
             ) {
@@ -234,7 +243,8 @@ fun ArticleDetailScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(230.dp)
+                            .aspectRatio(16f / 9f)
+                            .heightIn(min = 170.dp, max = 340.dp)
                             .clip(RoundedCornerShape(24.dp))
                     ) {
                         CityVoiceImage(
@@ -287,11 +297,11 @@ fun ArticleDetailScreen(
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = BreakingRed),
                         shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth().height(48.dp)
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     ) {
                         Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Color.White)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Watch Full Story on YouTube", color = Color.White, fontWeight = FontWeight.Bold)
+                        Text("Watch Full Story on YouTube", color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Spacer(modifier = Modifier.height(14.dp))
                 }
@@ -343,7 +353,7 @@ fun ArticleDetailScreen(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f, fill = false)
+                        modifier = Modifier.weight(1f).padding(end = 8.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.LocationOn,
@@ -356,11 +366,11 @@ fun ArticleDetailScreen(
                             text = "${liveArticle.location} • ${liveArticle.formattedPublishedTime}",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
-                            color = PrimaryIndigo
+                            color = PrimaryIndigo,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-
-                    Spacer(modifier = Modifier.width(8.dp))
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (liveArticle.showViews) {
@@ -369,17 +379,19 @@ fun ArticleDetailScreen(
                             Text(
                                 text = "${liveArticle.viewsCount} views",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
                             Text("•", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Spacer(modifier = Modifier.width(8.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
                         }
 
                         Text(
                             text = "${(liveArticle.content.length / 220).coerceAtLeast(1)} min read",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
                         )
                     }
                 }
@@ -509,6 +521,7 @@ fun ArticleDetailScreen(
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
+                                    .minimumInteractiveComponentSize()
                                     .clip(RoundedCornerShape(12.dp))
                                     .clickable {
                                         val nowLiked = viewModel?.toggleLike(liveArticle.id, liveArticle.title) ?: !isLiked
@@ -542,6 +555,7 @@ fun ArticleDetailScreen(
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
+                                .minimumInteractiveComponentSize()
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable {
                                     val downloadPageUrl = viewModel?.resolveGitHubPagesUrl()?.ifBlank {
@@ -594,12 +608,16 @@ fun ArticleDetailScreen(
                         Text(
                             text = "Community Discussion",
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = "${liveComments.size} comments",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
                         )
                     }
 
@@ -684,9 +702,7 @@ fun ArticleDetailScreen(
                                         )
                                     }
                                 },
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .testTag("send_comment_button"),
+                                modifier = Modifier.testTag("send_comment_button"),
                                 shape = CircleShape,
                                 colors = IconButtonDefaults.filledIconButtonColors(
                                     containerColor = PrimaryIndigo
@@ -742,13 +758,17 @@ fun ArticleDetailScreen(
                                         Text(
                                             text = comment.userName.ifBlank { "Local Resident" },
                                             fontWeight = FontWeight.Bold,
-                                            style = MaterialTheme.typography.labelMedium
+                                            style = MaterialTheme.typography.labelMedium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
                                         )
                                         Spacer(modifier = Modifier.width(8.dp))
                                         Text(
                                             text = "• ${SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(comment.createdAtMillis))}",
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1
                                         )
                                     }
                                     Spacer(modifier = Modifier.height(6.dp))

@@ -68,6 +68,7 @@ fun InAppNewsAlertBanner(
         modifier = modifier
             .fillMaxWidth()
             .statusBarsPadding()
+            .displayCutoutPadding()
             .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
         val active = notification ?: return@AnimatedVisibility
@@ -176,10 +177,7 @@ fun InAppNewsAlertBanner(
                 ) {
                     IconButton(
                         onClick = onDismiss,
-                        modifier = Modifier
-                            .size(36.dp)
-                            .minimumInteractiveComponentSize()
-                            .testTag("dismiss_in_app_notification_button")
+                        modifier = Modifier.testTag("dismiss_in_app_notification_button")
                     ) {
                         Icon(
                             imageVector = Icons.Default.Close,
@@ -222,30 +220,38 @@ fun NotificationsCenterDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Surface(
+        BoxWithConstraints(
             modifier = Modifier
-                .fillMaxWidth(0.94f)
-                .widthIn(max = 560.dp)
-                .heightIn(min = 260.dp, max = 600.dp)
-                .testTag("notifications_inbox_dialog"),
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 6.dp
+                .fillMaxSize()
+                .safeDrawingPadding(),
+            contentAlignment = Alignment.Center
         ) {
-            Column(
+            val maxDialogHeight = (maxHeight * 0.88f).coerceAtMost(620.dp)
+            Surface(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(18.dp)
+                    .fillMaxWidth(0.94f)
+                    .widthIn(max = 560.dp)
+                    .heightIn(min = 240.dp, max = maxDialogHeight)
+                    .testTag("notifications_inbox_dialog"),
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 6.dp
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(18.dp)
                 ) {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f).padding(end = 8.dp)
+                        ) {
                         Box(
                             modifier = Modifier
                                 .size(40.dp)
@@ -268,7 +274,10 @@ fun NotificationsCenterDialog(
                                 Text(
                                     text = "News Notifications",
                                     style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.ExtraBold
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
                                 )
                                 if (unreadCount > 0) {
                                     Badge(containerColor = LiveBroadcastRed) {
@@ -421,7 +430,8 @@ fun NotificationsCenterDialog(
                                         ) {
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                modifier = Modifier.weight(1f).padding(end = 6.dp)
                                             ) {
                                                 Surface(
                                                     shape = RoundedCornerShape(6.dp),
@@ -475,6 +485,7 @@ fun NotificationsCenterDialog(
                     }
                 }
             }
+        }
         }
     }
 }

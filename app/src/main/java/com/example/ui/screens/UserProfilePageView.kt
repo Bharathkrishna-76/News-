@@ -103,10 +103,16 @@ fun UserProfilePageView(
         else -> SecondaryTeal
     }
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .verticalScroll(scrollState)
+            .verticalScroll(scrollState),
+        contentAlignment = Alignment.TopCenter
+    ) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .widthIn(max = 680.dp)
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
@@ -187,7 +193,7 @@ fun UserProfilePageView(
                             elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp, pressedElevation = 4.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(52.dp)
+                                .heightIn(min = 52.dp)
                                 .testTag("google_signin_button")
                         ) {
                             if (isSigningIn) {
@@ -525,12 +531,12 @@ fun UserProfilePageView(
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(42.dp)
+                            .heightIn(min = 48.dp)
                             .testTag("edit_profile_button")
                     ) {
                         Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Customize Regional Details", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Text("Customize Regional Details", fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -543,7 +549,7 @@ fun UserProfilePageView(
                     colors = ButtonDefaults.buttonColors(containerColor = if (isAdmin) LiveBroadcastRed else PrimaryIndigo),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp)
+                        .heightIn(min = 48.dp)
                         .testTag("profile_open_admin_button")
                 ) {
                     Icon(
@@ -555,7 +561,9 @@ fun UserProfilePageView(
                     Text(
                         text = if (isAdmin) "Open Administrator Portal" else "Open Reporter Studio",
                         fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp
+                        fontSize = 14.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -568,12 +576,18 @@ fun UserProfilePageView(
                 border = BorderStroke(1.dp, Color.Red.copy(alpha = 0.4f)),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
+                    .heightIn(min = 48.dp)
                     .testTag("sign_out_button")
             ) {
                 Icon(Icons.Default.ExitToApp, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Sign Out (${currentUser.email ?: "Account"})", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Text(
+                    "Sign Out (${currentUser.email ?: "Account"})",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
 
@@ -591,18 +605,23 @@ fun UserProfilePageView(
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = "CityVoice News",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
                     Text(
                         text = "v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
                     )
                 }
 
@@ -616,6 +635,7 @@ fun UserProfilePageView(
         }
 
         Spacer(modifier = Modifier.height(24.dp))
+    }
     }
 }
 
@@ -641,8 +661,8 @@ private fun StatCard(
         ) {
             Icon(imageVector = icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.height(4.dp))
-            Text(text = value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
-            Text(text = label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(text = value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, maxLines = 1)
+            Text(text = label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -904,9 +924,10 @@ private fun InviteFriendsProfileCard(
                             containerColor = PrimaryIndigo,
                             contentColor = Color.White
                         ),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                         modifier = Modifier
                             .weight(1.2f)
-                            .height(48.dp)
+                            .heightIn(min = 48.dp)
                             .testTag("profile_invite_share_button")
                     ) {
                         Icon(
@@ -914,12 +935,13 @@ private fun InviteFriendsProfileCard(
                             contentDescription = null,
                             modifier = Modifier.size(18.dp)
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = stringResource(R.string.profile_invite_share_cta),
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp,
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
 
@@ -946,9 +968,10 @@ private fun InviteFriendsProfileCard(
                         colors = ButtonDefaults.outlinedButtonColors(
                             contentColor = if (justCopied) SuccessGreen else PrimaryIndigo
                         ),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                         modifier = Modifier
                             .weight(1f)
-                            .height(48.dp)
+                            .heightIn(min = 48.dp)
                             .testTag("profile_invite_copy_button")
                     ) {
                         Icon(
@@ -963,7 +986,8 @@ private fun InviteFriendsProfileCard(
                             ),
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp,
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }

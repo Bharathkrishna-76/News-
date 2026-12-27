@@ -255,7 +255,7 @@ fun UserProfileSetupDialog(
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = PrimaryIndigo),
                 shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.height(44.dp)
+                modifier = Modifier.heightIn(min = 48.dp)
             ) {
                 Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(6.dp))
@@ -270,7 +270,7 @@ fun UserProfileSetupDialog(
             if (!isFirstLaunch) {
                 TextButton(
                     onClick = onDismiss,
-                    modifier = Modifier.height(44.dp)
+                    modifier = Modifier.heightIn(min = 48.dp)
                 ) {
                     Text("Cancel")
                 }

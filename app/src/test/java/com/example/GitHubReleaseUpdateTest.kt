@@ -411,5 +411,90 @@ class GitHubReleaseUpdateTest {
         assertEquals("3.2.25", readerRel.versionName)
         assertEquals(GitHubReleaseService.CHANNEL_ALL, readerRel.audienceChannel)
     }
+
+    @Test
+    fun outOfOrderReleases_picksHighestBuildCodeForEachRole() {
+        // Mirrors real GitHub API order where v3.2.25-rc1 (Build 44) precedes v3.2.25-admin-b57 (Build 57)
+        val liveLikeJson = """
+            [
+              {
+                "tag_name": "v3.2.25-rc1",
+                "name": "TEST: CityVoice v3.2.25-rc1 (Build 44)",
+                "body": "### [TEST — ADMIN & STAFF ONLY] CityVoice v3.2.25-rc1 [build:44]",
+                "published_at": "2026-12-27T10:14:02Z",
+                "draft": false,
+                "prerelease": true,
+                "assets": [
+                  {
+                    "name": "CityVoice-TEST-v3.2.25-rc1-b44.apk",
+                    "content_type": "application/vnd.android.package-archive",
+                    "size": 15000000,
+                    "browser_download_url": "https://github.com/Bharathkrishna-76/News-/releases/download/v3.2.25-rc1/CityVoice-TEST-v3.2.25-rc1-b44.apk"
+                  }
+                ]
+              },
+              {
+                "tag_name": "v3.2.25-admin-b57",
+                "name": "[Super Admin] CityVoice v3.2.25-admin-b57 (Build 57)",
+                "body": "### [SUPER ADMIN ONLY] CityVoice v3.2.25 [build:57] [channel:super_admin]",
+                "published_at": "2026-12-27T10:40:40Z",
+                "draft": false,
+                "prerelease": true,
+                "assets": [
+                  {
+                    "name": "CityVoice-ADMIN-v3.2.25-admin-b57-b57.apk",
+                    "content_type": "application/vnd.android.package-archive",
+                    "size": 15000000,
+                    "browser_download_url": "https://github.com/Bharathkrishna-76/News-/releases/download/v3.2.25-admin-b57/CityVoice-ADMIN-v3.2.25-admin-b57-b57.apk"
+                  }
+                ]
+              },
+              {
+                "tag_name": "v3.2.26",
+                "name": "CityVoice v3.2.26 (Build 56)",
+                "body": "### CityVoice v3.2.26 [build:56]",
+                "published_at": "2026-12-01T06:13:57Z",
+                "draft": false,
+                "prerelease": false,
+                "assets": [
+                  {
+                    "name": "CityVoice-v3.2.26-b56.apk",
+                    "content_type": "application/vnd.android.package-archive",
+                    "size": 15000000,
+                    "browser_download_url": "https://github.com/Bharathkrishna-76/News-/releases/download/v3.2.26/CityVoice-v3.2.26-b56.apk"
+                  },
+                  {
+                    "name": "CityVoice.apk",
+                    "content_type": "application/vnd.android.package-archive",
+                    "size": 15000000,
+                    "browser_download_url": "https://github.com/Bharathkrishna-76/News-/releases/download/v3.2.26/CityVoice.apk"
+                  }
+                ]
+              }
+            ]
+        """.trimIndent()
+
+        val superAdminRel = GitHubReleaseService.parseReleaseJson(
+            liveLikeJson, "Bharathkrishna-76", "News-", targetRoleKey = GitHubReleaseService.ROLE_KEY_SUPER_ADMIN
+        )
+        assertNotNull(superAdminRel)
+        assertEquals("Super Admin must receive Build 57 even when Build 44 appears first", 57, superAdminRel!!.versionCode)
+        assertEquals("v3.2.25-admin-b57", superAdminRel.tagName)
+        assertEquals(GitHubReleaseService.CHANNEL_SUPER_ADMIN, superAdminRel.audienceChannel)
+
+        val reporterRel = GitHubReleaseService.parseReleaseJson(
+            liveLikeJson, "Bharathkrishna-76", "News-", targetRoleKey = GitHubReleaseService.ROLE_KEY_REPORTER
+        )
+        assertNotNull(reporterRel)
+        assertEquals("Reporter must receive Build 56 over older Build 44 and must not see Super Admin Build 57", 56, reporterRel!!.versionCode)
+        assertEquals("v3.2.26", reporterRel.tagName)
+
+        val readerRel = GitHubReleaseService.parseReleaseJson(
+            liveLikeJson, "Bharathkrishna-76", "News-", targetRoleKey = GitHubReleaseService.ROLE_KEY_READER
+        )
+        assertNotNull(readerRel)
+        assertEquals("Reader must receive live Build 56 only", 56, readerRel!!.versionCode)
+        assertEquals("v3.2.26", readerRel.tagName)
+    }
 }
 

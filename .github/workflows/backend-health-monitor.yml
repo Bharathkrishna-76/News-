@@ -1,8 +1,12 @@
 name: 7. Health Check — Releases, Pages & DB
-run-name: "📡 [Monitor] Releases, Pages & Firestore Health"
+run-name: "📡 [Monitor] Health Check • ${{ github.event_name }}"
 
-# Manual-only endpoint health check for CityVoice's public release, Pages, and Firebase reachability.
+# Auto-runs on push to main/master AND manually to check Releases, Pages, and Firestore reachability.
 on:
+  push:
+    branches:
+      - main
+      - master
   workflow_dispatch:
 
 permissions:

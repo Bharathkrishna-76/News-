@@ -1451,7 +1451,11 @@ fun PublicFeedScreen(
                                     currentAppVersionCode
                                 )
                                 if (isNewer) {
-                                    onResult("🚀 Update ${rel.tagName} is ready! Tap 'Update App' to install.")
+                                    dismissedVersion = ""
+                                    dismissedUpdateSession = false
+                                    prefs.edit().remove("dismissed_version").apply()
+                                    showAppUpdateModal = true
+                                    onResult("🚀 Update v${rel.versionName} (Build ${rel.versionCode}) is ready! Tap 'Update App' to install.")
                                 } else {
                                     onResult("✅ You are on the latest release (v$currentAppVersion Build $currentAppVersionCode).")
                                 }

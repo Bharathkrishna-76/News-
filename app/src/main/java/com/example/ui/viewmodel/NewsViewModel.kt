@@ -51,6 +51,20 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             stopCloudObservers()
         }
+        val newRoleKey = currentUpdateRoleKey()
+        val cached = _githubLatestRelease.value
+        if (cached != null && !com.example.util.GitHubReleaseService.isReleaseVisibleToRole(
+                audienceChannel = cached.audienceChannel,
+                isPrerelease = cached.isPrerelease,
+                roleKey = newRoleKey
+            )
+        ) {
+            _githubLatestRelease.value = null
+            recomputeEffectiveUpdateConfigAndNotify()
+        }
+        if (hasConfiguredGitHubReleaseSource() && newRoleKey != lastGitHubCheckRoleKey) {
+            checkForGitHubUpdates(force = false)
+        }
     }
 
     fun detachObserversBeforeSignOut() {
@@ -157,6 +171,7 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
 
     private var lastGitHubCheckAtMillis: Long = 0L
     private var lastGitHubCheckRoleKey: String = ""
+    private val githubCheckRequestSeq = java.util.concurrent.atomic.AtomicLong(0L)
     private val updateNotifPrefs by lazy {
         getApplication<Application>().getSharedPreferences("cityvoice_update_notifications", Context.MODE_PRIVATE)
     }
@@ -408,6 +423,15 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
         }
+        // Periodic update polling for ALL users (including signed-out Readers) while app is open
+        viewModelScope.launch {
+            while (true) {
+                kotlinx.coroutines.delay(120_000L)
+                if (hasConfiguredGitHubReleaseSource()) {
+                    checkForGitHubUpdates(force = false)
+                }
+            }
+        }
     }
 
     private fun stopCloudObservers() {
@@ -592,17 +616,6 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
             }
-
-            // Periodic GitHub Releases polling while app is open so newly published releases appear without restarting
-            launch {
-                while (true) {
-                    kotlinx.coroutines.delay(120_000L)
-                    if (hasConfiguredGitHubReleaseSource()) {
-                        checkForGitHubUpdates(force = false)
-                    }
-                }
-            }
-
             launch {
                 repository.observeCustomFonts()
                     .collect { fonts ->
@@ -951,7 +964,6 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
             val identityKey = merged.updateIdentityKey()
             val lastNotifiedKey = updateNotifPrefs.getString("last_notified_update_key", "").orEmpty()
             if (identityKey != lastNotifiedKey) {
-                updateNotifPrefs.edit().putString("last_notified_update_key", identityKey).apply()
                 val versionLabel = buildString {
                     append("v").append(merged.latestVersion)
                     if (merged.latestVersionCode > 0) append(" (Build ${merged.latestVersionCode})")
@@ -961,15 +973,22 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
                     com.example.util.GitHubReleaseService.CHANNEL_REPORTERS -> "Reporter Beta Release"
                     else -> if (merged.isGitHubUpdateSource) "New Live Release" else "Official Release"
                 }
-                com.example.util.AppNotificationHelper.showAppUpdateNotification(
+                val posted = com.example.util.AppNotificationHelper.showAppUpdateNotification(
                     context = getApplication(),
                     title = merged.updateTitle.ifBlank { "🚀 ${merged.appName} $versionLabel Ready" },
                     message = "$sourceHint $versionLabel is live! Tap to download & install the updated APK.",
                     versionLabel = versionLabel,
                     autoStartInstallOnTap = true
                 )
+                if (posted) {
+                    updateNotifPrefs.edit().putString("last_notified_update_key", identityKey).apply()
+                }
             }
         }
+    }
+
+    fun retryUpdateNotificationIfReady() {
+        recomputeEffectiveUpdateConfigAndNotify()
     }
 
     fun checkForGitHubUpdates(
@@ -1000,11 +1019,12 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
 
         val now = System.currentTimeMillis()
         val roleChanged = roleKey != lastGitHubCheckRoleKey
-        if (!force && !roleChanged && (now - lastGitHubCheckAtMillis) < 60_000L && _githubLatestRelease.value != null) {
+        if (!force && !roleChanged && (now - lastGitHubCheckAtMillis) < 30_000L && _githubLatestRelease.value != null) {
             return
         }
         lastGitHubCheckAtMillis = now
         lastGitHubCheckRoleKey = roleKey
+        val requestSeq = githubCheckRequestSeq.incrementAndGet()
 
         viewModelScope.launch {
             _githubCheckState.value = GitHubReleaseCheckState.Checking
@@ -1014,8 +1034,23 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
                 includePrereleases = includePre,
                 targetRoleKey = roleKey
             )
+            // Ignore stale in-flight responses if a newer role/manual check superseded this one
+            if (requestSeq != githubCheckRequestSeq.get()) {
+                return@launch
+            }
             result.fold(
                 onSuccess = { release ->
+                    val activeRoleNow = currentUpdateRoleKey()
+                    if (!com.example.util.GitHubReleaseService.isReleaseVisibleToRole(
+                            audienceChannel = release.audienceChannel,
+                            isPrerelease = release.isPrerelease,
+                            roleKey = activeRoleNow
+                        )
+                    ) {
+                        recomputeEffectiveUpdateConfigAndNotify()
+                        onComplete?.invoke(Result.success(release))
+                        return@fold
+                    }
                     _githubLatestRelease.value = release
                     val isNewer = com.example.util.GitHubReleaseService.isReleaseNewerThan(
                         candidateVersionName = release.versionName,

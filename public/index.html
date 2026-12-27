@@ -709,45 +709,6 @@
       line-height: 1.45;
     }
 
-    /* Previous Releases List */
-    .releases-list {
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-    }
-
-    .release-item {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      padding: 12px 14px;
-      background: var(--surface-variant);
-      border: 1px solid var(--border);
-      border-radius: 14px;
-    }
-
-    .release-item-info {
-      display: flex;
-      flex-direction: column;
-      gap: 2px;
-    }
-
-    .release-item-title {
-      font-size: 14px;
-      font-weight: 700;
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      flex-wrap: wrap;
-    }
-
-    .release-item-meta {
-      font-size: 12px;
-      color: var(--text-muted);
-    }
-
     .tag-latest {
       font-size: 10px;
       font-weight: 800;
@@ -757,17 +718,6 @@
       border-radius: 999px;
       background: rgba(16, 185, 129, 0.16);
       color: var(--success);
-    }
-
-    .tag-pre {
-      font-size: 10px;
-      font-weight: 800;
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
-      padding: 2px 7px;
-      border-radius: 999px;
-      background: rgba(245, 158, 11, 0.16);
-      color: var(--amber);
     }
 
     .footer {
@@ -992,28 +942,9 @@
       </div>
     </section>
 
-    <!-- Dynamic Release History -->
-    <section class="card" id="historyCard" hidden>
-      <div class="card-title">
-        <div class="card-title-left">
-          <span class="card-icon" aria-hidden="true">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="12" cy="12" r="10"></circle>
-              <polyline points="12 6 12 12 16 14"></polyline>
-            </svg>
-          </span>
-          <span>Recent Releases</span>
-        </div>
-        <a class="copy-mini" style="text-decoration:none" href="https://github.com/Bharathkrishna-76/News-/releases" target="_blank" rel="noopener noreferrer">View All</a>
-      </div>
-      <div class="releases-list" id="releasesList"></div>
-    </section>
-
     <footer class="footer">
-      <div>CityVoice Live News Network • Automatically synced with official GitHub Releases</div>
+      <div>CityVoice Live News Network • Always shows the latest official release only</div>
       <div>
-        <a href="https://github.com/Bharathkrishna-76/News-/releases" target="_blank" rel="noopener noreferrer">All Releases</a>
-        <span> • </span>
         <a href="https://github.com/Bharathkrishna-76/News-" target="_blank" rel="noopener noreferrer">Public Repository</a>
       </div>
     </footer>
@@ -1029,7 +960,6 @@
       var REPO = "News-";
       var EVERGREEN_APK_URL = "https://github.com/" + OWNER + "/" + REPO + "/releases/latest/download/CityVoice.apk";
       var LATEST_API_URL = "https://api.github.com/repos/" + OWNER + "/" + REPO + "/releases/latest";
-      var ALL_RELEASES_API_URL = "https://api.github.com/repos/" + OWNER + "/" + REPO + "/releases?per_page=6";
       var ALLOWED_HOSTS = {
         "github.com": true,
         "objects.githubusercontent.com": true,
@@ -1256,88 +1186,19 @@
         );
       }
 
-      function renderReleaseHistory(releases) {
-        var card = byId("historyCard");
-        var list = byId("releasesList");
-        while (list.firstChild) list.removeChild(list.firstChild);
-
-        var valid = (Array.isArray(releases) ? releases : []).filter(function (r) {
-          return r && !r.draft;
-        });
-        if (valid.length <= 1) {
-          card.hidden = true;
-          return;
-        }
-
-        valid.forEach(function (rel, idx) {
-          var picked = pickBestApkAsset(rel);
-          var row = document.createElement("div");
-          row.className = "release-item";
-
-          var info = document.createElement("div");
-          info.className = "release-item-info";
-
-          var title = document.createElement("div");
-          title.className = "release-item-title";
-          title.appendChild(document.createTextNode(rel.name || rel.tag_name || "Release"));
-          if (idx === 0 && !rel.prerelease) {
-            var badge = document.createElement("span");
-            badge.className = "tag-latest";
-            badge.textContent = "Latest";
-            title.appendChild(badge);
-          } else if (rel.prerelease) {
-            var pre = document.createElement("span");
-            pre.className = "tag-pre";
-            pre.textContent = "Pre-release";
-            title.appendChild(pre);
-          }
-
-          var meta = document.createElement("div");
-          meta.className = "release-item-meta";
-          var parts = [formatDate(rel.published_at || rel.created_at)];
-          if (picked.apk && picked.apk.size) parts.push(formatBytes(picked.apk.size));
-          meta.textContent = parts.join(" • ");
-
-          info.appendChild(title);
-          info.appendChild(meta);
-          row.appendChild(info);
-
-          if (picked.apk && isTrustedDownloadUrl(picked.apk.browser_download_url)) {
-            var link = document.createElement("a");
-            link.className = "btn-secondary";
-            link.style.minHeight = "38px";
-            link.style.padding = "6px 14px";
-            link.href = picked.apk.browser_download_url;
-            link.setAttribute("download", picked.apk.name);
-            link.rel = "noopener";
-            link.textContent = "Download APK";
-            link.addEventListener("click", function () {
-              showToast("Downloading " + (rel.tag_name || "CityVoice") + " APK…");
-            });
-            row.appendChild(link);
-          }
-
-          list.appendChild(row);
-        });
-
-        card.hidden = false;
-      }
-
       function fetchReleases() {
         byId("statusBadge").classList.add("loading");
         byId("statusText").textContent = "Checking latest release…";
 
-        var latestPromise = fetch(LATEST_API_URL, { headers: { Accept: "application/vnd.github+json" } })
+        return fetch(LATEST_API_URL, { headers: { Accept: "application/vnd.github+json" } })
           .then(function (res) { if (!res.ok) throw new Error("HTTP " + res.status); return res.json(); })
-          .then(renderLatestRelease)
+          .then(function (rel) {
+            if (!rel || rel.draft || rel.prerelease) {
+              throw new Error("No official latest release");
+            }
+            renderLatestRelease(rel);
+          })
           .catch(renderFallbackState);
-
-        var historyPromise = fetch(ALL_RELEASES_API_URL, { headers: { Accept: "application/vnd.github+json" } })
-          .then(function (res) { if (!res.ok) throw new Error("HTTP " + res.status); return res.json(); })
-          .then(renderReleaseHistory)
-          .catch(function () { byId("historyCard").hidden = true; });
-
-        return Promise.all([latestPromise, historyPromise]);
       }
 
       // Theme cycling: Auto -> Dark -> Light -> Auto

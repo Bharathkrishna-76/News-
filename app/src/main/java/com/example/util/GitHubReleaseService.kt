@@ -185,6 +185,16 @@ object GitHubReleaseService {
             val digits = plusMeta.takeWhile { it.isDigit() }.toIntOrNull()
             if (digits != null && digits > 0) return digits
         }
+        // Prefer explicit build markers in release notes / tag / asset name first
+        val explicitBuildMarker = BUILD_CODE_PATTERNS[0] // [build:N]
+        val explicitVersionCode = BUILD_CODE_PATTERNS[1] // versionCode:N
+        for (source in listOf(releaseNotes, tagName, assetFileName)) {
+            if (source.isBlank()) continue
+            for (pattern in listOf(explicitBuildMarker, explicitVersionCode)) {
+                val parsed = pattern.find(source)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                if (parsed != null && parsed > 0) return parsed
+            }
+        }
         for (source in listOf(assetFileName, tagName, releaseNotes)) {
             if (source.isBlank()) continue
             for (pattern in BUILD_CODE_PATTERNS) {
@@ -304,6 +314,7 @@ object GitHubReleaseService {
 
         if (trimmed.startsWith("[")) {
             val array = JSONArray(trimmed)
+            var bestRelease: GitHubReleaseInfo? = null
             for (i in 0 until array.length()) {
                 val candidate = array.optJSONObject(i) ?: continue
                 if (candidate.optBoolean("draft", false)) continue
@@ -315,9 +326,14 @@ object GitHubReleaseService {
                     continue
                 }
                 val parsed = parseSingleReleaseObject(candidate, repoOwner, repoName, requireTrustedHost, channel)
-                if (parsed != null) return parsed
+                    ?: continue
+                // GitHub's /releases list is ordered by tag/created date, NOT build code or publish time.
+                // Always pick the highest build code / newest eligible release for the user's role.
+                if (bestRelease == null || compareReleasePriority(parsed, bestRelease) > 0) {
+                    bestRelease = parsed
+                }
             }
-            return null
+            return bestRelease
         }
 
         val single = JSONObject(trimmed)
@@ -465,7 +481,7 @@ object GitHubReleaseService {
             targetRoleKey.equals(ROLE_KEY_SUPER_ADMIN, ignoreCase = true) ||
             targetRoleKey.equals(ROLE_KEY_REPORTER, ignoreCase = true)
         val endpoint = if (shouldQueryList) {
-            "$base/repos/$cleanOwner/$cleanRepo/releases?per_page=20"
+            "$base/repos/$cleanOwner/$cleanRepo/releases?per_page=30"
         } else {
             "$base/repos/$cleanOwner/$cleanRepo/releases/latest"
         }
@@ -615,6 +631,40 @@ object GitHubReleaseService {
             updateBroadcastActive = true,
             updateSource = "GITHUB"
         )
+    }
+
+    /**
+     * Returns positive if [candidate] should take priority over [existing].
+     * Prioritizes highest versionCode first (monotonic build counter), then newest ISO-8601
+     * publishedAt timestamp, then highest semantic versionName.
+     */
+    fun compareReleasePriority(candidate: GitHubReleaseInfo, existing: GitHubReleaseInfo): Int {
+        if (candidate.versionCode > 0 && existing.versionCode > 0) {
+            if (candidate.versionCode != existing.versionCode) {
+                return candidate.versionCode.compareTo(existing.versionCode)
+            }
+        } else if (candidate.versionCode != existing.versionCode) {
+            // If one has a valid build code and the other doesn't, compare publish date first so
+            // a newer timestamped release still wins, otherwise prefer the one with a build code.
+            val cTime = candidate.publishedAt.trim()
+            val eTime = existing.publishedAt.trim()
+            if (cTime.isNotEmpty() && eTime.isNotEmpty() && cTime != eTime) {
+                return cTime.compareTo(eTime)
+            }
+            return candidate.versionCode.compareTo(existing.versionCode)
+        }
+
+        val cTime = candidate.publishedAt.trim()
+        val eTime = existing.publishedAt.trim()
+        if (cTime.isNotEmpty() && eTime.isNotEmpty() && cTime != eTime) {
+            return cTime.compareTo(eTime)
+        }
+
+        return when {
+            AppConfig.isVersionNewer(candidate.versionName, existing.versionName) -> 1
+            AppConfig.isVersionNewer(existing.versionName, candidate.versionName) -> -1
+            else -> 0
+        }
     }
 
     fun isReleaseNewerThan(

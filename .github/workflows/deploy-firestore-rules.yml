@@ -1,9 +1,13 @@
 name: 6. Super Admin — Firestore Rules
-run-name: "🔐 [Super Admin] Firestore Rules (dry_run=${{ inputs.dry_run }})"
+run-name: "🔐 [Rules] Firestore Check/Deploy • ${{ github.event_name }}"
 
-# Manual-only Firestore Security Rules validation & optional deployment.
-# Defaults to dry_run=true so rules are validated safely without accidental live changes.
+# Auto-validates firestore.rules safely on every push to main/master (dry run only).
+# Live deploy ONLY happens when run manually with dry_run=false and confirm_deploy checked.
 on:
+  push:
+    branches:
+      - main
+      - master
   workflow_dispatch:
     inputs:
       dry_run:
@@ -92,8 +96,8 @@ jobs:
           echo "database_id=${DB_ID}" >> "$GITHUB_OUTPUT"
           echo "firestore.rules passed safety checks (${LINES} lines, project=${PROJECT_ID:-unset}, db=${DB_ID})."
 
-      - name: Deploy Rules to Firebase (when dry_run=false)
-        if: ${{ inputs.dry_run == false }}
+      - name: Deploy Rules to Firebase (manual dry_run=false only)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run == false }}
         shell: bash
         env:
           CONFIRM: ${{ inputs.confirm_deploy }}
@@ -127,7 +131,7 @@ jobs:
         shell: bash
         env:
           JOB_STATUS: ${{ job.status }}
-          DRY_RUN: ${{ inputs.dry_run }}
+          DRY_RUN: ${{ inputs.dry_run || 'true' }}
           RULE_LINES: ${{ steps.audit.outputs.rule_lines }}
           PROJECT_ID: ${{ steps.audit.outputs.project_id }}
           DB_ID: ${{ steps.audit.outputs.database_id }}

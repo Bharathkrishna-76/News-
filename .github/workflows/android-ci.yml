@@ -1,9 +1,12 @@
 name: 8. Check — Android Build (CI)
-run-name: "🔨 [Check] Android Build (R8=${{ inputs.check_release_minify }})"
+run-name: "🔨 [CI] Android Build • ${{ github.event_name }}"
 
-# Manual-only build verification workflow (pushing code will NOT auto-run).
-# Compiles Kotlin + Jetpack Compose and verifies the debug APK builds cleanly.
+# Auto-runs Debug APK build check on every push to main/master AND manually.
 on:
+  push:
+    branches:
+      - main
+      - master
   workflow_dispatch:
     inputs:
       check_release_minify:
@@ -105,7 +108,7 @@ jobs:
         run: gradle :app:assembleDebug --no-daemon --no-configuration-cache
 
       - name: Optional Release R8 Build Check
-        if: ${{ inputs.check_release_minify == true }}
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.check_release_minify == true }}
         shell: bash
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
@@ -127,7 +130,7 @@ jobs:
         shell: bash
         env:
           JOB_STATUS: ${{ job.status }}
-          CHECK_MINIFY: ${{ inputs.check_release_minify }}
+          CHECK_MINIFY: ${{ inputs.check_release_minify || 'false' }}
         run: |
           if [ "$JOB_STATUS" = "success" ]; then
             BADGE="✅ COMPLETED"

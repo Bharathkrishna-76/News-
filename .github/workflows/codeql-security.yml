@@ -1,8 +1,12 @@
 name: 11. Security — CodeQL Analysis
-run-name: "🔎 [Security] CodeQL Kotlin / Java"
+run-name: "🔎 [Security] CodeQL Kotlin / Java • ${{ github.event_name }}"
 
-# Manual-only static security analysis for Kotlin/Java source code using GitHub CodeQL.
+# Auto-runs static security analysis on every push to main/master AND manually.
 on:
+  push:
+    branches:
+      - main
+      - master
   workflow_dispatch:
 
 permissions:

@@ -122,7 +122,11 @@ class MainActivity : ComponentActivity() {
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
                 val permissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
                     androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
-                ) { /* permission result handled */ }
+                ) { granted ->
+                    if (granted) {
+                        viewModel.retryUpdateNotificationIfReady()
+                    }
+                }
                 
                 LaunchedEffect(Unit) {
                     val hasNotif = androidx.core.content.ContextCompat.checkSelfPermission(

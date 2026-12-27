@@ -229,14 +229,14 @@ object AppNotificationHelper {
         message: String,
         versionLabel: String = "",
         autoStartInstallOnTap: Boolean = true
-    ) {
+    ): Boolean {
         initChannels(context)
         if (!hasNotificationPermission(context)) {
             Log.i("NotificationHelper", "POST_NOTIFICATIONS not yet granted for app update alert")
-            return
+            return false
         }
 
-        try {
+        return try {
             val intent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
                 putExtra(EXTRA_OPEN_APP_UPDATE, true)
@@ -275,9 +275,15 @@ object AppNotificationHelper {
                 .build()
 
             val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-            notificationManager?.notify(NOTIFICATION_ID_APP_UPDATE, notification)
+            if (notificationManager != null) {
+                notificationManager.notify(NOTIFICATION_ID_APP_UPDATE, notification)
+                true
+            } else {
+                false
+            }
         } catch (e: Exception) {
             Log.w("NotificationHelper", "Failed to show app update notification: ${e.message}")
+            false
         }
     }
 

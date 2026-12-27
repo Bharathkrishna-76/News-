@@ -1,10 +1,13 @@
 name: 4. Super Admin — Deploy Download Page
-run-name: "🌐 [Super Admin] Deploy Download Page"
+run-name: "🌐 [Pages] Deploy Download Page • ${{ github.event_name }}"
 
-# Manual-only trigger: pushing code will NOT auto-run this workflow.
-# Run once via GitHub -> Actions -> 4. Super Admin — Deploy Download Page -> Run workflow.
-# After deploying, the page automatically loads every live APK release from GitHub Releases.
+# Runs automatically on push to main/master AND manually.
+# Always shows ONLY the latest official release (never old versions or pre-releases).
 on:
+  push:
+    branches:
+      - main
+      - master
   workflow_dispatch:
 
 permissions:

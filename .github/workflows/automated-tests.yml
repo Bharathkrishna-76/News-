@@ -1,8 +1,12 @@
 name: 9. Check — Automated Tests
-run-name: "🧪 [Check] Automated Tests (${{ inputs.test_scope || 'security_and_update' }})"
+run-name: "🧪 [Tests] Automated Suite • ${{ github.event_name }}"
 
-# Manual-only unit, Robolectric, security, injection & stress test suite.
+# Auto-runs security, update, role & unit tests on every push to main/master AND manually.
 on:
+  push:
+    branches:
+      - main
+      - master
   workflow_dispatch:
     inputs:
       test_scope:
